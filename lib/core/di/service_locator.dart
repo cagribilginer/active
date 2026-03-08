@@ -1,0 +1,124 @@
+import 'package:get_it/get_it.dart';
+import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
+import 'package:active/features/companion/domain/repositories/companion_repository.dart';
+import 'package:active/features/voice/domain/repositories/voice_repository.dart';
+import 'package:active/features/user_profile/domain/repositories/user_profile_repository.dart';
+import 'package:active/features/adaptive_ui/domain/repositories/adaptive_ui_repository.dart';
+
+/// Service Locator using GetIt for dependency injection
+/// 
+/// This follows the Service Locator pattern to manage all application dependencies
+/// and provide them to the presentation layer without tight coupling.
+///
+/// Usage:
+/// ```dart
+/// // Register during app initialization
+/// await setupServiceLocator();
+///
+/// // Get instances in your controllers/widgets
+/// final arRepo = getIt<ArRepository>();
+/// ```
+final getIt = GetIt.instance;
+
+/// Setup service locator with all defined repositories and services
+Future<void> setupServiceLocator() async {
+  // Core Services
+  _setupCoreServices();
+
+  // Feature Repositories
+  _setupArRepository();
+  _setupCompanionRepository();
+  _setupVoiceRepository();
+  _setupUserProfileRepository();
+  _setupAdaptiveUiRepository();
+
+  // Use Cases (optional - can be added later)
+  _setupUseCases();
+}
+
+/// Register core/shared services
+void _setupCoreServices() {
+  // Logger
+  // getIt.registerSingleton<AppLogger>(AppLogger());
+
+  // Shared preferences / local storage
+  // getIt.registerSingletonAsync<LocalStorageService>(
+  //   () async => await LocalStorageService().init(),
+  // );
+}
+
+/// Register AR feature repositories
+void _setupArRepository() {
+  // TODO: Implement ArRepositoryImpl and register
+  // getIt.registerSingleton<ArRepository>(
+  //   ArRepositoryImpl(
+  //     remoteDataSource: getIt<ArRemoteDataSource>(),
+  //     localDataSource: getIt<ArLocalDataSource>(),
+  //   ),
+  // );
+}
+
+/// Register Companion/AI feature repositories
+void _setupCompanionRepository() {
+  // TODO: Implement CompanionRepositoryImpl and register
+  // getIt.registerSingleton<CompanionRepository>(
+  //   CompanionRepositoryImpl(
+  //     remoteDataSource: getIt<CompanionRemoteDataSource>(),
+  //     ragDataSource: getIt<RagDataSource>(),
+  //     localDataSource: getIt<LocalKnowledgeDataSource>(),
+  //   ),
+  // );
+}
+
+/// Register Voice feature repositories
+void _setupVoiceRepository() {
+  // TODO: Implement VoiceRepositoryImpl and register
+  // getIt.registerSingleton<VoiceRepository>(
+  //   VoiceRepositoryImpl(
+  //     sttDataSource: getIt<SpeechToTextDataSource>(),
+  //     ttsDataSource: getIt<TextToSpeechDataSource>(),
+  //   ),
+  // );
+}
+
+/// Register User Profile feature repositories
+void _setupUserProfileRepository() {
+  // TODO: Implement UserProfileRepositoryImpl and register
+  // getIt.registerSingleton<UserProfileRepository>(
+  //   UserProfileRepositoryImpl(
+  //     remoteDataSource: getIt<RemoteUserDataSource>(),
+  //     localDataSource: getIt<LocalUserDataSource>(),
+  //     healthKitDataSource: getIt<HealthKitDataSource>(),
+  //   ),
+  // );
+}
+
+/// Register Adaptive UI feature repositories
+void _setupAdaptiveUiRepository() {
+  // TODO: Implement AdaptiveUiRepositoryImpl and register
+  // getIt.registerSingleton<AdaptiveUiRepository>(
+  //   AdaptiveUiRepositoryImpl(
+  //     preferencesDataSource: getIt<UiPreferencesDataSource>(),
+  //   ),
+  // );
+}
+
+/// Register use cases
+void _setupUseCases() {
+  // AR Use Cases
+  // getIt.registerSingleton<PlaceArAnchor>(
+  //   PlaceArAnchor(getIt<ArRepository>()),
+  // );
+
+  // Companion Use Cases
+  // getIt.registerSingleton<GetCompanionResponse>(
+  //   GetCompanionResponse(getIt<CompanionRepository>()),
+  // );
+
+  // Voice Use Cases
+  // getIt.registerSingleton<TranscribeAudio>(
+  //   TranscribeAudio(getIt<VoiceRepository>()),
+  // );
+
+  // Add more use cases as needed
+}

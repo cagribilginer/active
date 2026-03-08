@@ -1,0 +1,64 @@
+import 'package:flutter/material.dart';
+import 'package:active/core/constants/routes.dart';
+import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
+import 'package:active/features/ar_experience/presentation/pages/ar_experience_page.dart';
+import 'package:active/features/companion/presentation/pages/companion_chat_page.dart';
+import 'package:active/features/voice/presentation/pages/voice_interaction_page.dart';
+import 'package:active/features/user_profile/presentation/pages/profile_page.dart';
+import 'package:active/features/home/presentation/pages/home_page.dart';
+
+/// Navigation router for the A.C.T.I.V.E. application
+class AppRouter {
+  static const String initialRoute = Routes.home;
+
+  /// Define all named routes
+  static final Map<String, WidgetBuilder> routes = {
+    Routes.home: (context) => const HomePage(),
+    Routes.navigation: (context) => const NavigationPage(),
+    Routes.arExperience: (context) => const ArExperiencePage(),
+    Routes.companion: (context) => const CompanionChatPage(),
+    Routes.voiceInteraction: (context) => const VoiceInteractionPage(),
+    Routes.userProfile: (context) => const ProfilePage(),
+  };
+
+  /// Handle onGenerateRoute for dynamic route generation
+  static Route<dynamic>? onGenerateRoute(RouteSettings settings) {
+    final args = settings.arguments;
+
+    switch (settings.name) {
+      case Routes.home:
+        return _buildPageRoute(const HomePage());
+      case Routes.navigation:
+        return _buildPageRoute(const NavigationPage());
+      case Routes.arExperience:
+        return _buildPageRoute(const ArExperiencePage());
+      case Routes.companion:
+        return _buildPageRoute(const CompanionChatPage());
+      case Routes.voiceInteraction:
+        return _buildPageRoute(const VoiceInteractionPage());
+      case Routes.userProfile:
+        return _buildPageRoute(const ProfilePage());
+      default:
+        return _buildErrorRoute();
+    }
+  }
+
+  /// Build a Material page route with fade transition
+  static MaterialPageRoute<dynamic> _buildPageRoute(Widget page) {
+    return MaterialPageRoute(
+      builder: (_) => page,
+    );
+  }
+
+  /// Build error route for undefined routes
+  static MaterialPageRoute<dynamic> _buildErrorRoute() {
+    return MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Error')),
+        body: const Center(
+          child: Text('Route not found'),
+        ),
+      ),
+    );
+  }
+}
