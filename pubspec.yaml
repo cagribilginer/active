@@ -57,9 +57,9 @@ dependencies:
   location: ^4.4.0
   # google_maps_flutter will be integrated in Phase 2
 
-  # AR (ARCore via Google Play Services)
-  # Note: arcore_flutter_plugin null-safety support needed
-  # Will be integrated in next phase
+  # Camera & AR
+  camera: ^0.10.0
+  permission_handler: ^11.4.0
 
   # Voice & Audio
   record: ^4.4.0  # For audio recording

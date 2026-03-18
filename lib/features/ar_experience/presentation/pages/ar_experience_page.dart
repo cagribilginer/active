@@ -1,20 +1,143 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:camera/camera.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
+import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 
 /// AR Experience Page - Shows AR view with virtual POI anchors
-class ArExperiencePage extends StatefulWidget {
+class ArExperiencePage extends ConsumerStatefulWidget {
   const ArExperiencePage({super.key});
 
   @override
-  State<ArExperiencePage> createState() => _ArExperiencePageState();
+  ConsumerState<ArExperiencePage> createState() => _ArExperiencePageState();
 }
 
-class _ArExperiencePageState extends State<ArExperiencePage> {
+class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   bool _isArActive = false;
+  CameraController? _cameraController;
+  bool _cameraInitialized = false;
+  bool _errorShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Don't initialize camera automatically - wait for user to request it
+  }
+
+  @override
+  void dispose() {
+    _cameraController?.dispose();
+    super.dispose();
+  }
+
+  /// Request and initialize camera
+  Future<void> _requestAndInitializeCamera() async {
+    try {
+      print('📹 Requesting camera permission...');
+      
+      // Check current permission status
+      final currentStatus = await Permission.camera.status;
+      print('📹 Current camera permission status: $currentStatus');
+
+      // Request permission if not already determined
+      final status = await Permission.camera.request();
+      print('📹 Camera permission status after request: $status');
+      
+      if (status.isDenied) {
+        print('❌ Camera permission denied by user');
+        if (mounted) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Camera permission is required for AR Experience'),
+              backgroundColor: Colors.red,
+              duration: Duration(seconds: 3),
+            ),
+          );
+        }
+        return;
+      }
+
+      if (status.isPermanentlyDenied) {
+        print('❌ Camera permission permanently denied');
+        if (mounted) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'Camera permission permanently denied. Enable in app settings.',
+              ),
+              backgroundColor: Colors.red,
+              action: SnackBarAction(
+                label: 'Open Settings',
+                onPressed: () => openAppSettings(),
+              ),
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+        return;
+      }
+
+      print('✅ Camera permission granted');
+
+      final cameras = await availableCameras();
+      print('📷 Found ${cameras.length} camera(s)');
+      
+      if (cameras.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No camera found on this device'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
+      print('📷 Initializing camera controller...');
+
+      if (_cameraController != null) {
+        await _cameraController!.dispose();
+      }
+
+      _cameraController = CameraController(
+        cameras.first,
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
+
+      await _cameraController!.initialize();
+
+      if (mounted) {
+        setState(() => _cameraInitialized = true);
+        print('✅ Camera initialized successfully');
+      }
+    } catch (e) {
+      print('❌ Error initializing camera: $e');
+      if (mounted && !_errorShown) {
+        _errorShown = true;
+        ScaffoldMessenger.of(context).clearSnackBars();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Camera error: ${e.toString()}'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final arState = ref.watch(arExperienceNotifierProvider);
+    final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
+    
     return Scaffold(
       appBar: AppBar(
         title: const Text('AR Experience'),
@@ -22,37 +145,44 @@ class _ArExperiencePageState extends State<ArExperiencePage> {
       ),
       body: Stack(
         children: [
-          // AR viewport (mock)
-          Container(
-            color: Colors.black87,
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.view_in_ar,
-                    size: 80,
-                    color: AppColors.secondary,
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'AR View',
-                    style: TextStyles.headline4.copyWith(
-                      color: Colors.white,
+          // AR viewport - Camera feed or placeholder
+          if (_isArActive && _cameraInitialized && _cameraController != null)
+            SizedBox.expand(
+              child: CameraPreview(_cameraController!),
+            )
+          else
+            Container(
+              color: Colors.black87,
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.view_in_ar,
+                      size: 80,
+                      color: AppColors.secondary,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'ARCore integration coming in Phase 2',
-                    style: TextStyles.body2.copyWith(
-                      color: Colors.white70,
+                    const SizedBox(height: 24),
+                    Text(
+                      'AR View',
+                      style: TextStyles.headline4.copyWith(
+                        color: Colors.white,
+                      ),
                     ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    Text(
+                      _cameraInitialized
+                          ? 'Tap "Start AR" to activate camera'
+                          : 'Initializing camera...',
+                      style: TextStyles.body2.copyWith(
+                        color: Colors.white70,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
 
           // Overlay controls
           Positioned(
@@ -133,10 +263,25 @@ class _ArExperiencePageState extends State<ArExperiencePage> {
                         children: [
                           Expanded(
                             child: ElevatedButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  _isArActive = !_isArActive;
-                                });
+                              onPressed: () async {
+                                if (_isArActive) {
+                                  // Stop AR
+                                  setState(() => _isArActive = false);
+                                  await _cameraController?.stopImageStream();
+                                  arNotifier.reset();
+                                } else {
+                                  // Start AR - Request permission and initialize camera
+                                  if (!_cameraInitialized) {
+                                    print('🔄 Initializing camera on button click...');
+                                    await _requestAndInitializeCamera();
+                                    if (!_cameraInitialized) {
+                                      return; // Failed to initialize
+                                    }
+                                  }
+                                  await arNotifier.initializeArSession();
+                                  setState(() => _isArActive = true);
+                                  print('✅ AR session started');
+                                }
                               },
                               icon: Icon(
                                 _isArActive
@@ -146,14 +291,6 @@ class _ArExperiencePageState extends State<ArExperiencePage> {
                               label: Text(
                                 _isArActive ? 'Stop AR' : 'Start AR',
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {},
-                              icon: const Icon(Icons.screenshot),
-                              label: const Text('Capture'),
                             ),
                           ),
                         ],

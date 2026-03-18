@@ -1,9 +1,7 @@
 import 'package:get_it/get_it.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
-import 'package:active/features/companion/domain/repositories/companion_repository.dart';
-import 'package:active/features/voice/domain/repositories/voice_repository.dart';
-import 'package:active/features/user_profile/domain/repositories/user_profile_repository.dart';
-import 'package:active/features/adaptive_ui/domain/repositories/adaptive_ui_repository.dart';
+import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
+import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
 
 /// Service Locator using GetIt for dependency injection
 /// 
@@ -22,11 +20,15 @@ final getIt = GetIt.instance;
 
 /// Setup service locator with all defined repositories and services
 Future<void> setupServiceLocator() async {
+  print('🔧 [DI] Setting up service locator...');
+  
   // Core Services
   _setupCoreServices();
 
   // Feature Repositories
   _setupArRepository();
+  print('✅ [DI] ArRepository registered');
+  
   _setupCompanionRepository();
   _setupVoiceRepository();
   _setupUserProfileRepository();
@@ -34,6 +36,8 @@ Future<void> setupServiceLocator() async {
 
   // Use Cases (optional - can be added later)
   _setupUseCases();
+  
+  print('✅ [DI] Service locator setup complete');
 }
 
 /// Register core/shared services
@@ -49,13 +53,15 @@ void _setupCoreServices() {
 
 /// Register AR feature repositories
 void _setupArRepository() {
-  // TODO: Implement ArRepositoryImpl and register
-  // getIt.registerSingleton<ArRepository>(
-  //   ArRepositoryImpl(
-  //     remoteDataSource: getIt<ArRemoteDataSource>(),
-  //     localDataSource: getIt<ArLocalDataSource>(),
-  //   ),
-  // );
+  // Register datasource
+  getIt.registerSingleton<MockArDatasource>(MockArDatasource());
+
+  // Register repository implementation
+  getIt.registerSingleton<ArRepository>(
+    ArRepositoryImpl(
+      arDatasource: getIt<MockArDatasource>(),
+    ),
+  );
 }
 
 /// Register Companion/AI feature repositories
