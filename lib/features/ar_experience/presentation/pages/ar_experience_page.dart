@@ -135,7 +135,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   @override
   Widget build(BuildContext context) {
-    final arState = ref.watch(arExperienceNotifierProvider);
+    ref.watch(arExperienceNotifierProvider);
     final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
     
     return Scaffold(
@@ -181,6 +181,20 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                     ),
                   ],
                 ),
+              ),
+            ),
+
+          if (_isArActive && _cameraInitialized)
+            Positioned(
+              top: 16,
+              left: 12,
+              right: 72,
+              child: Column(
+                children: [
+                  _buildPoiCard(),
+                  const SizedBox(height: 10),
+                  _buildCrowdCard(),
+                ],
               ),
             ),
 
@@ -301,10 +315,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.1),
+                          color: Colors.white.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: Colors.white.withOpacity(0.3),
+                            color: Colors.white.withValues(alpha: 0.3),
                           ),
                         ),
                         child: Row(
@@ -331,6 +345,114 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPoiCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.blueGrey.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'LOUVRE MUSEUM',
+            style: TextStyles.headline4.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 8),
+          RichText(
+            text: TextSpan(
+              style: TextStyles.body2.copyWith(color: Colors.white),
+              children: [
+                TextSpan(
+                  text: 'Status: ',
+                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const TextSpan(text: 'Open until 21:45 (Special evening hours)'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          RichText(
+            text: TextSpan(
+              style: TextStyles.body2.copyWith(color: Colors.white),
+              children: [
+                TextSpan(
+                  text: 'Rating: ',
+                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const TextSpan(text: '⭐⭐⭐⭐⭐ 4.8 (823K reviews)'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          RichText(
+            text: TextSpan(
+              style: TextStyles.body2.copyWith(color: Colors.white),
+              children: [
+                TextSpan(
+                  text: 'Type: ',
+                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const TextSpan(text: 'National Art Museum'),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCrowdCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.blueGrey.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RichText(
+            text: TextSpan(
+              style: TextStyles.body2.copyWith(color: Colors.white),
+              children: [
+                TextSpan(
+                  text: 'Estimated crowd: ',
+                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
+                ),
+                TextSpan(
+                  text: 'Medium',
+                  style: TextStyles.body2.copyWith(
+                    color: AppColors.warning,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                TextSpan(
+                  text: ' | Recommended path: ',
+                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Entrance Pyramid (Fast lane available)',
+            style: TextStyles.body2.copyWith(color: Colors.white),
           ),
         ],
       ),
