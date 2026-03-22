@@ -157,7 +157,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.view_in_ar,
                       size: 80,
                       color: AppColors.secondary,
@@ -209,7 +209,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             left: 0,
             right: 0,
             child: Container(
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.bottomCenter,
                   end: Alignment.topCenter,
@@ -309,7 +309,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         ),
                         child: Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.info_outline,
                               color: Colors.white70,
                               size: 20,

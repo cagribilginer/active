@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
+import 'package:active/features/companion/presentation/controllers/companion_provider.dart';
+import 'package:active/features/companion/domain/entities/user_context_entity.dart';
+import 'package:active/features/user_profile/domain/repositories/user_profile_repository.dart';
+import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
 
 /// Companion Chat Page - AI chat interface
-class CompanionChatPage extends StatefulWidget {
+class CompanionChatPage extends ConsumerStatefulWidget {
   const CompanionChatPage({super.key});
 
   @override
-  State<CompanionChatPage> createState() => _CompanionChatPageState();
+  ConsumerState<CompanionChatPage> createState() => _CompanionChatPageState();
 }
 
-class _CompanionChatPageState extends State<CompanionChatPage> {
+class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
   final TextEditingController _messageController = TextEditingController();
   final List<_ChatMessage> _messages = [
     _ChatMessage(
@@ -26,33 +31,69 @@ class _CompanionChatPageState extends State<CompanionChatPage> {
     super.dispose();
   }
 
-  void _sendMessage() {
+  void _sendMessage() async {
     if (_messageController.text.isEmpty) return;
+
+    final userMessage = _messageController.text;
 
     setState(() {
       // Add user message
       _messages.add(_ChatMessage(
-        text: _messageController.text,
+        text: userMessage,
         isUser: true,
         timestamp: DateTime.now(),
       ));
 
       // Clear input
       _messageController.clear();
-
-      // Simulate AI response (mock)
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted) {
-          setState(() {
-            _messages.add(_ChatMessage(
-              text: 'That\'s a great question! Based on your current location and preferences, I recommend visiting the nearby cafe first.',
-              isUser: false,
-              timestamp: DateTime.now(),
-            ));
-          });
-        }
-      });
     });
+
+    // Create mock user context (in real app, this would come from user profile/location services)
+    final mockContext = UserContextEntity(
+      userId: 'user123',
+      currentLocation: GeospatialLocationEntity(
+        latitude: 40.7128,
+        longitude: -74.0060,
+        altitude: 10.0,
+        accuracy: 5.0,
+        timestamp: DateTime.now(), 
+      ),
+      fatigueLevel: FatigueLevel.lowFatigue,
+      stepCount: 5000,
+      heartRate: 70,
+      travelDuration: const Duration(hours: 2),
+      currentActivity: 'exploring',
+      timestamp: DateTime.now(),
+    );
+
+    try {
+      // Get AI response directly from repository
+      final repository = ref.read(companionRepositoryProvider);
+      final response = await repository.getCompanionResponse(
+        userMessage: userMessage,
+        context: mockContext,
+      );
+
+      if (mounted) {
+        setState(() {
+          _messages.add(_ChatMessage(
+            text: response.messageText,
+            isUser: false,
+            timestamp: response.timestamp,
+          ));
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _messages.add(_ChatMessage(
+            text: 'Sorry, I encountered an error: $e',
+            isUser: false,
+            timestamp: DateTime.now(),
+          ));
+        });
+      }
+    }
   }
 
   @override
