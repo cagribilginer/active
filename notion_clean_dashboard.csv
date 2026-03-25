@@ -1,0 +1,35 @@
+Task Name,Assigned To,Due Date,Status,Priority,Module,Week
+Create ArDatasource (abstract interface),Person 1,2026-03-15,Not Started,High,AR,Week 1
+Create ArAnchorModel,Person 1,2026-03-15,Not Started,High,AR,Week 1
+Create ArRepositoryImpl,Person 1,2026-03-22,Not Started,High,AR,Week 2
+Wire ArRepository to Riverpod,Person 1,2026-03-29,Not Started,High,AR,Week 3
+Integrate Google AR Core API,Person 1,2026-04-05,Not Started,High,AR,Week 4
+Create CompanionDatasource (abstract),Person 2,2026-03-15,Not Started,High,Companion,Week 1
+Create CompanionResponseModel,Person 2,2026-03-15,Not Started,High,Companion,Week 1
+Create CompanionRepositoryImpl,Person 2,2026-03-22,Not Started,High,Companion,Week 2
+Wire CompanionRepository to Riverpod,Person 2,2026-03-29,Not Started,High,Companion,Week 3
+Integrate OpenAI GPT-4 API,Person 2,2026-04-05,Not Started,High,Companion,Week 4
+Create VoiceDatasource (abstract),Person 3,2026-03-15,Not Started,High,Voice,Week 1
+Create AudioModel,Person 3,2026-03-15,Not Started,High,Voice,Week 1
+Create VoiceRepositoryImpl,Person 3,2026-03-22,Not Started,High,Voice,Week 2
+Wire Voice providers to Riverpod,Person 3,2026-03-29,Not Started,High,Voice,Week 3
+Integrate Whisper (OpenAI STT),Person 3,2026-04-05,Not Started,High,Voice,Week 4
+Create UserProfileDatasource,Person 3,2026-03-15,Not Started,High,User Profile,Week 1
+Create UserModel,Person 3,2026-03-15,Not Started,High,User Profile,Week 1
+Create UserProfileRepositoryImpl,Person 3,2026-03-22,Not Started,High,User Profile,Week 2
+Integrate Apple HealthKit / Google Fit,Person 3,2026-04-12,Not Started,High,User Profile,Week 5
+Implement NASA-TLX scoring,Person 3,2026-04-19,Not Started,High,User Profile,Week 6
+Create NavigationDatasource,Person 4,2026-03-15,Not Started,High,Navigation,Week 1
+Create POIModel,Person 4,2026-03-15,Not Started,High,Navigation,Week 1
+Create NavigationRepositoryImpl,Person 4,2026-03-22,Not Started,High,Navigation,Week 2
+Create PoiCardWidget,Person 4,2026-03-22,Not Started,Medium,Navigation,Week 2
+Create HealthMetricCard widget,Person 4,2026-03-22,Not Started,Medium,Navigation,Week 2
+Create ChatBubbleWidget,Person 4,2026-03-22,Not Started,Medium,Navigation,Week 2
+Create FatigueIndicator widget,Person 4,2026-03-22,Not Started,Medium,Navigation,Week 2
+Wire NavigationRepository to Riverpod,Person 4,2026-03-29,Not Started,High,Navigation,Week 3
+Add loading states to all pages,Person 4,2026-03-29,Not Started,Medium,Navigation,Week 3
+Add error handling UI,Person 4,2026-03-29,Not Started,Medium,Navigation,Week 3
+Integrate Google Maps API,Person 4,2026-04-05,Not Started,High,Navigation,Week 4
+Create integration tests,Person 4,2026-04-12,Not Started,High,Navigation,Week 5
+Setup GitHub Actions CI/CD,Person 4,2026-04-19,Not Started,High,Navigation,Week 6
+Final QA & bug fixes,Person 4,2026-04-26,Not Started,High,Navigation,Week 7
