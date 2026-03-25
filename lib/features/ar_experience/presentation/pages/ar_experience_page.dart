@@ -6,6 +6,7 @@ import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 
 /// AR Experience Page - Shows AR view with virtual POI anchors
 class ArExperiencePage extends ConsumerStatefulWidget {
@@ -146,60 +147,73 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       ),
       body: Stack(
         children: [
-          // AR viewport - Camera feed or placeholder
-          if (_isArActive && _cameraInitialized && _cameraController != null)
-            SizedBox.expand(
-              child: CameraPreview(_cameraController!),
-            )
-          else
-            Container(
-              color: Colors.black87,
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.view_in_ar,
-                      size: 80,
-                      color: AppColors.secondary,
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      'AR View',
-                      style: TextStyles.headline4.copyWith(
-                        color: Colors.white,
+          // AR content — managed by power saver.
+          // The wrapper keeps the camera widget alive (Offstage) while
+          // power-saving, then pauses/resumes the camera sensor via callbacks.
+          ArPowerSaverWrapper(
+            enabled: _isArActive && _cameraInitialized,
+            onPowerSaveStart: () => _cameraController?.pausePreview(),
+            onPowerSaveEnd: () => _cameraController?.resumePreview(),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // AR viewport - Camera feed or placeholder
+                if (_isArActive && _cameraInitialized && _cameraController != null)
+                  SizedBox.expand(
+                    child: CameraPreview(_cameraController!),
+                  )
+                else
+                  Container(
+                    color: Colors.black87,
+                    child: Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.view_in_ar,
+                            size: 80,
+                            color: AppColors.secondary,
+                          ),
+                          const SizedBox(height: 24),
+                          Text(
+                            'AR View',
+                            style: TextStyles.headline4.copyWith(
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _cameraInitialized
+                                ? 'Tap "Start AR" to activate camera'
+                                : 'Initializing camera...',
+                            style: TextStyles.body2.copyWith(
+                              color: Colors.white70,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _cameraInitialized
-                          ? 'Tap "Start AR" to activate camera'
-                          : 'Initializing camera...',
-                      style: TextStyles.body2.copyWith(
-                        color: Colors.white70,
-                      ),
-                      textAlign: TextAlign.center,
+                  ),
+
+                if (_isArActive && _cameraInitialized)
+                  Positioned(
+                    top: 16,
+                    left: 12,
+                    right: 72,
+                    child: Column(
+                      children: [
+                        _buildPoiCard(),
+                        const SizedBox(height: 10),
+                        _buildCrowdCard(),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+              ],
             ),
+          ),
 
-          if (_isArActive && _cameraInitialized)
-            Positioned(
-              top: 16,
-              left: 12,
-              right: 72,
-              child: Column(
-                children: [
-                  _buildPoiCard(),
-                  const SizedBox(height: 10),
-                  _buildCrowdCard(),
-                ],
-              ),
-            ),
-
-          // Overlay controls
+          // Overlay controls — always visible, even during power-save
           Positioned(
             top: 16,
             right: 16,

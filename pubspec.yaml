@@ -60,6 +60,7 @@ dependencies:
   # Camera & AR
   camera: ^0.10.0
   permission_handler: ^11.4.0
+  sensors_plus: ^4.0.2
 
   # Voice & Audio
   record: ^4.4.0  # For audio recording
