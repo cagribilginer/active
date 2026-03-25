@@ -1,5 +1,6 @@
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
+import 'package:active/features/ar_experience/domain/entities/vps_availability_result.dart';
 
 /// Abstract repository for AR experience operations following the Repository Pattern
 abstract class ArRepository {
@@ -27,4 +28,13 @@ abstract class ArRepository {
 
   /// Get current camera pose
   Future<Map<String, double>> getCameraPose();
+
+  /// Returns [true] if the device supports ARCore Geospatial API.
+  Future<bool> isGeospatialSupported();
+
+  /// Checks VPS availability at the given coordinates via the ARCore service.
+  Future<VpsAvailabilityResult> checkVpsAvailability({
+    required double latitude,
+    required double longitude,
+  });
 }

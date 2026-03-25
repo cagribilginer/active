@@ -11,6 +11,8 @@ import 'package:ar_flutter_plugin/models/ar_anchor.dart';
 import 'package:ar_flutter_plugin/models/ar_node.dart';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as vector;
+import 'package:active/core/constants/ar_constants.dart';
+import 'package:active/features/ar_experience/data/services/ar_sphere_generator.dart';
 
 /// Raw debug data snapshot from the ARCore/ARKit session.
 ///
@@ -267,39 +269,54 @@ class ArSessionService {
     );
   }
 
-  /// Place a 3D node at a geographic location using a geospatial anchor
+  /// Place a blue sphere POI marker at a geographic location.
+  ///
+  /// The sphere is generated procedurally at runtime via [ArSphereGenerator]
+  /// and loaded as a [NodeType.fileSystemAppFolderGLTF2] node — no GLB asset
+  /// file needs to ship with the app.
+  ///
+  /// For true Geospatial world-locking, the native [GeospatialPlugin] creates
+  /// the ARCore/ARKit anchor via the platform channel.  This Flutter-side anchor
+  /// is used for the visual node attachment managed by ar_flutter_plugin.
+  ///
+  /// Returns [name] on success, or [null] if the session is not ready.
   Future<String?> placeGeoAnchor({
     required double latitude,
     required double longitude,
     required double altitude,
     required String name,
-    String? modelUri,
+    String? modelUri, // ignored; sphere is always generated procedurally
   }) async {
     if (!_isInitialized || _anchorManager == null) {
       return null;
     }
 
-    // Create a node to visualize the anchor
-    final node = ARNode(
-      type: NodeType.webGLB,
-      uri: modelUri ?? 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
-      scale: vector.Vector3(0.2, 0.2, 0.2),
-      position: vector.Vector3(0, 0, 0),
-      rotation: vector.Vector4(1.0, 0.0, 0.0, 0.0),
+    // ── 1. Generate (or reuse) the blue sphere GLB on disk ──────────────────
+    // generateAndSave() is fast after the first call because it overwrites the
+    // same file; subsequent placements skip disk I/O if the file already exists.
+    final String sphereRelativeUri = await ArSphereGenerator.generateAndSave(
+      radius: kPoiSphereRadius,
     );
 
-    // Create an anchor at the world position
-    // Note: ar_flutter_plugin uses plane anchors by default;
-    // for true geospatial, we create a plane anchor at origin
-    // and offset based on GPS bearing/distance calculations
-    final anchor = ARPlaneAnchor(
-      transformation: Matrix4.identity(),
+    // ── 2. Build the ARNode referencing the on-disk sphere GLB ──────────────
+    final node = ARNode(
+      type:     NodeType.fileSystemAppFolderGLTF2,
+      uri:      sphereRelativeUri,   // e.g. "ar_blue_sphere.glb"
+      scale:    vector.Vector3.all(kPoiSphereNodeScale),
+      position: vector.Vector3(0.0, 0.0, 0.0),
+      rotation: vector.Vector4(0.0, 1.0, 0.0, 0.0),
     );
+
+    // ── 3. Create a plane anchor as the Flutter-side attachment point ────────
+    // The real Geospatial world-lock is handled natively by GeospatialPlugin.
+    // This anchor keeps the visual node registered inside ar_flutter_plugin's
+    // scene graph so it transforms with the AR session correctly.
+    final anchor = ARPlaneAnchor(transformation: Matrix4.identity());
 
     final didAdd = await _anchorManager!.addAnchor(anchor);
     if (didAdd == true) {
       await _objectManager!.addNode(node, planeAnchor: anchor);
-      _activeNodes[name] = node;
+      _activeNodes[name]   = node;
       _activeAnchors[name] = anchor;
       _emitAnchorUpdate();
       return name;

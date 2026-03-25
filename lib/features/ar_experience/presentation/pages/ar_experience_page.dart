@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:camera/camera.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
+import 'package:active/features/ar_experience/data/services/indoor_outdoor_detector.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
+import 'package:active/features/ar_experience/presentation/widgets/place_anchor_bottom_sheet.dart';
 
 /// AR Experience Page - Shows AR view with virtual POI anchors
 class ArExperiencePage extends ConsumerStatefulWidget {
@@ -213,6 +218,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             ),
           ),
 
+          // Geospatial status overlay — top of screen
+          const ArStatusOverlay(),
+
           // Overlay controls — always visible, even during power-save
           Positioned(
             top: 16,
@@ -222,6 +230,35 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               backgroundColor: Colors.white,
               onPressed: () => ArSettingsPage.push(context),
               child: const Icon(Icons.tune, color: Colors.black),
+            ),
+          ),
+
+          // VPS check + Place POI — vertically centred on the right edge
+          Positioned(
+            right: 16,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FloatingActionButton(
+                    heroTag: 'place_poi',
+                    onPressed: _isArActive ? _showPlaceAnchorSheet : null,
+                    tooltip: 'Place POI',
+                    backgroundColor: _isArActive ? null : Colors.grey,
+                    child: const Icon(Icons.add_location_alt),
+                  ),
+                  const SizedBox(height: 16),
+                  FloatingActionButton(
+                    heroTag: 'vps_check',
+                    onPressed: _isArActive ? _checkVps : null,
+                    tooltip: 'Check VPS',
+                    backgroundColor: _isArActive ? null : Colors.grey,
+                    child: const Icon(Icons.satellite_alt),
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -302,6 +339,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                   }
                                   await arNotifier.initializeArSession();
                                   setState(() => _isArActive = true);
+                                  // Kick off geospatial support check
+                                  ref.read(geospatialProvider.notifier).onSessionReady();
                                   print('✅ AR session started');
                                 }
                               },
@@ -356,6 +395,86 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _checkVps() async {
+    // 1. Show "Checking VPS…" in the overlay immediately
+    ref.read(geospatialProvider.notifier).checkVpsAvailability(
+      latitude: 0, longitude: 0, checkingOnly: true,
+    );
+
+    try {
+      // 2. Request location permission explicitly
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (!mounted) return;
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        ref.read(geospatialProvider.notifier).setError(
+          'Location permission is required for VPS check.',
+        );
+        return;
+      }
+
+      // 3. Get position once — reuse it for both detection and VPS call
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.best,
+      ).timeout(const Duration(seconds: 8));
+
+      if (!mounted) return;
+
+      // 4. Indoor/outdoor check using the accuracy we already have
+      final detection = IndoorOutdoorDetector.fromAccuracy(position.accuracy);
+
+      if (detection.isIndoor) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('You appear to be indoors'),
+            content: Text(
+              'GPS accuracy: ${position.accuracy.toStringAsFixed(0)} m\n\n'
+              'VPS works best outdoors with Street View coverage. '
+              'Results may be inaccurate indoors.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Check anyway'),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+
+      // 5. Fire the actual VPS check
+      ref.read(geospatialProvider.notifier).checkVpsAvailability(
+        latitude:  position.latitude,
+        longitude: position.longitude,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ref.read(geospatialProvider.notifier).setError(
+        'Location error: $e',
+      );
+    }
+  }
+
+  void _showPlaceAnchorSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => const PlaceAnchorBottomSheet(),
     );
   }
 

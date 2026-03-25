@@ -1,7 +1,12 @@
 import 'package:get_it/get_it.dart';
+import 'package:active/core/constants/ar_constants.dart';
+import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
+import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
+import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart';
+import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart';
 
 /// Service Locator using GetIt for dependency injection
 /// 
@@ -27,8 +32,7 @@ Future<void> setupServiceLocator() async {
 
   // Feature Repositories
   _setupArRepository();
-  print('✅ [DI] ArRepository registered');
-  
+
   _setupCompanionRepository();
   _setupVoiceRepository();
   _setupUserProfileRepository();
@@ -53,15 +57,32 @@ void _setupCoreServices() {
 
 /// Register AR feature repositories
 void _setupArRepository() {
-  // Register datasource
+  // Native geospatial datasource (platform channels)
+  getIt.registerSingleton<IArNativeDatasource>(ArNativeDatasource());
+
+  // Mock datasource for non-AR operations
   getIt.registerSingleton<MockArDatasource>(MockArDatasource());
 
-  // Register repository implementation
+  // Repository implementation
   getIt.registerSingleton<ArRepository>(
     ArRepositoryImpl(
-      arDatasource: getIt<MockArDatasource>(),
+      arDatasource:     getIt<MockArDatasource>(),
+      nativeDatasource: getIt<IArNativeDatasource>(),
     ),
   );
+
+  // Use cases
+  getIt.registerSingleton<CheckGeospatialSupportUsecase>(
+    CheckGeospatialSupportUsecase(getIt<ArRepository>()),
+  );
+  getIt.registerSingleton<CheckVpsAvailabilityUsecase>(
+    CheckVpsAvailabilityUsecase(getIt<ArRepository>()),
+  );
+  getIt.registerSingleton<PlaceGeospatialAnchorUsecase>(
+    PlaceGeospatialAnchorUsecase(getIt<ArRepository>()),
+  );
+
+  print('✅ [DI] ArRepository + Geospatial use cases registered');
 }
 
 /// Register Companion/AI feature repositories

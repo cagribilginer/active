@@ -1,9 +1,11 @@
 import 'package:active/core/errors/exceptions.dart';
 import 'package:active/core/errors/failure.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_datasource.dart';
+import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/models/ar_anchor_model.dart';
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
+import 'package:active/features/ar_experience/domain/entities/vps_availability_result.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 
 /// Concrete implementation of ArRepository
@@ -12,9 +14,11 @@ import 'package:active/features/ar_experience/domain/repositories/ar_repository.
 /// between data models and domain entities.
 class ArRepositoryImpl implements ArRepository {
   final ArDatasource arDatasource;
+  final IArNativeDatasource? nativeDatasource;
 
   ArRepositoryImpl({
     required this.arDatasource,
+    this.nativeDatasource,
   });
 
   @override
@@ -139,6 +143,35 @@ class ArRepositoryImpl implements ArRepository {
       throw ServerFailure(message: e.message);
     } catch (e) {
       throw ServerFailure(message: 'Failed to get camera pose: ${e.toString()}');
+    }
+  }
+
+  @override
+  Future<bool> isGeospatialSupported() async {
+    try {
+      return await nativeDatasource?.checkGeospatialSupport() ?? false;
+    } catch (e) {
+      throw HardwareFailure(
+          message: 'Geospatial support check failed: ${e.toString()}');
+    }
+  }
+
+  @override
+  Future<VpsAvailabilityResult> checkVpsAvailability({
+    required double latitude,
+    required double longitude,
+  }) async {
+    try {
+      return await nativeDatasource?.checkVpsAvailability(
+              latitude, longitude) ??
+          VpsAvailabilityResult(
+            status:    VpsAvailabilityStatus.unknown,
+            latitude:  latitude,
+            longitude: longitude,
+          );
+    } catch (e) {
+      throw ServerFailure(
+          message: 'VPS availability check failed: ${e.toString()}');
     }
   }
 }
