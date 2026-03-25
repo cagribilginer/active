@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
 
 /// AR Experience Page - Shows AR view with virtual POI anchors
 class ArExperiencePage extends ConsumerStatefulWidget {
@@ -205,15 +206,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             child: FloatingActionButton(
               mini: true,
               backgroundColor: Colors.white,
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Settings panel'),
-                    duration: Duration(milliseconds: 500),
-                  ),
-                );
-              },
-              child: const Icon(Icons.settings, color: Colors.black),
+              onPressed: () => ArSettingsPage.push(context),
+              child: const Icon(Icons.tune, color: Colors.black),
             ),
           ),
 
