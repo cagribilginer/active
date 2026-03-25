@@ -5,6 +5,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/controllers/ar_settings_provider.dart';
+import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
 
 /// AR Experience Page - Shows AR view with virtual POI anchors
 class ArExperiencePage extends ConsumerStatefulWidget {
@@ -198,22 +200,15 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               ),
             ),
 
-          // Overlay controls
+          // Settings button
           Positioned(
             top: 16,
             right: 16,
             child: FloatingActionButton(
               mini: true,
               backgroundColor: Colors.white,
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Settings panel'),
-                    duration: Duration(milliseconds: 500),
-                  ),
-                );
-              },
-              child: const Icon(Icons.settings, color: Colors.black),
+              onPressed: () => ArSettingsPage.push(context),
+              child: const Icon(Icons.tune, color: Colors.black),
             ),
           ),
 
@@ -352,6 +347,31 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   }
 
   Widget _buildPoiCard() {
+    final settings = ref.watch(arSettingsProvider);
+    final rows = <Widget>[];
+
+    rows.add(
+      Text(
+        'LOUVRE MUSEUM',
+        style: TextStyles.headline4.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+
+    if (settings.showStatus) {
+      rows.add(const SizedBox(height: 8));
+      rows.add(_poiRow('Status', 'Open until 21:45 (Special evening hours)'));
+    }
+    if (settings.showRatings) {
+      rows.add(const SizedBox(height: 4));
+      rows.add(_poiRow('Rating', '⭐⭐⭐⭐⭐ 4.8 (823K reviews)'));
+    }
+    rows.add(const SizedBox(height: 4));
+    rows.add(_poiRow('Type', 'National Art Museum'));
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -362,60 +382,33 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        children: rows,
+      ),
+    );
+  }
+
+  Widget _poiRow(String label, String value) {
+    return RichText(
+      text: TextSpan(
+        style: TextStyles.body2.copyWith(color: Colors.white),
         children: [
-          Text(
-            'LOUVRE MUSEUM',
-            style: TextStyles.headline4.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-            ),
+          TextSpan(
+            text: '$label: ',
+            style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 8),
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Status: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: 'Open until 21:45 (Special evening hours)'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Rating: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: '⭐⭐⭐⭐⭐ 4.8 (823K reviews)'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Type: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: 'National Art Museum'),
-              ],
-            ),
-          ),
+          TextSpan(text: value),
         ],
       ),
     );
   }
 
   Widget _buildCrowdCard() {
+    final settings = ref.watch(arSettingsProvider);
+
+    if (!settings.showCrowdData && !settings.showRecommendedPath) {
+      return const SizedBox.shrink();
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -427,33 +420,42 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Estimated crowd: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                TextSpan(
-                  text: 'Medium',
-                  style: TextStyles.body2.copyWith(
-                    color: AppColors.warning,
-                    fontWeight: FontWeight.w700,
+          if (settings.showCrowdData)
+            RichText(
+              text: TextSpan(
+                style: TextStyles.body2.copyWith(color: Colors.white),
+                children: [
+                  TextSpan(
+                    text: 'Estimated crowd: ',
+                    style:
+                        TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
                   ),
-                ),
-                TextSpan(
-                  text: ' | Recommended path: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ],
+                  TextSpan(
+                    text: 'Medium',
+                    style: TextStyles.body2.copyWith(
+                      color: AppColors.warning,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            'Entrance Pyramid (Fast lane available)',
-            style: TextStyles.body2.copyWith(color: Colors.white),
-          ),
+          if (settings.showRecommendedPath) ...[
+            if (settings.showCrowdData) const SizedBox(height: 4),
+            RichText(
+              text: TextSpan(
+                style: TextStyles.body2.copyWith(color: Colors.white),
+                children: [
+                  TextSpan(
+                    text: 'Recommended path: ',
+                    style:
+                        TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const TextSpan(text: 'Entrance Pyramid (Fast lane available)'),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
