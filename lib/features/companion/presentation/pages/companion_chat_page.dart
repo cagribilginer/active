@@ -7,7 +7,6 @@ import 'package:active/features/companion/domain/entities/user_context_entity.da
 import 'package:active/features/user_profile/domain/repositories/user_profile_repository.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
 
-/// Companion Chat Page - AI chat interface
 class CompanionChatPage extends ConsumerStatefulWidget {
   const CompanionChatPage({super.key});
 
@@ -17,6 +16,8 @@ class CompanionChatPage extends ConsumerStatefulWidget {
 
 class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
   final TextEditingController _messageController = TextEditingController();
+  bool _isSending = false;
+
   final List<_ChatMessage> _messages = [
     _ChatMessage(
       text: 'Hello! I\'m your AI travel companion. How can I help you explore today? 🌍',
@@ -31,24 +32,32 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
     super.dispose();
   }
 
-  void _sendMessage() async {
-    if (_messageController.text.isEmpty) return;
+  Future<void> _sendMessage() async {
+    final trimmed = _messageController.text.trim();
+    if (trimmed.isEmpty || _isSending) return;
 
-    final userMessage = _messageController.text;
+    final userMessage = trimmed;
+    _messageController.clear();
 
     setState(() {
-      // Add user message
+      _isSending = true;
+
       _messages.add(_ChatMessage(
         text: userMessage,
         isUser: true,
         timestamp: DateTime.now(),
       ));
 
-      // Clear input
-      _messageController.clear();
+      _messages.add(_ChatMessage(
+        text: '',
+        isUser: false,
+        timestamp: DateTime.now(),
+        isStreaming: true,
+      ));
     });
 
-    // Create mock user context (in real app, this would come from user profile/location services)
+    final aiMessageIndex = _messages.length - 1;
+
     final mockContext = UserContextEntity(
       userId: 'user123',
       currentLocation: GeospatialLocationEntity(
@@ -56,7 +65,7 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
         longitude: -74.0060,
         altitude: 10.0,
         accuracy: 5.0,
-        timestamp: DateTime.now(), 
+        timestamp: DateTime.now(),
       ),
       fatigueLevel: FatigueLevel.lowFatigue,
       stepCount: 5000,
@@ -67,32 +76,42 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
     );
 
     try {
-      // Get AI response directly from repository
       final repository = ref.read(companionRepositoryProvider);
-      final response = await repository.getCompanionResponse(
+
+      await for (final chunk in repository.getCompanionResponseStream(
         userMessage: userMessage,
         context: mockContext,
-      );
+      )) {
+        if (!mounted) return;
 
-      if (mounted) {
         setState(() {
-          _messages.add(_ChatMessage(
-            text: response.messageText,
-            isUser: false,
-            timestamp: response.timestamp,
-          ));
+          final current = _messages[aiMessageIndex];
+          _messages[aiMessageIndex] = current.copyWith(
+            text: current.text + chunk,
+          );
         });
       }
+
+      if (!mounted) return;
+
+      setState(() {
+        _messages[aiMessageIndex] = _messages[aiMessageIndex].copyWith(
+          isStreaming: false,
+          timestamp: DateTime.now(),
+        );
+        _isSending = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _messages.add(_ChatMessage(
-            text: 'Sorry, I encountered an error: $e',
-            isUser: false,
-            timestamp: DateTime.now(),
-          ));
-        });
-      }
+      if (!mounted) return;
+
+      setState(() {
+        _messages[aiMessageIndex] = _messages[aiMessageIndex].copyWith(
+          text: 'Sorry, I encountered an error: $e',
+          isStreaming: false,
+          timestamp: DateTime.now(),
+        );
+        _isSending = false;
+      });
     }
   }
 
@@ -115,7 +134,6 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
       ),
       body: Column(
         children: [
-          // Chat messages
           Expanded(
             child: ListView.builder(
               reverse: true,
@@ -127,66 +145,39 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
               },
             ),
           ),
-
-          // Input area
           Container(
             decoration: BoxDecoration(
               color: Colors.white,
               border: Border(
-                top: BorderSide(
-                  color: AppColors.border,
-                ),
+                top: BorderSide(color: AppColors.border),
               ),
             ),
             padding: const EdgeInsets.all(12),
             child: SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+              child: Row(
                 children: [
-                  // Quick suggestions
-                  if (_messages.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: SizedBox(
-                        height: 40,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            _buildQuickReply('Nearby POIs'),
-                            _buildQuickReply('Best routes'),
-                            _buildQuickReply('Local tips'),
-                          ],
+                  Expanded(
+                    child: TextField(
+                      controller: _messageController,
+                      decoration: InputDecoration(
+                        hintText: _isSending ? 'AI is typing...' : 'Ask me anything...',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
                         ),
                       ),
+                      maxLines: 1,
+                      onSubmitted: (_) => _sendMessage(),
                     ),
-
-                  // Message input
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _messageController,
-                          decoration: InputDecoration(
-                            hintText: 'Ask me anything...',
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(24),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                          ),
-                          maxLines: 1,
-                          onSubmitted: (_) => _sendMessage(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FloatingActionButton(
-                        mini: true,
-                        onPressed: _sendMessage,
-                        child: const Icon(Icons.send),
-                      ),
-                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  FloatingActionButton(
+                    mini: true,
+                    onPressed: _isSending ? null : _sendMessage,
+                    child: Icon(_isSending ? Icons.hourglass_top : Icons.send),
                   ),
                 ],
               ),
@@ -197,21 +188,17 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
     );
   }
 
-  /// Build chat bubble
   Widget _buildChatBubble(_ChatMessage message) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Align(
-        alignment:
-            message.isUser ? Alignment.centerRight : Alignment.centerLeft,
+        alignment: message.isUser ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
           constraints: BoxConstraints(
             maxWidth: MediaQuery.of(context).size.width * 0.75,
           ),
           decoration: BoxDecoration(
-            color: message.isUser
-                ? AppColors.primary
-                : AppColors.surface,
+            color: message.isUser ? AppColors.primary : AppColors.surface,
             borderRadius: BorderRadius.circular(12),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -220,20 +207,28 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                message.text,
+                message.text.isEmpty && message.isStreaming
+                    ? '...'
+                    : message.text,
                 style: TextStyles.body2.copyWith(
-                  color: message.isUser
-                      ? Colors.white
-                      : AppColors.textPrimary,
+                  color: message.isUser ? Colors.white : AppColors.textPrimary,
                 ),
               ),
+              if (message.isStreaming) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'typing...',
+                  style: TextStyles.caption.copyWith(
+                    color: AppColors.textSecondary,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ],
               const SizedBox(height: 4),
               Text(
                 _formatTime(message.timestamp),
                 style: TextStyles.caption.copyWith(
-                  color: message.isUser
-                      ? Colors.white70
-                      : AppColors.textSecondary,
+                  color: message.isUser ? Colors.white70 : AppColors.textSecondary,
                 ),
               ),
             ],
@@ -243,45 +238,37 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
     );
   }
 
-  /// Build quick reply button
-  Widget _buildQuickReply(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: ActionChip(
-        backgroundColor: AppColors.primaryLight,
-        label: Text(text),
-        onPressed: () {
-          _messageController.text = text;
-          _sendMessage();
-        },
-      ),
-    );
-  }
-
-  /// Format timestamp
-  String _formatTime(DateTime time) {
-    final now = DateTime.now();
-    final diff = now.difference(time);
-
-    if (diff.inMinutes < 1) {
-      return 'now';
-    } else if (diff.inMinutes < 60) {
-      return '${diff.inMinutes}m ago';
-    } else {
-      return '${diff.inHours}h ago';
-    }
+  String _formatTime(DateTime timestamp) {
+    final hour = timestamp.hour.toString().padLeft(2, '0');
+    final minute = timestamp.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 }
 
-/// Chat message model
 class _ChatMessage {
   final String text;
   final bool isUser;
   final DateTime timestamp;
+  final bool isStreaming;
 
   _ChatMessage({
     required this.text,
     required this.isUser,
     required this.timestamp,
+    this.isStreaming = false,
   });
+
+  _ChatMessage copyWith({
+    String? text,
+    bool? isUser,
+    DateTime? timestamp,
+    bool? isStreaming,
+  }) {
+    return _ChatMessage(
+      text: text ?? this.text,
+      isUser: isUser ?? this.isUser,
+      timestamp: timestamp ?? this.timestamp,
+      isStreaming: isStreaming ?? this.isStreaming,
+    );
+  }
 }
