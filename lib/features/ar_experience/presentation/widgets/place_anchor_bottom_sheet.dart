@@ -1,6 +1,7 @@
 // lib/features/ar_experience/presentation/widgets/place_anchor_bottom_sheet.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
 
 /// Bottom sheet that collects lat / lng / alt / heading and dispatches
@@ -16,11 +17,18 @@ class PlaceAnchorBottomSheet extends ConsumerStatefulWidget {
 class _PlaceAnchorBottomSheetState
     extends ConsumerState<PlaceAnchorBottomSheet> {
   final _formKey   = GlobalKey<FormState>();
-  final _latCtrl   = TextEditingController(text: '37.4219983');
-  final _lngCtrl   = TextEditingController(text: '-122.084');
+  final _latCtrl   = TextEditingController();
+  final _lngCtrl   = TextEditingController();
   final _altCtrl   = TextEditingController(text: '0.0');
   final _headCtrl  = TextEditingController(text: '0.0');
-  final _labelCtrl = TextEditingController(text: 'My POI');
+  final _labelCtrl = TextEditingController();
+  bool _loadingLocation = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchLocation();
+  }
 
   @override
   void dispose() {
@@ -28,6 +36,31 @@ class _PlaceAnchorBottomSheetState
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _fetchLocation() async {
+    setState(() => _loadingLocation = true);
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.best,
+      ).timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      _latCtrl.text = pos.latitude.toStringAsFixed(7);
+      _lngCtrl.text = pos.longitude.toStringAsFixed(7);
+      _altCtrl.text = pos.altitude.toStringAsFixed(1);
+    } catch (_) {
+      // Leave fields empty so user can type manually
+    } finally {
+      if (mounted) setState(() => _loadingLocation = false);
+    }
   }
 
   @override
@@ -48,9 +81,23 @@ class _PlaceAnchorBottomSheetState
             children: [
               Text('Place POI Marker',
                   style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              _Field(ctrl: _latCtrl,  label: 'Latitude',   hint: '37.4219983'),
-              _Field(ctrl: _lngCtrl,  label: 'Longitude',  hint: '-122.084'),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                icon: _loadingLocation
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.my_location, size: 18),
+                label: Text(
+                  _loadingLocation ? 'Getting location…' : 'Use my location',
+                ),
+                onPressed: _loadingLocation ? null : _fetchLocation,
+              ),
+              const SizedBox(height: 12),
+              _Field(ctrl: _latCtrl,  label: 'Latitude',   hint: 'e.g. 41.0082'),
+              _Field(ctrl: _lngCtrl,  label: 'Longitude',  hint: 'e.g. 28.9784'),
               _Field(ctrl: _altCtrl,  label: 'Altitude (m above WGS-84)', hint: '0.0'),
               _Field(ctrl: _headCtrl, label: 'Heading (° CW from North)', hint: '0.0'),
               _Field(ctrl: _labelCtrl, label: 'Label', hint: 'Coffee Shop',

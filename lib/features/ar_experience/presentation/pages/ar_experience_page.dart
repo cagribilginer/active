@@ -1,19 +1,28 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:camera/camera.dart';
+import 'package:ar_flutter_plugin/ar_flutter_plugin.dart';
+import 'package:ar_flutter_plugin/datatypes/config_planedetection.dart';
+import 'package:ar_flutter_plugin/managers/ar_anchor_manager.dart';
+import 'package:ar_flutter_plugin/managers/ar_location_manager.dart';
+import 'package:ar_flutter_plugin/managers/ar_object_manager.dart';
+import 'package:ar_flutter_plugin/managers/ar_session_manager.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:permission_handler/permission_handler.dart';
+import 'package:active/core/di/service_locator.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
+import 'package:active/features/ar_experience/presentation/pages/ar_debug_test_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/data/services/indoor_outdoor_detector.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
-import 'package:active/features/ar_experience/presentation/widgets/place_anchor_bottom_sheet.dart';
 
-/// AR Experience Page - Shows AR view with virtual POI anchors
+
+/// AR Experience Page - Shows ARView with blue sphere POI anchors
 class ArExperiencePage extends ConsumerStatefulWidget {
   const ArExperiencePage({super.key});
 
@@ -23,149 +32,117 @@ class ArExperiencePage extends ConsumerStatefulWidget {
 
 class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   bool _isArActive = false;
-  CameraController? _cameraController;
-  bool _cameraInitialized = false;
-  bool _errorShown = false;
+  late final ArSessionService _arSessionService;
+  StreamSubscription<String>? _nodeTapSub;
+
+  /// Tracks which anchor IDs have already had a sphere rendered.
+  final _renderedAnchorIds = <String>{};
 
   @override
   void initState() {
     super.initState();
-    // Don't initialize camera automatically - wait for user to request it
+    _arSessionService = getIt<ArSessionService>();
+    // Subscribe to sphere taps — fires when onNodeTap returns a known anchor ID.
+    _nodeTapSub = _arSessionService.nodeTaps.listen(_onSphereTapped);
   }
 
   @override
   void dispose() {
-    _cameraController?.dispose();
+    _nodeTapSub?.cancel();
+    _arSessionService.dispose();
     super.dispose();
   }
 
-  /// Request and initialize camera
-  Future<void> _requestAndInitializeCamera() async {
-    try {
-      print('📹 Requesting camera permission...');
-      
-      // Check current permission status
-      final currentStatus = await Permission.camera.status;
-      print('📹 Current camera permission status: $currentStatus');
+  /// Called by the nodeTaps stream when the user taps a placed sphere.
+  void _onSphereTapped(String anchorId) {
+    final anchor = ref
+        .read(geospatialProvider)
+        .placedAnchors
+        .cast<ArAnchorEntity?>()
+        .firstWhere((a) => a?.id == anchorId, orElse: () => null);
+    if (anchor == null || !mounted) return;
+    _showPoiDetail(anchor);
+  }
 
-      // Request permission if not already determined
-      final status = await Permission.camera.request();
-      print('📹 Camera permission status after request: $status');
-      
-      if (status.isDenied) {
-        print('❌ Camera permission denied by user');
-        if (mounted) {
-          ScaffoldMessenger.of(context).clearSnackBars();
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Camera permission is required for AR Experience'),
-              backgroundColor: Colors.red,
-              duration: Duration(seconds: 3),
-            ),
-          );
-        }
-        return;
-      }
+  void _showPoiDetail(ArAnchorEntity anchor) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _PoiDetailCard(anchor: anchor),
+    );
+  }
 
-      if (status.isPermanentlyDenied) {
-        print('❌ Camera permission permanently denied');
-        if (mounted) {
-          ScaffoldMessenger.of(context).clearSnackBars();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text(
-                'Camera permission permanently denied. Enable in app settings.',
-              ),
-              backgroundColor: Colors.red,
-              action: SnackBarAction(
-                label: 'Open Settings',
-                onPressed: () => openAppSettings(),
-              ),
-              duration: const Duration(seconds: 5),
-            ),
-          );
-        }
-        return;
-      }
-
-      print('✅ Camera permission granted');
-
-      final cameras = await availableCameras();
-      print('📷 Found ${cameras.length} camera(s)');
-      
-      if (cameras.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).clearSnackBars();
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('No camera found on this device'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-        return;
-      }
-
-      print('📷 Initializing camera controller...');
-
-      if (_cameraController != null) {
-        await _cameraController!.dispose();
-      }
-
-      _cameraController = CameraController(
-        cameras.first,
-        ResolutionPreset.high,
-        enableAudio: false,
-      );
-
-      await _cameraController!.initialize();
-
-      if (mounted) {
-        setState(() => _cameraInitialized = true);
-        print('✅ Camera initialized successfully');
-      }
-    } catch (e) {
-      print('❌ Error initializing camera: $e');
-      if (mounted && !_errorShown) {
-        _errorShown = true;
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Camera error: ${e.toString()}'),
-            backgroundColor: Colors.red,
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      }
-    }
+  /// Called by ARView once the AR engine is ready.
+  void _onARViewCreated(
+    ARSessionManager sessionManager,
+    ARObjectManager objectManager,
+    ARAnchorManager anchorManager,
+    ARLocationManager locationManager,
+  ) {
+    _arSessionService.onArViewCreated(
+      sessionManager,
+      objectManager,
+      anchorManager,
+      locationManager,
+    );
+    // Kick off geospatial support check
+    ref.read(geospatialProvider.notifier).onSessionReady();
   }
 
   @override
   Widget build(BuildContext context) {
     ref.watch(arExperienceNotifierProvider);
     final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
-    
+
+    // When a new anchor is placed, render its blue sphere in the AR scene.
+    ref.listen<GeospatialState>(geospatialProvider, (prev, next) {
+      if (next.status == GeospatialStatus.anchorPlaced &&
+          next.placedAnchor != null) {
+        final anchor = next.placedAnchor!;
+        if (!_renderedAnchorIds.contains(anchor.id)) {
+          _renderedAnchorIds.add(anchor.id);
+          _arSessionService.placeGeoAnchor(
+            latitude:  anchor.latitude,
+            longitude: anchor.longitude,
+            altitude:  anchor.altitude,
+            name:      anchor.id,
+          );
+        }
+      }
+    });
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('AR Experience'),
         elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.bug_report_outlined),
+            tooltip: 'AR Debug Test',
+            onPressed: () => ArDebugTestPage.push(context),
+          ),
+        ],
       ),
       body: Stack(
         children: [
           // AR content — managed by power saver.
-          // The wrapper keeps the camera widget alive (Offstage) while
-          // power-saving, then pauses/resumes the camera sensor via callbacks.
           ArPowerSaverWrapper(
-            enabled: _isArActive && _cameraInitialized,
-            onPowerSaveStart: () => _cameraController?.pausePreview(),
-            onPowerSaveEnd: () => _cameraController?.resumePreview(),
+            enabled: _isArActive,
+            onPowerSaveStart: () =>
+                _arSessionService.updateTrackingState('paused'),
+            onPowerSaveEnd: () =>
+                _arSessionService.updateTrackingState('normal'),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // AR viewport - Camera feed or placeholder
-                if (_isArActive && _cameraInitialized && _cameraController != null)
-                  SizedBox.expand(
-                    child: CameraPreview(_cameraController!),
+                // AR viewport — real ARView with plane detection
+                if (_isArActive)
+                  ARView(
+                    onARViewCreated: _onARViewCreated,
+                    planeDetectionConfig:
+                        PlaneDetectionConfig.horizontalAndVertical,
                   )
                 else
                   Container(
@@ -188,9 +165,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            _cameraInitialized
-                                ? 'Tap "Start AR" to activate camera'
-                                : 'Initializing camera...',
+                            'Tap "Start AR" to activate',
                             style: TextStyles.body2.copyWith(
                               color: Colors.white70,
                             ),
@@ -201,19 +176,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                     ),
                   ),
 
-                if (_isArActive && _cameraInitialized)
-                  Positioned(
-                    top: 16,
-                    left: 12,
-                    right: 72,
-                    child: Column(
-                      children: [
-                        _buildPoiCard(),
-                        const SizedBox(height: 10),
-                        _buildCrowdCard(),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
@@ -221,7 +183,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           // Geospatial status overlay — top of screen
           const ArStatusOverlay(),
 
-          // Overlay controls — always visible, even during power-save
+          // Settings button — always visible
           Positioned(
             top: 16,
             right: 16,
@@ -233,31 +195,18 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             ),
           ),
 
-          // VPS check + Place POI — vertically centred on the right edge
+          // VPS check — vertically centred on the right edge
           Positioned(
             right: 16,
             top: 0,
             bottom: 0,
             child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FloatingActionButton(
-                    heroTag: 'place_poi',
-                    onPressed: _isArActive ? _showPlaceAnchorSheet : null,
-                    tooltip: 'Place POI',
-                    backgroundColor: _isArActive ? null : Colors.grey,
-                    child: const Icon(Icons.add_location_alt),
-                  ),
-                  const SizedBox(height: 16),
-                  FloatingActionButton(
-                    heroTag: 'vps_check',
-                    onPressed: _isArActive ? _checkVps : null,
-                    tooltip: 'Check VPS',
-                    backgroundColor: _isArActive ? null : Colors.grey,
-                    child: const Icon(Icons.satellite_alt),
-                  ),
-                ],
+              child: FloatingActionButton(
+                heroTag: 'vps_check',
+                onPressed: _isArActive ? _checkVps : null,
+                tooltip: 'Check VPS',
+                backgroundColor: _isArActive ? null : Colors.grey,
+                child: const Icon(Icons.satellite_alt),
               ),
             ),
           ),
@@ -286,7 +235,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // AR Status
+                      // AR Status indicator
                       Row(
                         children: [
                           Container(
@@ -302,46 +251,26 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                           const SizedBox(width: 8),
                           Text(
                             _isArActive ? 'AR Active' : 'AR Inactive',
-                            style: TextStyles.body2.copyWith(
-                              color: Colors.white,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '4 POIs detected',
-                            style: TextStyles.caption.copyWith(
-                              color: Colors.white70,
-                            ),
+                            style: TextStyles.body2
+                                .copyWith(color: Colors.white),
                           ),
                         ],
                       ),
                       const SizedBox(height: 16),
 
-                      // Action buttons
+                      // Start / Stop AR button
                       Row(
                         children: [
                           Expanded(
                             child: ElevatedButton.icon(
                               onPressed: () async {
                                 if (_isArActive) {
-                                  // Stop AR
                                   setState(() => _isArActive = false);
-                                  await _cameraController?.stopImageStream();
+                                  _renderedAnchorIds.clear();
                                   arNotifier.reset();
                                 } else {
-                                  // Start AR - Request permission and initialize camera
-                                  if (!_cameraInitialized) {
-                                    print('🔄 Initializing camera on button click...');
-                                    await _requestAndInitializeCamera();
-                                    if (!_cameraInitialized) {
-                                      return; // Failed to initialize
-                                    }
-                                  }
                                   await arNotifier.initializeArSession();
                                   setState(() => _isArActive = true);
-                                  // Kick off geospatial support check
-                                  ref.read(geospatialProvider.notifier).onSessionReady();
-                                  print('✅ AR session started');
                                 }
                               },
                               icon: Icon(
@@ -370,7 +299,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         ),
                         child: Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.info_outline,
                               color: Colors.white70,
                               size: 20,
@@ -379,9 +308,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                             Expanded(
                               child: Text(
                                 'Point your camera at POIs to see them in AR',
-                                style: TextStyles.caption.copyWith(
-                                  color: Colors.white70,
-                                ),
+                                style: TextStyles.caption
+                                    .copyWith(color: Colors.white70),
                               ),
                             ),
                           ],
@@ -401,8 +329,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   Future<void> _checkVps() async {
     // 1. Show "Checking VPS…" in the overlay immediately
     ref.read(geospatialProvider.notifier).checkVpsAvailability(
-      latitude: 0, longitude: 0, checkingOnly: true,
-    );
+          latitude: 0,
+          longitude: 0,
+          checkingOnly: true,
+        );
 
     try {
       // 2. Request location permission explicitly
@@ -414,8 +344,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
         ref.read(geospatialProvider.notifier).setError(
-          'Location permission is required for VPS check.',
-        );
+              'Location permission is required for VPS check.',
+            );
         return;
       }
 
@@ -456,133 +386,114 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
       // 5. Fire the actual VPS check
       ref.read(geospatialProvider.notifier).checkVpsAvailability(
-        latitude:  position.latitude,
-        longitude: position.longitude,
-      );
+            latitude: position.latitude,
+            longitude: position.longitude,
+          );
     } catch (e) {
       if (!mounted) return;
-      ref.read(geospatialProvider.notifier).setError(
-        'Location error: $e',
-      );
+      ref
+          .read(geospatialProvider.notifier)
+          .setError('Location error: $e');
     }
   }
 
-  void _showPlaceAnchorSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => const PlaceAnchorBottomSheet(),
-    );
-  }
+}
 
-  Widget _buildPoiCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: Colors.blueGrey.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
-      ),
+// ── POI detail card (shown when a sphere is tapped) ───────────────────────────
+
+class _PoiDetailCard extends StatelessWidget {
+  const _PoiDetailCard({required this.anchor});
+  final ArAnchorEntity anchor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'LOUVRE MUSEUM',
-            style: TextStyles.headline4.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
+          // Handle bar
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
           ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const Icon(Icons.place, color: Colors.blue, size: 28),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  anchor.poiName,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _InfoRow(label: 'Latitude',  value: anchor.latitude.toStringAsFixed(7)),
+          _InfoRow(label: 'Longitude', value: anchor.longitude.toStringAsFixed(7)),
+          _InfoRow(label: 'Altitude',  value: '${anchor.altitude.toStringAsFixed(1)} m'),
+          if (anchor.description != null && anchor.description!.isNotEmpty)
+            _InfoRow(label: 'Note', value: anchor.description!),
           const SizedBox(height: 8),
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Status: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: 'Open until 21:45 (Special evening hours)'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Rating: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: '⭐⭐⭐⭐⭐ 4.8 (823K reviews)'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Type: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const TextSpan(text: 'National Art Museum'),
-              ],
-            ),
+          Text(
+            'Added ${_formatDate(anchor.createdAt)}',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: Colors.grey),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildCrowdCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.blueGrey.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          RichText(
-            text: TextSpan(
-              style: TextStyles.body2.copyWith(color: Colors.white),
-              children: [
-                TextSpan(
-                  text: 'Estimated crowd: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-                TextSpan(
-                  text: 'Medium',
-                  style: TextStyles.body2.copyWith(
-                    color: AppColors.warning,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                TextSpan(
-                  text: ' | Recommended path: ',
-                  style: TextStyles.body2.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            'Entrance Pyramid (Fast lane available)',
-            style: TextStyles.body2.copyWith(color: Colors.white),
-          ),
-        ],
-      ),
-    );
+  String _formatDate(DateTime dt) {
+    final now = DateTime.now();
+    final diff = now.difference(dt);
+    if (diff.inMinutes < 1) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${dt.day}/${dt.month}/${dt.year}';
   }
 }
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 80,
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(value, style: const TextStyle(fontSize: 13)),
+            ),
+          ],
+        ),
+      );
+}
+

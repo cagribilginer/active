@@ -1,6 +1,6 @@
 import 'package:get_it/get_it.dart';
-import 'package:active/core/constants/ar_constants.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
@@ -57,6 +57,9 @@ void _setupCoreServices() {
 
 /// Register AR feature repositories
 void _setupArRepository() {
+  // AR session service (manages ARView managers and sphere placement)
+  getIt.registerSingleton<ArSessionService>(ArSessionService());
+
   // Native geospatial datasource (platform channels)
   getIt.registerSingleton<IArNativeDatasource>(ArNativeDatasource());
 
