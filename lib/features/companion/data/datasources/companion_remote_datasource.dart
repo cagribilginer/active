@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-/// Remote data source for AI companion operations
 abstract class CompanionRemoteDataSource {
   Future<Map<String, dynamic>> sendChatMessage(
     String message, {
@@ -20,8 +20,8 @@ class CompanionRemoteDataSourceImpl implements CompanionRemoteDataSource {
 
   CompanionRemoteDataSourceImpl({
     required this.client,
-    this.baseUrl = 'http://127.0.0.1:8000',
-  });
+    String? baseUrl,
+  }) : baseUrl = baseUrl ?? dotenv.env['BASE_URL']!;
 
   @override
   Future<Map<String, dynamic>> sendChatMessage(
