@@ -3,10 +3,18 @@ from fastapi.responses import StreamingResponse
 import requests
 from typing import List, Dict
 import json
+import os
+from dotenv import load_dotenv
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 
 app = FastAPI()
 
-# Store conversation history in memory (in production, use a database)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+print("Loaded key:", GEMINI_API_KEY[:10] if GEMINI_API_KEY else None)
+
 conversation_history: List[Dict] = []
 
 
@@ -19,7 +27,7 @@ def build_full_prompt(prompt: str, context: dict) -> str:
 
     user_context_str = json.dumps(context, ensure_ascii=False) if context else "{}"
 
-    full_prompt = f"""
+    return f"""
 You are a travel companion assistant inside a Flutter app.
 
 Your job:
@@ -27,24 +35,25 @@ Your job:
 - Be concise, clear, and natural.
 - Do not be overly enthusiastic, dramatic, or repetitive.
 - Avoid long introductions, greetings, and filler sentences.
-- Do not say things like "I'm excited to help", "Let's get started", or similar.
 - Answer directly.
 
 Location rules:
-- Only use the location explicitly provided in the user context.
-- Do not guess the user's city or country.
-- If the location is missing, unclear, or obviously placeholder data, do not assume a place.
-- If location-specific advice is needed and location is unclear, briefly ask for it.
+- Distinguish between the user's current location and the destination mentioned in the message.
+- If the user explicitly mentions a city or destination, use that destination for the answer.
+- Do not ask for the user's current location if the question is clearly about a named destination.
+- Only ask for location when the request depends on the user's actual current position and no destination was provided.
+- If additional_metadata.location_is_mock is true, do not rely on the provided coordinates for destination-specific answers.
+- Do not guess the user's city or country unless explicitly provided.
+
+Weather/travel planning rules:
+- For questions like "temperature in Istanbul" or "plan a trip to Istanbul", treat Istanbul as the target place.
+- If live or real-time data is required and you do not actually have access to live data, say so briefly instead of inventing it.
+- If the user asks for a travel plan for a named city, create the plan for that city without asking for current location.
 
 Style rules:
 - Default to short answers: 2 to 5 sentences unless the user asks for more detail.
-- Prefer bullet points only when listing options or steps.
-- Be specific and useful.
-- If the user asks a simple question, give a short answer.
-- If the user asks for recommendations, give practical recommendations first.
-
+- Prefer bullet points only for steps, itineraries, or option lists.
 - If preferred_tone is "concise", keep the answer especially brief.
-- If additional_metadata.location_is_mock is true, do not make location-specific assumptions.
 
 Context:
 {user_context_str}
@@ -57,8 +66,54 @@ Current user message:
 Now write the assistant response.
 """.strip()
 
-    return full_prompt
 
+import time
+
+def call_gemini(full_prompt: str):
+    if not GEMINI_API_KEY:
+        return None, "GEMINI_API_KEY is missing"
+
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent"
+
+    last_error = None
+
+    for attempt in range(3):
+        response = requests.post(
+            url,
+            headers={
+                "Content-Type": "application/json",
+                "X-goog-api-key": GEMINI_API_KEY,
+            },
+            json={
+                "contents": [
+                    {
+                        "parts": [{"text": full_prompt}]
+                    }
+                ]
+            },
+            timeout=60,
+        )
+
+        print("Gemini status:", response.status_code)
+        print("Gemini body:", response.text)
+
+        if response.status_code == 200:
+            data = response.json()
+            try:
+                text = data["candidates"][0]["content"]["parts"][0]["text"]
+                return text, None
+            except Exception as e:
+                return None, f"Unexpected Gemini response format: {e} - {data}"
+
+        last_error = f"Gemini API error: {response.status_code} - {response.text}"
+
+        if response.status_code == 503 and attempt < 2:
+            time.sleep(2 * (attempt + 1))
+            continue
+
+        break
+
+    return None, last_error
 
 @app.post("/chat")
 async def chat(data: dict):
@@ -66,34 +121,21 @@ async def chat(data: dict):
     context = data.get("context", {})
 
     full_prompt = build_full_prompt(prompt, context)
+    text, error = call_gemini(full_prompt)
 
-    response = requests.post(
-        "http://localhost:11434/api/generate",
-        json={
-            "model": "llama3",
-            "prompt": full_prompt,
-            "stream": False
-        },
-        timeout=120,
-    )
+    if error:
+        return {"response": error}
 
-    if response.status_code == 200:
-        ai_response = response.json()["response"]
+    conversation_history.append({
+        "user": prompt,
+        "assistant": text,
+        "context": context
+    })
 
-        conversation_history.append({
-            "user": prompt,
-            "assistant": ai_response,
-            "context": context
-        })
+    if len(conversation_history) > 20:
+        conversation_history.pop(0)
 
-        if len(conversation_history) > 20:
-            conversation_history.pop(0)
-
-        return {"response": ai_response}
-
-    return {
-        "response": "Sorry, I'm having trouble connecting to the AI service right now."
-    }
+    return {"response": text}
 
 
 @app.post("/chat/stream")
@@ -104,54 +146,21 @@ async def chat_stream(data: dict):
     full_prompt = build_full_prompt(prompt, context)
 
     def generate():
-        full_response = ""
+        text, error = call_gemini(full_prompt)
 
-        with requests.post(
-            "http://localhost:11434/api/generate",
-            json={
-                "model": "llama3",
-                "prompt": full_prompt,
-                "stream": True
-            },
-            stream=True,
-            timeout=120,
-        ) as response:
-            response.raise_for_status()
+        if error:
+            yield error
+            return
 
-            for line in response.iter_lines():
-                if not line:
-                    continue
-
-                decoded = json.loads(line.decode("utf-8"))
-                chunk = decoded.get("response", "")
-                done = decoded.get("done", False)
-
-                if chunk:
-                    full_response += chunk
-                    yield chunk
-
-                if done:
-                    break
-
-        conversation_history.append({
-            "user": prompt,
-            "assistant": full_response,
-            "context": context
-        })
-
-        if len(conversation_history) > 20:
-            conversation_history.pop(0)
+        for word in text.split():
+            yield word + " "
 
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
 
 
-@app.post("/reset")
-async def reset_conversation():
-    global conversation_history
-    conversation_history = []
-    return {"message": "Conversation reset"}
-
-
 @app.get("/health")
-async def health_check():
-    return {"status": "healthy", "conversations": len(conversation_history)}
+async def health():
+    return {
+        "status": "ok",
+        "has_key": bool(GEMINI_API_KEY),
+    }
