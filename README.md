@@ -32,6 +32,7 @@ Create separate API keys for each platform with the following restrictions:
 - Restriction type: Android apps
 - Add your package name: `com.example.active`
 - Add your SHA-1 certificate fingerprint (get it with `./gradlew signingReport` in the `android/` directory)
+- For secure local development, you can keep `YOUR_ANDROID_API_KEY` placeholder in manifest and let the Android helper script inject your real key temporarily for each run.
 - Place the key in `android/app/src/main/AndroidManifest.xml`:
   ```xml
   <meta-data
@@ -105,6 +106,37 @@ git restore web/index.html
 
 If you use CI/CD, inject the web key in pipeline steps (from secret storage) and never store it in source control.
 
+### Secure Android Routing Key Workflow (Recommended)
+
+Use the helper script below to run Android with prompted keys (single command).
+It temporarily injects the Android Maps key into manifest, runs Flutter, then restores the placeholder.
+
+PowerShell (Windows):
+
+```powershell
+# Prompts for ROUTES_API_KEY and Android Maps key,
+# launches emulator if needed, runs Flutter, then restores manifest placeholder
+./scripts/run_android_with_routes_key.ps1
+```
+
+Optional (explicit emulator id):
+
+```powershell
+./scripts/run_android_with_routes_key.ps1 -EmulatorId "Pixel_9_Pro"
+```
+
+Optional (reuse one key for both prompts):
+
+```powershell
+./scripts/run_android_with_routes_key.ps1 -RoutesApiKey "YOUR_KEY" -AndroidMapsApiKey "YOUR_KEY"
+```
+
+Optional (skip launch if device is already running):
+
+```powershell
+./scripts/run_android_with_routes_key.ps1 -SkipLaunch
+```
+
 ### In-App Routing (Routes API)
 
 The app computes walking routes between the user's location and a selected POI, drawing the route on the map with distance, duration, and ETA.
@@ -164,7 +196,7 @@ Switch to proxy mode by uncommenting the `ProxyRoutingService` registration in `
 flutter pub get
 
 # Run on Android (with routing)
-flutter run --dart-define=ROUTES_API_KEY=YOUR_ROUTES_KEY
+./scripts/run_android_with_routes_key.ps1
 
 # Run on iOS (with routing)
 flutter run -d ios --dart-define=ROUTES_API_KEY=YOUR_ROUTES_KEY

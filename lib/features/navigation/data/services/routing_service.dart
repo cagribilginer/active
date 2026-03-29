@@ -105,37 +105,42 @@ class DevRoutingService implements RoutingService {
       );
     }
 
-    final response = await _dio.post(
-      _routesUrl,
-      options: Options(
-        headers: {
-          'X-Goog-Api-Key': _apiKey,
-          'X-Goog-FieldMask':
-              'routes.polyline.encodedPolyline,'
-              'routes.polyline.geoJsonLinestring,'
-              'routes.distanceMeters,'
-              'routes.duration',
-          'Content-Type': 'application/json',
-        },
-      ),
-      data: {
-        'origin': {
-          'location': {
-            'latLng': {'latitude': originLat, 'longitude': originLng},
+    late final Response<dynamic> response;
+    try {
+      response = await _dio.post(
+        _routesUrl,
+        options: Options(
+          headers: {
+            'X-Goog-Api-Key': _apiKey,
+            'X-Goog-FieldMask':
+                'routes.polyline.encodedPolyline,'
+                'routes.polyline.geoJsonLinestring,'
+                'routes.distanceMeters,'
+                'routes.duration',
+            'Content-Type': 'application/json',
           },
-        },
-        'destination': {
-          'location': {
-            'latLng': {'latitude': destLat, 'longitude': destLng},
+        ),
+        data: {
+          'origin': {
+            'location': {
+              'latLng': {'latitude': originLat, 'longitude': originLng},
+            },
           },
+          'destination': {
+            'location': {
+              'latLng': {'latitude': destLat, 'longitude': destLng},
+            },
+          },
+          'travelMode': 'WALK',
+          'computeAlternativeRoutes': false,
+          // Ask Google for dense path geometry to draw accurate in-app polylines.
+          'polylineQuality': 'HIGH_QUALITY',
+          'polylineEncoding': 'GEO_JSON_LINESTRING',
         },
-        'travelMode': 'WALK',
-        'computeAlternativeRoutes': false,
-        // Ask Google for dense path geometry to draw accurate in-app polylines.
-        'polylineQuality': 'HIGH_QUALITY',
-        'polylineEncoding': 'GEO_JSON_LINESTRING',
-      },
-    );
+      );
+    } on DioException catch (e) {
+      throw Exception(_buildRouteHttpErrorMessage(e));
+    }
 
     final routes = response.data['routes'] as List<dynamic>;
     if (routes.isEmpty) {
@@ -167,6 +172,45 @@ class DevRoutingService implements RoutingService {
       polylinePoints: points,
     );
   }
+}
+
+String _buildRouteHttpErrorMessage(DioException e) {
+  final statusCode = e.response?.statusCode;
+  final responseData = e.response?.data;
+
+  String providerMessage = '';
+  if (responseData is Map<String, dynamic>) {
+    final err = responseData['error'];
+    if (err is Map<String, dynamic>) {
+      final code = err['status'];
+      final msg = err['message'];
+      providerMessage = '${code ?? 'UNKNOWN'}: ${msg ?? 'No message'}';
+    } else {
+      providerMessage = responseData.toString();
+    }
+  } else if (responseData != null) {
+    providerMessage = responseData.toString();
+  }
+
+  if (statusCode == 403) {
+    return 'Routes API rejected the key (403). '
+        'Ensure ROUTES_API_KEY has Routes API enabled and valid app restriction. '
+        'Provider: $providerMessage';
+  }
+
+  if (statusCode == 400) {
+    return 'Routes request is invalid (400). Provider: $providerMessage';
+  }
+
+  if (statusCode == 429) {
+    return 'Routes quota exceeded (429). Check Google Cloud quota/billing.';
+  }
+
+  if (statusCode != null) {
+    return 'Routes API error ($statusCode). Provider: $providerMessage';
+  }
+
+  return 'Routes request failed: ${e.message ?? e.toString()}';
 }
 
 List<LatLng> _extractValidatedRoutePoints({
