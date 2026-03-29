@@ -55,7 +55,7 @@ dependencies:
 
   # Location & Maps
   location: ^4.4.0
-  # google_maps_flutter will be integrated in Phase 2
+  google_maps_flutter: ^2.10.0
 
   # Camera & AR
   camera: ^0.10.0
