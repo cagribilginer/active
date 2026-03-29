@@ -61,8 +61,8 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
     final mockContext = UserContextEntity(
       userId: 'user123',
       currentLocation: GeospatialLocationEntity(
-        latitude: 40.7128,
-        longitude: -74.0060,
+        latitude: 0.0,
+        longitude: 0.0,
         altitude: 10.0,
         accuracy: 5.0,
         timestamp: DateTime.now(),
@@ -73,6 +73,10 @@ class _CompanionChatPageState extends ConsumerState<CompanionChatPage> {
       travelDuration: const Duration(hours: 2),
       currentActivity: 'exploring',
       timestamp: DateTime.now(),
+      preferredTone: 'concise',
+      additionalMetadata: {
+        'location_is_mock': true,
+      },
     );
 
     try {

@@ -33,6 +33,8 @@ class CompanionRepositoryImpl implements CompanionRepository {
           'step_count': context.stepCount,
           'heart_rate': context.heartRate,
           'current_activity': context.currentActivity,
+          'preferred_tone': context.preferredTone,
+          'additional_metadata': context.additionalMetadata,
         },
       );
 
