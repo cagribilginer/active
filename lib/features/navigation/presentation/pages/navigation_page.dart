@@ -418,6 +418,33 @@ class _NavigationPageState extends State<NavigationPage> {
           // Map view
           Expanded(
             flex: 2,
+            child: Container(
+              color: AppColors.primaryLight,
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.location_on,
+                      size: 64,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Map View',
+                      style: TextStyles.headline4,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Google Maps integration coming in Phase 2',
+                      style: TextStyles.caption.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             child: _buildMap(),
           ),
 

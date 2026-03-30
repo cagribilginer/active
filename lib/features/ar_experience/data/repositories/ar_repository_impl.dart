@@ -1,7 +1,6 @@
 import 'package:active/core/errors/exceptions.dart';
 import 'package:active/core/errors/failure.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_datasource.dart';
-import 'package:active/features/ar_experience/data/models/ar_anchor_model.dart';
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';

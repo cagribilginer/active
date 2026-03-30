@@ -1,7 +1,10 @@
-import 'package:get_it/get_it.dart';
-import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
-import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
+import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
+import 'package:active/features/voice/data/repositories/voice_repository_impl.dart';
+import 'package:active/features/voice/domain/repositories/voice_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
+import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
+import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
+import 'package:get_it/get_it.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
 
 /// Service Locator using GetIt for dependency injection
@@ -109,13 +112,16 @@ void _setupCompanionRepository() {
 
 /// Register Voice feature repositories
 void _setupVoiceRepository() {
-  // TODO: Implement VoiceRepositoryImpl and register
-  // getIt.registerSingleton<VoiceRepository>(
-  //   VoiceRepositoryImpl(
-  //     sttDataSource: getIt<SpeechToTextDataSource>(),
-  //     ttsDataSource: getIt<TextToSpeechDataSource>(),
-  //   ),
-  // );
+  getIt.registerLazySingleton<DeepgramRealtimeDataSource>(
+    () => DeepgramRealtimeDataSource(),
+  );
+
+  getIt.registerLazySingleton<VoiceRepository>(
+    () => VoiceRepositoryImpl(
+      deepgram: getIt<DeepgramRealtimeDataSource>(),
+    ),
+  );
+  print('✅ [DI] VoiceRepository registered');
 }
 
 /// Register User Profile feature repositories

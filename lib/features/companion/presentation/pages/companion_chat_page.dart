@@ -89,7 +89,7 @@ class _CompanionChatPageState extends State<CompanionChatPage> {
 
           // Input area
           Container(
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: Colors.white,
               border: Border(
                 top: BorderSide(
