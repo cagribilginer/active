@@ -16,6 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
+
 version: 1.0.0+1
 
 environment:
@@ -77,15 +78,12 @@ dependencies:
   # Date/Time utilities
   intl: ^0.17.0
 
-  # Biometric/Health data
-  # health integration will be added in Phase 2
-
   # Environment & Config
   flutter_dotenv: ^5.1.0
 
   # Utilities
   equatable: ^2.0.5
-  dartz: ^0.10.1  # For Either (functional programming)
+  dartz: ^0.10.1
 
   # UI/UX Enhancements
   flutter_animate: ^4.2.0
@@ -97,26 +95,16 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
-  # Linting
   flutter_lints: ^3.0.0
-
-  # Code generation
   build_runner: ^2.4.0
   json_serializable: ^6.7.0
   riverpod_generator: ^2.3.0
   retrofit_generator: ^8.0.0
   hive_generator: ^2.0.0
-
-  # Testing
   mockito: ^5.4.0
   mocktail: ^1.0.0
 
-# For information on the generic Dart part of this file, see the
-# following page: https://dart.dev/tools/pub/pubspec
-
-# The following section is specific to Flutter packages.
 flutter:
-
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
   # the material Icons class.
@@ -151,3 +139,5 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+  assets:
+    - .env

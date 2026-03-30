@@ -1,11 +1,15 @@
 import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
 import 'package:active/features/voice/data/repositories/voice_repository_impl.dart';
 import 'package:active/features/voice/domain/repositories/voice_repository.dart';
+import 'package:http/http.dart' as http;
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 import 'package:get_it/get_it.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/companion/domain/repositories/companion_repository.dart';
+import 'package:active/features/companion/data/repositories/companion_repository_impl.dart';
+import 'package:active/features/companion/data/datasources/companion_remote_datasource.dart';
 
 /// Service Locator using GetIt for dependency injection
 /// 
@@ -100,14 +104,20 @@ void _setupRoutingService() {
 
 /// Register Companion/AI feature repositories
 void _setupCompanionRepository() {
-  // TODO: Implement CompanionRepositoryImpl and register
-  // getIt.registerSingleton<CompanionRepository>(
-  //   CompanionRepositoryImpl(
-  //     remoteDataSource: getIt<CompanionRemoteDataSource>(),
-  //     ragDataSource: getIt<RagDataSource>(),
-  //     localDataSource: getIt<LocalKnowledgeDataSource>(),
-  //   ),
-  // );
+  // Register HTTP client
+  getIt.registerSingleton<http.Client>(http.Client());
+
+  // Register remote data source
+  getIt.registerSingleton<CompanionRemoteDataSource>(
+    CompanionRemoteDataSourceImpl(client: getIt<http.Client>()),
+  );
+
+  // Register repository
+  getIt.registerSingleton<CompanionRepository>(
+    CompanionRepositoryImpl(
+      remoteDataSource: getIt<CompanionRemoteDataSource>(),
+    ),
+  );
 }
 
 /// Register Voice feature repositories
