@@ -11,6 +11,12 @@ import GoogleMaps
     // Replace YOUR_IOS_API_KEY with a real Google Maps API key
     GMSServices.provideAPIKey("YOUR_IOS_API_KEY")
     GeneratedPluginRegistrant.register(with: self)
+
+    // Register Geospatial platform-channel plugin
+    if let controller = window?.rootViewController as? FlutterViewController {
+      GeospatialPlugin.register(with: controller.binaryMessenger)
+    }
+
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
