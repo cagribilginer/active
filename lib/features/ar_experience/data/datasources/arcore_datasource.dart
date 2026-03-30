@@ -18,7 +18,7 @@ class ArCoreDatasource implements ArDatasource {
       StreamController<List<Map<String, dynamic>>>.broadcast();
 
   ArCoreDatasource({required ArSessionService sessionService})
-      : _sessionService = sessionService;
+    : _sessionService = sessionService;
 
   @override
   Future<List<Map<String, dynamic>>> getNearbyArAnchors({
@@ -29,11 +29,13 @@ class ArCoreDatasource implements ArDatasource {
     // Filter placed anchors by distance (simplified Euclidean check)
     // In production, use Haversine formula for accurate geo-distance
     return _placedAnchors.where((anchor) {
-      final dlat = (anchor['latitude'] as double) - latitude;
-      final dlon = (anchor['longitude'] as double) - longitude;
       // Rough meter conversion: 1 degree ≈ 111,320 meters
-      final distMeters =
-          _haversineDistance(latitude, longitude, anchor['latitude'], anchor['longitude']);
+      final distMeters = _haversineDistance(
+        latitude,
+        longitude,
+        anchor['latitude'],
+        anchor['longitude'],
+      );
       return distMeters <= radiusMeters;
     }).toList();
   }
@@ -49,7 +51,8 @@ class ArCoreDatasource implements ArDatasource {
       latitude: latitude,
       longitude: longitude,
       altitude: altitude ?? 0.0,
-      name: anchorData['poiId'] as String? ??
+      name:
+          anchorData['poiId'] as String? ??
           'anchor_${DateTime.now().millisecondsSinceEpoch}',
       modelUri: anchorData['modelUrl'] as String?,
     );
@@ -121,7 +124,8 @@ class ArCoreDatasource implements ArDatasource {
     const earthRadius = 6371000.0; // meters
     final dLat = _toRadians(lat2 - lat1);
     final dLon = _toRadians(lon2 - lon1);
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final a =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(_toRadians(lat1)) *
             math.cos(_toRadians(lat2)) *
             math.sin(dLon / 2) *

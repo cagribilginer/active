@@ -19,8 +19,8 @@ import 'package:active/features/ar_experience/data/services/ar_session_service.d
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const double _kOverlayWidth = 196.0;
-const Color  _kBg           = Color(0xB8000000); // ~72 % opacity black
-const Color  _kDivider      = Color(0x33FFFFFF);
+const Color _kBg = Color(0xB8000000); // ~72 % opacity black
+const Color _kDivider = Color(0x33FFFFFF);
 
 // ── Widget ────────────────────────────────────────────────────────────────────
 
@@ -47,7 +47,7 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
   // ── Collapse / expand animation ───────────────────────────────────────────
   bool _expanded = true;
   late final AnimationController _animController;
-  late final Animation<double>    _expandAnim;
+  late final Animation<double> _expandAnim;
 
   // ── Pulse animation for the live indicator dot ────────────────────────────
   late final AnimationController _pulseController;
@@ -58,18 +58,18 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
 
     // Expand / collapse
     _animController = AnimationController(
-      vsync:    this,
+      vsync: this,
       duration: const Duration(milliseconds: 200),
-      value:    1.0, // starts expanded
+      value: 1.0, // starts expanded
     );
     _expandAnim = CurvedAnimation(
       parent: _animController,
-      curve:  Curves.easeInOut,
+      curve: Curves.easeInOut,
     );
 
     // Pulse
     _pulseController = AnimationController(
-      vsync:    this,
+      vsync: this,
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
 
@@ -105,28 +105,26 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      top:   72, // below the settings FAB (top: 16 + 40 + margin)
-      right:  8,
+      top: 72, // below the settings FAB (top: 16 + 40 + margin)
+      right: 8,
       child: SizedBox(
         width: _kOverlayWidth,
         child: Material(
-          color:        Colors.transparent,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           child: Container(
             decoration: BoxDecoration(
-              color:        _kBg,
+              color: _kBg,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: Colors.white.withOpacity(0.15),
-              ),
+              border: Border.all(color: Colors.white.withOpacity(0.15)),
             ),
             child: Column(
-              mainAxisSize:     MainAxisSize.min,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(),
                 SizeTransition(
-                  sizeFactor:     _expandAnim,
+                  sizeFactor: _expandAnim,
                   axisAlignment: -1,
                   child: _buildBody(),
                 ),
@@ -142,7 +140,7 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
 
   Widget _buildHeader() {
     final confidence = _data?.confidence ?? GeospatialConfidence.none;
-    final dotColor   = _confidenceColor(confidence);
+    final dotColor = _confidenceColor(confidence);
 
     return GestureDetector(
       onTap: _toggleExpand,
@@ -155,7 +153,7 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
             AnimatedBuilder(
               animation: _pulseController,
               builder: (_, __) => Container(
-                width:  8,
+                width: 8,
                 height: 8,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -169,9 +167,9 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
             const Text(
               'AR DEBUG',
               style: TextStyle(
-                color:       Colors.white,
-                fontSize:    10,
-                fontWeight:  FontWeight.w700,
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
                 letterSpacing: 1.2,
               ),
             ),
@@ -179,7 +177,7 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
             Icon(
               _expanded ? Icons.expand_less : Icons.expand_more,
               color: Colors.white54,
-              size:  14,
+              size: 14,
             ),
           ],
         ),
@@ -212,6 +210,7 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
         _divider(),
         _buildAnchorRow(d),
         _buildTrackingModeRow(d),
+        _buildVpsAvailabilityRow(d),
         const SizedBox(height: 4),
       ],
     );
@@ -222,11 +221,11 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
   Widget _buildSessionRow(ArDebugData d) {
     final label = _sessionLabel(d.trackingState);
     final color = switch (d.trackingState) {
-      'normal'       => Colors.green,
-      'limited'      => Colors.orange,
-      'paused'       => Colors.blue,
+      'normal' => Colors.green,
+      'limited' => Colors.orange,
+      'paused' => Colors.blue,
       'notAvailable' => Colors.grey,
-      _              => Colors.white,
+      _ => Colors.white,
     };
     return _Row(
       label: 'Session',
@@ -240,11 +239,11 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
     final hAcc = d.geospatialHorizontalAccuracy;
     final (text, color) = _accuracyDisplay(hAcc);
     return _Row(
-      label:      'H.Acc',
-      value:      text,
+      label: 'H.Acc',
+      value: text,
       valueColor: color,
-      icon:       Icons.gps_fixed,
-      iconColor:  color,
+      icon: Icons.gps_fixed,
+      iconColor: color,
     );
   }
 
@@ -255,21 +254,21 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
 
     if (lat == null || lng == null) {
       return _Row(
-        label:      'Pose',
-        value:      'Acquiring…',
+        label: 'Pose',
+        value: 'Acquiring…',
         valueColor: Colors.white38,
-        icon:       Icons.place_outlined,
+        icon: Icons.place_outlined,
       );
     }
 
     return Column(
       children: [
-        _Row(label: 'Lat', value: lat.toStringAsFixed(6),  icon: Icons.north),
-        _Row(label: 'Lng', value: lng.toStringAsFixed(6),  icon: Icons.east),
+        _Row(label: 'Lat', value: lat.toStringAsFixed(6), icon: Icons.north),
+        _Row(label: 'Lng', value: lng.toStringAsFixed(6), icon: Icons.east),
         _Row(
           label: 'Alt',
           value: '${alt?.toStringAsFixed(1) ?? '—'} m',
-          icon:  Icons.height,
+          icon: Icons.height,
         ),
       ],
     );
@@ -277,31 +276,52 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
 
   Widget _buildAnchorRow(ArDebugData d) {
     final count = d.activeAnchors.length;
+    final unstable = d.anchorsUnstable;
+    final labelColor = unstable
+        ? const Color(0xFFFFB74D)
+        : (count > 0 ? Colors.lightGreenAccent : Colors.white38);
     return _Row(
-      label:      'Anchors',
-      value:      '$count active',
-      valueColor: count > 0 ? Colors.lightGreenAccent : Colors.white38,
-      icon:       Icons.anchor,
-      iconColor:  count > 0 ? Colors.lightGreenAccent : Colors.white38,
+      label: 'Anchors',
+      value: unstable ? '$count unstable' : '$count active',
+      valueColor: labelColor,
+      icon: Icons.anchor,
+      iconColor: labelColor,
     );
   }
 
   Widget _buildTrackingModeRow(ArDebugData d) {
-    final mode  = d.trackingMode;
+    final mode = d.trackingMode;
     final isVps = mode == 'VPS';
     final color = switch (mode) {
-      'VPS'      => Colors.greenAccent,
+      'VPS' => Colors.greenAccent,
       'INERTIAL' => Colors.amber,
-      _          => Colors.white38,
+      _ => Colors.white38,
     };
     final icon = isVps ? Icons.visibility : Icons.sensors;
 
     return _Row(
-      label:      'Track',
-      value:      _trackingModeLabel(mode),
+      label: 'Track',
+      value: _trackingModeLabel(mode),
       valueColor: color,
-      icon:       icon,
-      iconColor:  color,
+      icon: icon,
+      iconColor: color,
+    );
+  }
+
+  Widget _buildVpsAvailabilityRow(ArDebugData d) {
+    final availability = d.vpsAvailability;
+    final color = switch (availability) {
+      'AVAILABLE' => Colors.cyanAccent,
+      'UNSUPPORTED' => Colors.redAccent,
+      'UNKNOWN' => Colors.orangeAccent,
+      _ => Colors.white38,
+    };
+    return _Row(
+      label: 'VPS',
+      value: availability,
+      valueColor: color,
+      icon: Icons.location_searching,
+      iconColor: color,
     );
   }
 
@@ -309,16 +329,16 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
 
   Widget _divider() => Container(
     height: 1,
-    color:  _kDivider,
+    color: _kDivider,
     margin: const EdgeInsets.symmetric(vertical: 2),
   );
 
   String _sessionLabel(String raw) => switch (raw) {
-    'normal'       => 'Tracking',
-    'limited'      => 'Limited',
+    'normal' => 'Tracking',
+    'limited' => 'Limited',
     'notAvailable' => 'Initializing',
-    'paused'       => 'Paused',
-    _              => raw,
+    'paused' => 'Paused',
+    _ => raw,
   };
 
   (String, Color) _accuracyDisplay(double? hAcc) {
@@ -327,22 +347,22 @@ class _ArDebugOverlayState extends State<ArDebugOverlay>
     final color = hAcc < 5.0
         ? Colors.greenAccent
         : hAcc <= 15.0
-            ? Colors.amber
-            : Colors.redAccent;
+        ? Colors.amber
+        : Colors.redAccent;
     return (text, color);
   }
 
   String _trackingModeLabel(String mode) => switch (mode) {
-    'VPS'      => 'Visual (VPS)',
+    'VPS' => 'Visual (VPS)',
     'INERTIAL' => 'Inertial',
-    _          => 'Unknown',
+    _ => 'Unknown',
   };
 
   Color _confidenceColor(GeospatialConfidence c) => switch (c) {
-    GeospatialConfidence.high   => Colors.greenAccent,
+    GeospatialConfidence.high => Colors.greenAccent,
     GeospatialConfidence.medium => Colors.lightGreen,
-    GeospatialConfidence.low    => Colors.orange,
-    GeospatialConfidence.none   => Colors.grey,
+    GeospatialConfidence.low => Colors.orange,
+    GeospatialConfidence.none => Colors.grey,
   };
 }
 
@@ -357,11 +377,11 @@ class _Row extends StatelessWidget {
     this.iconColor,
   });
 
-  final String  label;
-  final String  value;
-  final Color?  valueColor;
+  final String label;
+  final String value;
+  final Color? valueColor;
   final IconData? icon;
-  final Color?  iconColor;
+  final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -377,18 +397,15 @@ class _Row extends StatelessWidget {
             width: 52,
             child: Text(
               label,
-              style: const TextStyle(
-                color:    Colors.white54,
-                fontSize: 10,
-              ),
+              style: const TextStyle(color: Colors.white54, fontSize: 10),
             ),
           ),
           Expanded(
             child: Text(
               value,
               style: TextStyle(
-                color:      valueColor ?? Colors.white,
-                fontSize:   10,
+                color: valueColor ?? Colors.white,
+                fontSize: 10,
                 fontWeight: FontWeight.w600,
               ),
               overflow: TextOverflow.ellipsis,

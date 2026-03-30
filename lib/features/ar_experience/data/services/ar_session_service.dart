@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math' show sqrt;
+import 'dart:math' show pi, sqrt, tan;
 import 'package:ar_flutter_plugin/datatypes/node_types.dart';
 import 'package:ar_flutter_plugin/managers/ar_anchor_manager.dart';
 import 'package:ar_flutter_plugin/managers/ar_location_manager.dart';
@@ -25,9 +25,9 @@ enum GeospatialConfidence { none, low, medium, high }
 extension GeospatialConfidenceX on GeospatialConfidence {
   /// Maps a horizontal accuracy value (metres) to a confidence level.
   static GeospatialConfidence fromAccuracy(double hAcc) {
-    if (hAcc <= 5.0)  return GeospatialConfidence.high;
+    if (hAcc <= 5.0) return GeospatialConfidence.high;
     if (hAcc <= kConfidenceGateMaxHorizontalAccuracyMeters)
-                      return GeospatialConfidence.medium;
+      return GeospatialConfidence.medium;
     if (hAcc <= 25.0) return GeospatialConfidence.low;
     return GeospatialConfidence.none;
   }
@@ -35,17 +35,20 @@ extension GeospatialConfidenceX on GeospatialConfidence {
   /// Human-readable label used by the status overlay.
   String get label {
     switch (this) {
-      case GeospatialConfidence.high:   return 'High';
-      case GeospatialConfidence.medium: return 'Medium';
-      case GeospatialConfidence.low:    return 'Low';
-      case GeospatialConfidence.none:   return 'None';
+      case GeospatialConfidence.high:
+        return 'High';
+      case GeospatialConfidence.medium:
+        return 'Medium';
+      case GeospatialConfidence.low:
+        return 'Low';
+      case GeospatialConfidence.none:
+        return 'None';
     }
   }
 
   /// Only Medium and High confidence permit node rendering.
   bool get canRenderNodes =>
-      this == GeospatialConfidence.high ||
-      this == GeospatialConfidence.medium;
+      this == GeospatialConfidence.high || this == GeospatialConfidence.medium;
 }
 
 // ── Debug data snapshot ───────────────────────────────────────────────────────
@@ -81,8 +84,17 @@ class ArDebugData {
   /// "INERTIAL" — Relying on gyro/accel/compass only (VPS still acquiring).
   /// "UNKNOWN"  — Not yet determined.
   final String trackingMode;
+  final String vpsAvailability;
+  final bool showVpsWarning;
 
   final GeospatialConfidence confidence;
+  final double geospatialConfidencePercent;
+  final bool isVpsMatchLocked;
+  final bool localizationSequenceActive;
+  final bool anchorsUnstable;
+  final String debugPointColorHex;
+  final bool hasResolvedGeospatialAnchor;
+  final Map<String, double>? debugAnchorScreenPoint;
   final List<Map<String, dynamic>> activeAnchors;
   final List<Map<String, dynamic>> detectedPlanes;
   final double sessionUptimeSeconds;
@@ -108,7 +120,16 @@ class ArDebugData {
     this.geospatialHeadingAccuracy,
     this.smoothedHeading,
     this.trackingMode = 'UNKNOWN',
+    this.vpsAvailability = 'UNKNOWN',
+    this.showVpsWarning = false,
     this.confidence = GeospatialConfidence.none,
+    this.geospatialConfidencePercent = 0.0,
+    this.isVpsMatchLocked = false,
+    this.localizationSequenceActive = false,
+    this.anchorsUnstable = false,
+    this.debugPointColorHex = '#FFD54F',
+    this.hasResolvedGeospatialAnchor = false,
+    this.debugAnchorScreenPoint,
     required this.activeAnchors,
     required this.detectedPlanes,
     required this.sessionUptimeSeconds,
@@ -123,28 +144,43 @@ class ArDebugData {
       map['Failure Reason'] = trackingFailureReason!;
     }
     map['Session Uptime'] = '${sessionUptimeSeconds.toStringAsFixed(1)}s';
-    map['Est. FPS']       = estimatedFps.toStringAsFixed(1);
+    map['Est. FPS'] = estimatedFps.toStringAsFixed(1);
     map['Detected Planes'] = '$detectedPlaneCount';
-    map['Feature Points']  = '$featurePointCount';
+    map['Feature Points'] = '$featurePointCount';
     map['Camera X'] = '${cameraPosition['x']?.toStringAsFixed(3)}m';
     map['Camera Y'] = '${cameraPosition['y']?.toStringAsFixed(3)}m';
     map['Camera Z'] = '${cameraPosition['z']?.toStringAsFixed(3)}m';
 
     if (geospatialLatitude != null) {
-      map['Geo Latitude']  = geospatialLatitude!.toStringAsFixed(7);
+      map['Geo Latitude'] = geospatialLatitude!.toStringAsFixed(7);
       map['Geo Longitude'] = geospatialLongitude?.toStringAsFixed(7) ?? 'n/a';
-      map['Geo Altitude']  = '${geospatialAltitude?.toStringAsFixed(2) ?? 'n/a'}m';
-      map['Geo Heading']   = '${geospatialHeading?.toStringAsFixed(1) ?? 'n/a'}°';
-      map['Smoothed Hdg']  = '${smoothedHeading?.toStringAsFixed(1) ?? 'n/a'}°';
-      map['H-Accuracy']    = '±${geospatialHorizontalAccuracy?.toStringAsFixed(1) ?? 'n/a'}m';
-      map['V-Accuracy']    = '±${geospatialVerticalAccuracy?.toStringAsFixed(1) ?? 'n/a'}m';
-      map['Hdg-Accuracy']  = '±${geospatialHeadingAccuracy?.toStringAsFixed(1) ?? 'n/a'}°';
+      map['Geo Altitude'] =
+          '${geospatialAltitude?.toStringAsFixed(2) ?? 'n/a'}m';
+      map['Geo Heading'] = '${geospatialHeading?.toStringAsFixed(1) ?? 'n/a'}°';
+      map['Smoothed Hdg'] = '${smoothedHeading?.toStringAsFixed(1) ?? 'n/a'}°';
+      map['H-Accuracy'] =
+          '±${geospatialHorizontalAccuracy?.toStringAsFixed(1) ?? 'n/a'}m';
+      map['V-Accuracy'] =
+          '±${geospatialVerticalAccuracy?.toStringAsFixed(1) ?? 'n/a'}m';
+      map['Hdg-Accuracy'] =
+          '±${geospatialHeadingAccuracy?.toStringAsFixed(1) ?? 'n/a'}°';
     } else {
       map['Geospatial'] = 'Waiting…';
     }
     map['Tracking Mode'] = trackingMode;
-    map['Confidence']    = confidence.label;
-    map['Render Gate']   = confidence.canRenderNodes ? 'OPEN' : 'BLOCKED';
+    map['VPS Availability'] = vpsAvailability;
+    if (showVpsWarning) {
+      map['VPS Warning'] = 'VPS coverage is unknown/unsupported';
+    }
+    map['Confidence'] = confidence.label;
+    map['Geo Confidence'] =
+        '${geospatialConfidencePercent.toStringAsFixed(0)}%';
+    map['VPS Match'] = isVpsMatchLocked ? 'LOCKED' : 'SEARCHING';
+    map['Localization Seq'] = localizationSequenceActive ? 'ACTIVE' : 'IDLE';
+    map['Point Color'] = debugPointColorHex;
+    map['Anchors'] = anchorsUnstable ? 'UNSTABLE' : 'STABLE';
+    map['Render Gate'] = confidence.canRenderNodes ? 'OPEN' : 'BLOCKED';
+    map['Geo Anchor Link'] = hasResolvedGeospatialAnchor ? 'ACTIVE' : 'NONE';
     map['Active Anchors'] = '${activeAnchors.length}';
 
     for (var i = 0; i < activeAnchors.length; i++) {
@@ -173,19 +209,22 @@ class ArDebugData {
 ///      the POI without any string sanitisation.
 class ArSessionService {
   static const MethodChannel _channel = MethodChannel(kArGeospatialChannel);
+  static const double _kVpsMatchHorizontalAccuracyMeters = 10.0;
+  static const double _kVpsMatchVerticalAccuracyMeters = 10.0;
 
   // ── ar_flutter_plugin managers ────────────────────────────────────────────
   ARSessionManager? _sessionManager;
-  ARObjectManager?  _objectManager;
-  ARAnchorManager?  _anchorManager;
+  ARObjectManager? _objectManager;
+  ARAnchorManager? _anchorManager;
 
   bool _isInitialized = false;
 
   // ── Active scene objects ──────────────────────────────────────────────────
   /// node.name (= POI ID) → ARNode reference for cleanup.
-  final Map<String, ARNode>    _activeNodes   = {};
+  final Map<String, ARNode> _activeNodes = {};
+
   /// node.name (= POI ID) → ARAnchor reference (used for cleanup only).
-  final Map<String, ARAnchor>  _activeAnchors = {};
+  final Map<String, ARAnchor> _activeAnchors = {};
 
   // ── Device location (updated from ARLocationManager) ──────────────────────
   double? _deviceLat;
@@ -193,8 +232,8 @@ class ArSessionService {
 
   // ── Geospatial accuracy state ─────────────────────────────────────────────
   double _horizontalAccuracy = double.infinity;
-  double _verticalAccuracy   = double.infinity;
-  double _headingAccuracy    = double.infinity;
+  double _verticalAccuracy = double.infinity;
+  double _headingAccuracy = double.infinity;
 
   /// Raw heading from native layer (before smoothing).
   double? _rawHeading;
@@ -208,8 +247,40 @@ class ArSessionService {
   /// Current VIO/VPS tracking technology ("VPS", "INERTIAL", "UNKNOWN").
   String _trackingMode = 'UNKNOWN';
 
+  /// Current VPS availability from native geospatial APIs.
+  String _vpsAvailability = 'UNKNOWN';
+
+  /// Warning should surface when VPS status is unknown/unsupported.
+  bool _showVpsWarning = false;
+
+  /// True while native reports we are in the VPS-localization sequence.
+  bool _localizationSequenceActive = false;
+
+  /// True when VPS lock criteria are met (visual match).
+  bool _isVpsMatchLocked = false;
+
+  /// Set to true when lock is lost, while preserving already placed anchors.
+  bool _anchorsUnstable = false;
+
+  /// Visual indicator metadata for point-cloud lock state.
+  String _debugPointColorHex = '#FFD54F';
+
+  /// Remembers previous tracking mode for transition-based haptics.
+  String _previousTrackingMode = 'UNKNOWN';
+
+  // ── Visual debug state ───────────────────────────────────────────────────
+  bool _debugVisualsEnabled = false;
+
+  /// 0..100 confidence score derived from GeospatialPose horizontal accuracy.
+  double _geospatialConfidencePercent = 0.0;
+
+  Timer? _localizationSequenceTimer;
+
+  /// POI IDs for which the native geospatial anchor call succeeded.
+  final Set<String> _resolvedGeospatialNodeIds = <String>{};
+
   // ── Giant mode ────────────────────────────────────────────────────────────
-  bool   _giantModeActive = false;
+  bool _giantModeActive = false;
   Timer? _giantModeTimer;
 
   // ── Node-position cache (for vertical-finder in compass overlay) ──────────
@@ -221,10 +292,11 @@ class ArSessionService {
       Map.unmodifiable(_activeNodePositions);
 
   // ── Public accessors ──────────────────────────────────────────────────────
-  double? get deviceLat       => _deviceLat;
-  double? get deviceLng       => _deviceLng;
-  double? get deviceAltitude  => _deviceAltitude;
+  double? get deviceLat => _deviceLat;
+  double? get deviceLng => _deviceLng;
+  double? get deviceAltitude => _deviceAltitude;
   double? get smoothedHeading => _smoothedHeading;
+  bool get debugVisualsEnabled => _debugVisualsEnabled;
 
   /// EMA factor for heading low-pass filter.
   /// Lower = smoother but slower to track real movement.
@@ -240,16 +312,16 @@ class ArSessionService {
   bool get canRenderNodes => _confidence.canRenderNodes;
 
   // ── Tracking state ────────────────────────────────────────────────────────
-  String  _trackingState       = 'notAvailable';
+  String _trackingState = 'notAvailable';
   String? _trackingFailureReason;
-  int     _detectedPlaneCount  = 0;
-  int     _featurePointCount   = 0;
+  int _detectedPlaneCount = 0;
+  int _featurePointCount = 0;
 
   // ── Timing & FPS ─────────────────────────────────────────────────────────
   DateTime? _sessionStartTime;
-  int       _frameCount    = 0;
-  DateTime  _lastFpsCheck  = DateTime.now();
-  double    _currentFps    = 0.0;
+  int _frameCount = 0;
+  DateTime _lastFpsCheck = DateTime.now();
+  double _currentFps = 0.0;
 
   // ── Timers ────────────────────────────────────────────────────────────────
   Timer? _debugTimer;
@@ -258,19 +330,19 @@ class ArSessionService {
   // ── Streams ───────────────────────────────────────────────────────────────
   final _anchorUpdateController =
       StreamController<List<ArAnchorInfo>>.broadcast();
-  final _debugDataController =
-      StreamController<ArDebugData>.broadcast();
-  final _nodeTapController =
-      StreamController<String>.broadcast();
+  final _debugDataController = StreamController<ArDebugData>.broadcast();
+  final _nodeTapController = StreamController<String>.broadcast();
 
   /// Emits every time [confidence] changes so the UI can gate node placement.
   final _confidenceController =
       StreamController<GeospatialConfidence>.broadcast();
 
-  Stream<String>               get nodeTaps         => _nodeTapController.stream;
-  Stream<List<ArAnchorInfo>>   get anchorUpdates     => _anchorUpdateController.stream;
-  Stream<ArDebugData>          get debugDataStream   => _debugDataController.stream;
-  Stream<GeospatialConfidence> get confidenceStream  => _confidenceController.stream;
+  Stream<String> get nodeTaps => _nodeTapController.stream;
+  Stream<List<ArAnchorInfo>> get anchorUpdates =>
+      _anchorUpdateController.stream;
+  Stream<ArDebugData> get debugDataStream => _debugDataController.stream;
+  Stream<GeospatialConfidence> get confidenceStream =>
+      _confidenceController.stream;
 
   ArDebugData? _latestDebugData;
   ArDebugData? get latestDebugData => _latestDebugData;
@@ -280,7 +352,7 @@ class ArSessionService {
   bool get isReadyForNodePlacement =>
       _isInitialized &&
       _sessionManager != null &&
-      _objectManager  != null &&
+      _objectManager != null &&
       _trackingState == 'normal';
 
   // ── AR view lifecycle ─────────────────────────────────────────────────────
@@ -292,21 +364,21 @@ class ArSessionService {
   /// (Android), then starts accuracy polling.
   void onArViewCreated(
     ARSessionManager sessionManager,
-    ARObjectManager  objectManager,
-    ARAnchorManager  anchorManager,
+    ARObjectManager objectManager,
+    ARAnchorManager anchorManager,
     ARLocationManager locationManager,
   ) {
     _sessionManager = sessionManager;
-    _objectManager  = objectManager;
-    _anchorManager  = anchorManager;
+    _objectManager = objectManager;
+    _anchorManager = anchorManager;
 
     _sessionManager!.onInitialize(
-      showFeaturePoints: false,
-      showPlanes:        false,
-      showWorldOrigin:   false,
-      handleTaps:        true,
-      handlePans:        false,
-      handleRotation:    false,
+      showFeaturePoints: _debugVisualsEnabled,
+      showPlanes: false,
+      showWorldOrigin: false,
+      handleTaps: true,
+      handlePans: false,
+      handleRotation: false,
     );
 
     _objectManager!.onInitialize();
@@ -317,8 +389,8 @@ class ArSessionService {
     };
 
     _sessionStartTime = DateTime.now();
-    _isInitialized    = true;
-    _trackingState    = 'normal';
+    _isInitialized = true;
+    _trackingState = 'normal';
 
     // Apply worldAlignment: .gravityAndHeading on iOS (no-op on Android).
     // Must be called after the ARView is created so the native session exists.
@@ -342,6 +414,23 @@ class ArSessionService {
     _pollGeospatialAccuracy(); // immediate first poll
   }
 
+  /// Enables/disables visual debugging in the live AR view.
+  ///
+  /// This toggles native feature-point rendering so raw ARCore/ARKit points
+  /// appear as on-screen dots only while debug visuals are active.
+  void setDebugVisualsEnabled(bool enabled) {
+    _debugVisualsEnabled = enabled;
+    if (_sessionManager == null) return;
+    _sessionManager!.onInitialize(
+      showFeaturePoints: enabled,
+      showPlanes: false,
+      showWorldOrigin: false,
+      handleTaps: true,
+      handlePans: false,
+      handleRotation: false,
+    );
+  }
+
   // ── Accuracy polling ──────────────────────────────────────────────────────
 
   /// Polls the native GeospatialPlugin for current GPS accuracy.
@@ -352,47 +441,90 @@ class ArSessionService {
   Future<void> _pollGeospatialAccuracy() async {
     if (!_isInitialized) return;
     try {
-      final raw = await _channel.invokeMethod<Map>(kMethodGetGeospatialAccuracy);
+      final raw = await _channel.invokeMethod<Map>(
+        kMethodGetGeospatialAccuracy,
+      );
       if (raw == null || raw.isEmpty) return;
 
-      final hAcc   = (raw['horizontalAccuracy'] as num?)?.toDouble() ?? double.infinity;
-      final vAcc   = (raw['verticalAccuracy']   as num?)?.toDouble() ?? double.infinity;
-      final hdgAcc = (raw['headingAccuracy']    as num?)?.toDouble() ?? double.infinity;
+      final hAcc =
+          (raw['horizontalAccuracy'] as num?)?.toDouble() ?? double.infinity;
+      final vAcc =
+          (raw['verticalAccuracy'] as num?)?.toDouble() ?? double.infinity;
+      final hdgAcc =
+          (raw['headingAccuracy'] as num?)?.toDouble() ?? double.infinity;
 
       _horizontalAccuracy = hAcc;
-      _verticalAccuracy   = vAcc;
-      _headingAccuracy    = hdgAcc;
+      _verticalAccuracy = vAcc;
+      _headingAccuracy = hdgAcc;
 
       // Device coordinates — provided by native layer when available.
-      final lat = (raw['latitude']  as num?)?.toDouble();
+      final lat = (raw['latitude'] as num?)?.toDouble();
       final lng = (raw['longitude'] as num?)?.toDouble();
-      final alt = (raw['altitude']  as num?)?.toDouble();
+      final alt = (raw['altitude'] as num?)?.toDouble();
       if (lat != null && lng != null) {
-        _deviceLat      = lat;
-        _deviceLng      = lng;
+        _deviceLat = lat;
+        _deviceLng = lng;
       }
       if (alt != null) _deviceAltitude = alt;
 
       // Heading smoothing
       final rawHdg = (raw['heading'] as num?)?.toDouble();
       if (rawHdg != null) {
-        _rawHeading      = rawHdg;
+        _rawHeading = rawHdg;
         _smoothedHeading = _applyHeadingLowPassFilter(rawHdg);
       }
 
       // VIO vs VPS tracking mode
-      _trackingMode = (raw['trackingMode'] as String?) ?? 'UNKNOWN';
+      final nextTrackingMode = ((raw['trackingMode'] as String?) ?? 'INERTIAL')
+          .toUpperCase();
+      final nextVpsAvailability = _normalizeVpsAvailability(
+        raw['vpsAvailability'] as String?,
+      );
 
-      final newConfidence =
-          GeospatialConfidenceX.fromAccuracy(hAcc);
+      final nativeConfidence = (raw['geospatialConfidence'] as num?)
+          ?.toDouble();
+      final normalizedConfidence = _normalizeNativeConfidence(
+        nativeConfidence,
+        hAcc: hAcc,
+        vAcc: vAcc,
+      );
+      _geospatialConfidencePercent = normalizedConfidence * 100.0;
+
+      if (nextVpsAvailability != _vpsAvailability) {
+        _vpsAvailability = nextVpsAvailability;
+        _onVpsAvailabilityChanged(nextVpsAvailability);
+      }
+      _showVpsWarning =
+          nextVpsAvailability == 'UNKNOWN' ||
+          nextVpsAvailability == 'UNSUPPORTED';
+
+      final hasVpsAccuracyLock =
+          hAcc < _kVpsMatchHorizontalAccuracyMeters &&
+          vAcc < _kVpsMatchVerticalAccuracyMeters;
+      _isVpsMatchLocked = nextTrackingMode == 'VPS' && hasVpsAccuracyLock;
+      _debugPointColorHex = _isVpsMatchLocked ? '#00E5FF' : '#FFD54F';
+
+      _previousTrackingMode = _trackingMode;
+      _trackingMode = nextTrackingMode;
+
+      if (_previousTrackingMode != 'VPS' && _trackingMode == 'VPS') {
+        HapticFeedback.lightImpact();
+        _anchorsUnstable = false;
+      } else if (_previousTrackingMode == 'VPS' && _trackingMode != 'VPS') {
+        _anchorsUnstable = _activeNodes.isNotEmpty;
+      }
+
+      final newConfidence = GeospatialConfidenceX.fromAccuracy(hAcc);
       if (newConfidence != _confidence) {
         _confidence = newConfidence;
         if (!_confidenceController.isClosed) {
           _confidenceController.add(_confidence);
         }
-        debugPrint('[AR] Confidence → ${_confidence.label} '
-            '(hAcc=${hAcc.toStringAsFixed(1)}m '
-            'canRender=${_confidence.canRenderNodes})');
+        debugPrint(
+          '[AR] Confidence → ${_confidence.label} '
+          '(hAcc=${hAcc.toStringAsFixed(1)}m '
+          'canRender=${_confidence.canRenderNodes})',
+        );
       }
     } catch (e) {
       // Native session not yet ready — expected during warm-up.
@@ -414,7 +546,7 @@ class ArSessionService {
     }
     // Unwrap delta to [-180, +180] so we always interpolate the short way.
     var delta = rawDeg - _smoothedHeading!;
-    while (delta >  180) delta -= 360;
+    while (delta > 180) delta -= 360;
     while (delta < -180) delta += 360;
     _smoothedHeading = (_smoothedHeading! + _headingAlpha * delta + 360) % 360;
     return _smoothedHeading!;
@@ -446,10 +578,12 @@ class ArSessionService {
     if (!isReadyForNodePlacement) return null;
 
     if (!canRenderNodes) {
-      debugPrint('[AR] Confidence gate BLOCKED $poiId '
-          '(hAcc=${_horizontalAccuracy.toStringAsFixed(1)}m > '
-          '${kConfidenceGateMaxHorizontalAccuracyMeters}m, '
-          'confidence=${_confidence.label})');
+      debugPrint(
+        '[AR] Confidence gate BLOCKED $poiId '
+        '(hAcc=${_horizontalAccuracy.toStringAsFixed(1)}m > '
+        '${kConfidenceGateMaxHorizontalAccuracyMeters}m, '
+        'confidence=${_confidence.label})',
+      );
       return null;
     }
 
@@ -462,15 +596,17 @@ class ArSessionService {
     // On iOS  → ARGeoAnchor (Apple Maps terrain query)
     // On Android → earth.resolveAnchorOnTerrainAsync
     // A failure here is non-fatal: we still place using GPS offset.
+    var hasResolvedGeospatialAnchor = false;
     try {
       await _channel.invokeMethod<Map>(kMethodPlaceGeospatialAnchor, {
-        'latitude':            poiLat,
-        'longitude':           poiLng,
-        'altitude':            poiAltitude,
-        'heading':             _smoothedHeading ?? 0.0,
+        'latitude': poiLat,
+        'longitude': poiLng,
+        'altitude': poiAltitude,
+        'heading': _smoothedHeading ?? 0.0,
         'altitudeAboveTerrain': altitudeAboveTerrain,
-        'label':               poiId,
+        'label': poiId,
       });
+      hasResolvedGeospatialAnchor = true;
       debugPrint('[AR] Native GeospatialAnchor registered for $poiId');
     } catch (e) {
       debugPrint('[AR] Native anchor failed for $poiId (using GPS offset): $e');
@@ -486,22 +622,24 @@ class ArSessionService {
 
     // Compute horizontal offset (X/Z) at Y=0 first so we can measure distance.
     final offsetXZ = gpsOffsetToArPosition(
-      deviceLat:    devLat,
-      deviceLng:    devLng,
-      poiLat:       poiLat,
-      poiLng:       poiLng,
+      deviceLat: devLat,
+      deviceLng: devLng,
+      poiLat: poiLat,
+      poiLng: poiLng,
       heightMeters: 0.0,
     );
 
-    final dx       = offsetXZ['x']!;
-    final dz       = offsetXZ['z']!;
+    final dx = offsetXZ['x']!;
+    final dz = offsetXZ['z']!;
     final distance = sqrt(dx * dx + dz * dz);
 
     // Safety check: if POI is unreasonably far (e.g. wrong city), skip it
     // so it doesn't pollute the scene with an invisible node.
     if (distance > 500.0) {
-      debugPrint('[AR] ⚠ $poiId is ${distance.toStringAsFixed(0)} m away '
-          '— skipping (check POI coordinates match current city)');
+      debugPrint(
+        '[AR] ⚠ $poiId is ${distance.toStringAsFixed(0)} m away '
+        '— skipping (check POI coordinates match current city)',
+      );
       return null;
     }
 
@@ -539,10 +677,10 @@ class ArSessionService {
     );
 
     final node = ARNode(
-      type:     NodeType.fileSystemAppFolderGLTF2,
-      uri:      sphereUri,
-      name:     poiId,   // Exact POI ID — critical for O(1) tap resolution
-      scale:    vector.Vector3.all(scale),
+      type: NodeType.fileSystemAppFolderGLTF2,
+      uri: sphereUri,
+      name: poiId, // Exact POI ID — critical for O(1) tap resolution
+      scale: vector.Vector3.all(scale),
       position: vector.Vector3(dx, yPosition, dz),
     );
 
@@ -550,14 +688,38 @@ class ArSessionService {
     if (added == true) {
       _activeNodes[poiId] = node;
       _activeNodePositions[poiId] = vector.Vector3(dx, yPosition, dz);
+      if (hasResolvedGeospatialAnchor) {
+        _resolvedGeospatialNodeIds.add(poiId);
+      }
       _emitAnchorUpdate();
-      debugPrint('[AR] Node placed: $poiId  '
-          'dist=${distance.toStringAsFixed(1)}m  '
-          'x=${dx.toStringAsFixed(2)}  y=${yPosition.toStringAsFixed(2)}  '
-          'z=${dz.toStringAsFixed(2)}  scale=${scale.toStringAsFixed(2)}');
+      debugPrint(
+        '[AR] Node placed: $poiId  '
+        'dist=${distance.toStringAsFixed(1)}m  '
+        'x=${dx.toStringAsFixed(2)}  y=${yPosition.toStringAsFixed(2)}  '
+        'z=${dz.toStringAsFixed(2)}  scale=${scale.toStringAsFixed(2)}',
+      );
       return poiId;
     }
     return null;
+  }
+
+  /// Backward-compatible anchor API used by legacy datasource paths.
+  ///
+  /// Delegates to [placeGeospatialNode] so callers that still depend on the
+  /// old method name keep working without behavior changes.
+  Future<String?> placeGeoAnchor({
+    required double latitude,
+    required double longitude,
+    required double altitude,
+    required String name,
+    String? modelUri,
+  }) {
+    return placeGeospatialNode(
+      poiId: name,
+      poiLat: latitude,
+      poiLng: longitude,
+      poiAltitude: altitude,
+    );
   }
 
   // ── Giant mode ────────────────────────────────────────────────────────────
@@ -584,23 +746,23 @@ class ArSessionService {
   /// if this sphere is not visible, the rendering pipeline itself has a
   /// problem — not GPS accuracy.
   Future<String?> placeSnapTestNode({
-    String nodeName      = 'snap_test_node',
+    String nodeName = 'snap_test_node',
     double distanceAhead = 3.0,
   }) async {
     if (!isReadyForNodePlacement) return null;
     if (_activeNodes.containsKey(nodeName)) return nodeName;
 
-    final scale    = _giantModeActive ? 10.0 : 3.0;
+    final scale = _giantModeActive ? 10.0 : 3.0;
     final position = vector.Vector3(0.0, 0.0, -distanceAhead);
 
     final sphereUri = await ArSphereGenerator.generateAndSave(
       radius: kPoiSphereRadius,
     );
     final node = ARNode(
-      type:     NodeType.fileSystemAppFolderGLTF2,
-      uri:      sphereUri,
-      name:     nodeName,
-      scale:    vector.Vector3.all(scale),
+      type: NodeType.fileSystemAppFolderGLTF2,
+      uri: sphereUri,
+      name: nodeName,
+      scale: vector.Vector3.all(scale),
       position: position,
     );
 
@@ -609,8 +771,10 @@ class ArSessionService {
       _activeNodes[nodeName] = node;
       _activeNodePositions[nodeName] = position;
       _emitAnchorUpdate();
-      debugPrint('[AR] Snap test node placed: $nodeName '
-          '${distanceAhead.toStringAsFixed(1)}m ahead scale=$scale');
+      debugPrint(
+        '[AR] Snap test node placed: $nodeName '
+        '${distanceAhead.toStringAsFixed(1)}m ahead scale=$scale',
+      );
       return nodeName;
     }
     return null;
@@ -629,7 +793,7 @@ class ArSessionService {
   ///  > 50 m  → 5.0  (maximum-size beacon for far targets)
   double _scaleForDistance(double meters) {
     if (_giantModeActive) return 10.0;
-    if (meters <  5.0) return 0.3;
+    if (meters < 5.0) return 0.3;
     if (meters < 15.0) return 1.0;
     if (meters < 30.0) return 2.0;
     if (meters < 50.0) return 3.5;
@@ -640,11 +804,13 @@ class ArSessionService {
 
   Future<bool> removeAnchor(String anchorId) async {
     if (!_isInitialized) return false;
-    final node   = _activeNodes.remove(anchorId);
+    final node = _activeNodes.remove(anchorId);
     final anchor = _activeAnchors.remove(anchorId);
     _activeNodePositions.remove(anchorId);
-    if (node   != null) await _objectManager?.removeNode(node);
+    _resolvedGeospatialNodeIds.remove(anchorId);
+    if (node != null) await _objectManager?.removeNode(node);
     if (anchor != null) _anchorManager?.removeAnchor(anchor);
+    if (_activeNodes.isEmpty) _anchorsUnstable = false;
     _emitAnchorUpdate();
     return true;
   }
@@ -654,12 +820,12 @@ class ArSessionService {
   // ── Tracking state updates (called externally) ────────────────────────────
 
   void updateTrackingState(String state, {String? failureReason}) {
-    _trackingState       = state;
+    _trackingState = state;
     _trackingFailureReason = failureReason;
   }
 
-  void updatePlaneCount(int count)        => _detectedPlaneCount = count;
-  void updateFeaturePointCount(int count) => _featurePointCount  = count;
+  void updatePlaneCount(int count) => _detectedPlaneCount = count;
+  void updateFeaturePointCount(int count) => _featurePointCount = count;
 
   /// Allows the page to inject device coordinates if obtained via an
   /// external location source (e.g. ARLocationManager callback).
@@ -670,15 +836,15 @@ class ArSessionService {
 
   // ── Debug data emission ───────────────────────────────────────────────────
 
-  void _emitDebugData() {
+  Future<void> _emitDebugData() async {
     if (!_isInitialized || _debugDataController.isClosed) return;
 
     _frameCount++;
     final now = DateTime.now();
     final elapsed = now.difference(_lastFpsCheck).inMilliseconds;
     if (elapsed >= 1000) {
-      _currentFps  = _frameCount * 1000.0 / elapsed;
-      _frameCount  = 0;
+      _currentFps = _frameCount * 1000.0 / elapsed;
+      _frameCount = 0;
       _lastFpsCheck = now;
     }
 
@@ -686,41 +852,171 @@ class ArSessionService {
         ? now.difference(_sessionStartTime!).inMilliseconds / 1000.0
         : 0.0;
 
+    Map<String, double>? debugAnchorScreenPoint;
+    if (_debugVisualsEnabled && _resolvedGeospatialNodeIds.isNotEmpty) {
+      debugAnchorScreenPoint = await _computeResolvedAnchorScreenPoint();
+    }
+
     // Only surface lat/lng when device has a fix
     final hasGps = _deviceLat != null && _deviceLng != null;
 
     final debug = ArDebugData(
-      trackingState:              _trackingState,
-      trackingFailureReason:      _trackingFailureReason,
-      detectedPlaneCount:         _detectedPlaneCount,
-      featurePointCount:          _featurePointCount,
-      cameraPosition:             {'x': 0.0, 'y': 0.0, 'z': 0.0},
-      cameraRotation:             {'qx': 0.0, 'qy': 0.0, 'qz': 0.0, 'qw': 1.0},
-      geospatialLatitude:         hasGps ? _deviceLat : null,
-      geospatialLongitude:        hasGps ? _deviceLng : null,
-      geospatialAltitude:           _deviceAltitude,
+      trackingState: _trackingState,
+      trackingFailureReason: _trackingFailureReason,
+      detectedPlaneCount: _detectedPlaneCount,
+      featurePointCount: _featurePointCount,
+      cameraPosition: {'x': 0.0, 'y': 0.0, 'z': 0.0},
+      cameraRotation: {'qx': 0.0, 'qy': 0.0, 'qz': 0.0, 'qw': 1.0},
+      geospatialLatitude: hasGps ? _deviceLat : null,
+      geospatialLongitude: hasGps ? _deviceLng : null,
+      geospatialAltitude: _deviceAltitude,
       geospatialHorizontalAccuracy: _horizontalAccuracy.isInfinite
-          ? null : _horizontalAccuracy,
-      geospatialVerticalAccuracy:   _verticalAccuracy.isInfinite
-          ? null : _verticalAccuracy,
-      geospatialHeadingAccuracy:    _headingAccuracy.isInfinite
-          ? null : _headingAccuracy,
-      geospatialHeading:          _rawHeading,
-      smoothedHeading:            _smoothedHeading,
-      trackingMode:               _trackingMode,
-      confidence:                 _confidence,
-      activeAnchors: _activeNodes.keys.map((id) => {
-        'id':            id,
-        'trackingState': 'tracking',
-      }).toList(),
-      detectedPlanes:       [],
+          ? null
+          : _horizontalAccuracy,
+      geospatialVerticalAccuracy: _verticalAccuracy.isInfinite
+          ? null
+          : _verticalAccuracy,
+      geospatialHeadingAccuracy: _headingAccuracy.isInfinite
+          ? null
+          : _headingAccuracy,
+      geospatialHeading: _rawHeading,
+      smoothedHeading: _smoothedHeading,
+      trackingMode: _trackingMode,
+      vpsAvailability: _vpsAvailability,
+      showVpsWarning: _showVpsWarning,
+      confidence: _confidence,
+      geospatialConfidencePercent: _geospatialConfidencePercent,
+      isVpsMatchLocked: _isVpsMatchLocked,
+      localizationSequenceActive: _localizationSequenceActive,
+      anchorsUnstable: _anchorsUnstable,
+      debugPointColorHex: _debugPointColorHex,
+      hasResolvedGeospatialAnchor: _resolvedGeospatialNodeIds.isNotEmpty,
+      debugAnchorScreenPoint: debugAnchorScreenPoint,
+      activeAnchors: _activeNodes.keys
+          .map(
+            (id) => {
+              'id': id,
+              'trackingState': _anchorsUnstable ? 'unstable' : 'tracking',
+            },
+          )
+          .toList(),
+      detectedPlanes: [],
       sessionUptimeSeconds: uptime,
-      estimatedFps:         _currentFps,
-      timestamp:            now,
+      estimatedFps: _currentFps,
+      timestamp: now,
     );
 
     _latestDebugData = debug;
     _debugDataController.add(debug);
+  }
+
+  double _confidencePercentFromHorizontalAccuracy(double hAcc) {
+    if (!hAcc.isFinite) return 0.0;
+    if (hAcc <= 5.0) return 100.0;
+    if (hAcc >= 25.0) return 0.0;
+    final normalized = 1.0 - ((hAcc - 5.0) / 20.0);
+    return (normalized * 100.0).clamp(0.0, 100.0);
+  }
+
+  String _normalizeVpsAvailability(String? raw) {
+    final value = (raw ?? 'UNKNOWN').toUpperCase();
+    if (value == 'AVAILABLE') return 'AVAILABLE';
+    if (value.contains('UNSUPPORTED') || value.contains('NOT_SUPPORTED')) {
+      return 'UNSUPPORTED';
+    }
+    if (value.contains('UNAVAILABLE')) return 'UNAVAILABLE';
+    if (value.contains('UNKNOWN')) return 'UNKNOWN';
+    return 'UNKNOWN';
+  }
+
+  double _normalizeNativeConfidence(
+    double? nativeConfidence, {
+    required double hAcc,
+    required double vAcc,
+  }) {
+    if (nativeConfidence != null && nativeConfidence.isFinite) {
+      if (nativeConfidence > 1.0) {
+        return (nativeConfidence / 100.0).clamp(0.0, 1.0);
+      }
+      return nativeConfidence.clamp(0.0, 1.0);
+    }
+
+    // Fallback for platforms without an explicit native confidence scalar.
+    final horizontalPercent = _confidencePercentFromHorizontalAccuracy(hAcc);
+    final verticalPercent = _confidencePercentFromHorizontalAccuracy(vAcc);
+    return ((horizontalPercent + verticalPercent) / 200.0).clamp(0.0, 1.0);
+  }
+
+  void _onVpsAvailabilityChanged(String availability) {
+    if (availability == 'AVAILABLE') {
+      _triggerLocalizationSequence();
+      return;
+    }
+    _stopLocalizationSequence();
+  }
+
+  void _triggerLocalizationSequence() {
+    _localizationSequenceTimer?.cancel();
+    _localizationSequenceActive = true;
+    _localizationSequenceTimer = Timer(const Duration(seconds: 3), () {
+      _localizationSequenceActive = false;
+    });
+  }
+
+  void _stopLocalizationSequence() {
+    _localizationSequenceTimer?.cancel();
+    _localizationSequenceTimer = null;
+    _localizationSequenceActive = false;
+  }
+
+  Future<Map<String, double>?> _computeResolvedAnchorScreenPoint() async {
+    final session = _sessionManager;
+    if (session == null) return null;
+
+    final cameraPose = await session.getCameraPose();
+    if (cameraPose == null) return null;
+
+    final cameraPosition = cameraPose.getTranslation();
+    vector.Vector3? nearestAnchorPosition;
+    var nearestDistance = double.infinity;
+
+    for (final anchorId in _resolvedGeospatialNodeIds) {
+      final position = _activeNodePositions[anchorId];
+      if (position == null) continue;
+      final dx = position.x - cameraPosition.x;
+      final dy = position.y - cameraPosition.y;
+      final dz = position.z - cameraPosition.z;
+      final distance = sqrt(dx * dx + dy * dy + dz * dz);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestAnchorPosition = position;
+      }
+    }
+
+    if (nearestAnchorPosition == null) return null;
+    return _projectWorldPointToViewport(
+      worldPoint: nearestAnchorPosition,
+      cameraPose: cameraPose,
+    );
+  }
+
+  Map<String, double>? _projectWorldPointToViewport({
+    required vector.Vector3 worldPoint,
+    required vector.Matrix4 cameraPose,
+  }) {
+    final inverseCamera = vector.Matrix4.inverted(cameraPose);
+    final cameraSpace = inverseCamera.transform3(worldPoint.clone());
+
+    // Use approximate perspective projection to map into normalized viewport
+    // coordinates (0..1) without requiring native projection matrices.
+    final depth = cameraSpace.z.abs().clamp(0.15, 1000.0);
+    final focal = 0.5 / tan((60.0 * pi / 180.0) / 2.0);
+
+    final nx = (0.5 + (cameraSpace.x / depth) * focal).clamp(0.0, 1.0);
+    final ny = (0.5 - (cameraSpace.y / depth) * focal).clamp(0.0, 1.0);
+
+    if (nx.isNaN || ny.isNaN) return null;
+    return {'x': nx, 'y': ny};
   }
 
   // ── Dispose ───────────────────────────────────────────────────────────────
@@ -729,18 +1025,32 @@ class ArSessionService {
     _debugTimer?.cancel();
     _accuracyPollTimer?.cancel();
     _giantModeTimer?.cancel();
+    _localizationSequenceTimer?.cancel();
 
-    for (final node   in _activeNodes.values)   await _objectManager?.removeNode(node);
-    for (final anchor in _activeAnchors.values) _anchorManager?.removeAnchor(anchor);
+    for (final node in _activeNodes.values)
+      await _objectManager?.removeNode(node);
+    for (final anchor in _activeAnchors.values)
+      _anchorManager?.removeAnchor(anchor);
 
     _activeNodes.clear();
     _activeAnchors.clear();
     _activeNodePositions.clear();
+    _resolvedGeospatialNodeIds.clear();
 
     _sessionManager?.dispose();
     _isInitialized = false;
     _trackingState = 'notAvailable';
-    _confidence    = GeospatialConfidence.none;
+    _confidence = GeospatialConfidence.none;
+    _trackingMode = 'UNKNOWN';
+    _previousTrackingMode = 'UNKNOWN';
+    _vpsAvailability = 'UNKNOWN';
+    _showVpsWarning = false;
+    _localizationSequenceActive = false;
+    _isVpsMatchLocked = false;
+    _anchorsUnstable = false;
+    _debugPointColorHex = '#FFD54F';
+    _geospatialConfidencePercent = 0.0;
+    _debugVisualsEnabled = false;
 
     await _anchorUpdateController.close();
     await _debugDataController.close();
@@ -753,7 +1063,9 @@ class ArSessionService {
   void _emitAnchorUpdate() {
     if (_anchorUpdateController.isClosed) return;
     _anchorUpdateController.add(
-      _activeNodes.keys.map((id) => ArAnchorInfo(id: id, isActive: true)).toList(),
+      _activeNodes.keys
+          .map((id) => ArAnchorInfo(id: id, isActive: true))
+          .toList(),
     );
   }
 }
@@ -762,6 +1074,6 @@ class ArSessionService {
 
 class ArAnchorInfo {
   final String id;
-  final bool   isActive;
+  final bool isActive;
   const ArAnchorInfo({required this.id, required this.isActive});
 }

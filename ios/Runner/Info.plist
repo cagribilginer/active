@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>MAPS_API_KEY</key>
+	<string>$(MAPS_API_KEY)</string>
+	<key>AR_GEOSPATIAL_API_KEY</key>
+	<string>$(AR_GEOSPATIAL_API_KEY)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>This app needs camera access to provide AR experience and visualize points of interest in real-time.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -68,8 +72,6 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>This app needs camera access to provide AR experience and visualize points of interest in real-time.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

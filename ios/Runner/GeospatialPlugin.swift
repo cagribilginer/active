@@ -26,17 +26,18 @@ import ARKit
 import CoreLocation
 import Flutter
 
-@objc class GeospatialPlugin: NSObject, CLLocationManagerDelegate {
+@objc class GeospatialPlugin: NSObject, FlutterPlugin, CLLocationManagerDelegate {
 
     // MARK: – Registration
 
-    static func register(with messenger: FlutterBinaryMessenger) {
+    static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(
             name:            "com.example.active/ar_geospatial",
-            binaryMessenger: messenger
+            binaryMessenger: registrar.messenger()
         )
         let instance = GeospatialPlugin()
         channel.setMethodCallHandler(instance.handle)
+        registrar.addMethodCallDelegate(instance, channel: channel)
     }
 
     // MARK: – State
@@ -58,6 +59,8 @@ import Flutter
     private let locationManager = CLLocationManager()
     private var latestLocation:  CLLocation?
     private var latestHeading:   CLHeading?
+    private var lastVpsAvailability: String = "UNKNOWN"
+    private var lastGeospatialConfidence: Double = 0.0
 
     override init() {
         super.init()
@@ -179,8 +182,9 @@ import Flutter
                     if let error = error {
                         print("[VPS] checkAvailability error: \(error.localizedDescription)")
                     }
+                    self.lastVpsAvailability = isAvailable ? "AVAILABLE" : "UNAVAILABLE"
                     result([
-                        "status"        : isAvailable ? "AVAILABLE" : "UNAVAILABLE",
+                        "status"        : self.lastVpsAvailability,
                         "latitude"      : lat,
                         "longitude"     : lng,
                         "earthState"    : "N/A (iOS)",
@@ -189,8 +193,9 @@ import Flutter
                 }
             }
         } else {
+            lastVpsAvailability = "UNSUPPORTED"
             result([
-                "status"        : "UNAVAILABLE",
+                "status"        : lastVpsAvailability,
                 "latitude"      : lat,
                 "longitude"     : lng,
                 "earthState"    : "N/A (iOS)",
@@ -321,13 +326,18 @@ import Flutter
             case .localized:
                 hAcc         = 3.0;  vAcc = 2.0
                 trackingMode = "VPS"     // Apple Maps VPS has a fix
+                lastVpsAvailability = "AVAILABLE"
+                lastGeospatialConfidence = 1.0
             case .localizing:
                 hAcc         = 15.0; vAcc = 8.0
                 trackingMode = "INERTIAL" // VPS in progress, inertial for now
+                lastGeospatialConfidence = 0.60
             case .initializing:
                 hAcc         = 25.0; vAcc = 12.0
                 trackingMode = "INERTIAL"
+                lastGeospatialConfidence = 0.30
             default:
+                lastGeospatialConfidence = 0.20
                 break
             }
 
@@ -345,12 +355,20 @@ import Flutter
             // CLLocation is GPS + cell/WiFi positioning — never true visual
             // positioning, so always report INERTIAL regardless of accuracy.
             trackingMode = "INERTIAL"
+            lastGeospatialConfidence = confidenceFromAccuracy(
+                horizontalAccuracy: hAcc,
+                verticalAccuracy: vAcc
+            )
             print("[Geo] CLLocation fallback hAcc=\(hAcc)m trackingMode=\(trackingMode)")
         }
 
         guard hAcc > 0, let loc = latestLocation else {
-            // No fix yet — return empty map so Flutter stays in "waiting" state.
-            result([String: Any]())
+            // No fix yet — still report VPS / confidence state for listeners.
+            result([
+                "trackingMode": "INERTIAL",
+                "vpsAvailability": lastVpsAvailability,
+                "geospatialConfidence": lastGeospatialConfidence,
+            ] as [String: Any])
             return
         }
 
@@ -367,6 +385,13 @@ import Flutter
             hdgAcc = h.headingAccuracy
         }
 
+        refreshVpsAvailabilityIfNeeded()
+
+        // VPS visual lock criteria mirrors the debug-lock signal in Flutter.
+        if !(hAcc < 10.0 && vAcc < 10.0 && lastVpsAvailability == "AVAILABLE") {
+            trackingMode = "INERTIAL"
+        }
+
         result([
             "horizontalAccuracy" : hAcc,
             "verticalAccuracy"   : vAcc,
@@ -376,6 +401,8 @@ import Flutter
             "longitude"          : loc.coordinate.longitude,
             "altitude"           : loc.altitude,   // metres above WGS84 ellipsoid
             "trackingMode"       : trackingMode,
+            "vpsAvailability"    : lastVpsAvailability,
+            "geospatialConfidence": lastGeospatialConfidence,
         ] as [String: Any])
     }
 
@@ -392,5 +419,31 @@ import Flutter
             "verticalAccuracy"   : 0.0,
             "headingAccuracy"    : 0.0,
         ]
+    }
+
+    private func refreshVpsAvailabilityIfNeeded() {
+        guard let loc = latestLocation else { return }
+
+        if #available(iOS 14.0, *), ARGeoTrackingConfiguration.isSupported {
+            ARGeoTrackingConfiguration.checkAvailability(
+                at: CLLocationCoordinate2D(
+                    latitude: loc.coordinate.latitude,
+                    longitude: loc.coordinate.longitude
+                )
+            ) { isAvailable, _ in
+                self.lastVpsAvailability = isAvailable ? "AVAILABLE" : "UNAVAILABLE"
+            }
+        } else {
+            lastVpsAvailability = "UNSUPPORTED"
+        }
+    }
+
+    private func confidenceFromAccuracy(
+        horizontalAccuracy: Double,
+        verticalAccuracy: Double
+    ) -> Double {
+        let h = max(0.0, min(1.0, 1.0 - ((horizontalAccuracy - 2.0) / 18.0)))
+        let v = max(0.0, min(1.0, 1.0 - ((verticalAccuracy - 2.0) / 18.0)))
+        return max(0.0, min(1.0, (h + v) * 0.5))
     }
 }

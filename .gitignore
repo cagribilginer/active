@@ -86,6 +86,7 @@ android/app/release/
 # --------------------------------------------------------------
 .env
 .env.*
+ios/Flutter/Secrets.xcconfig
 *.pem
 *.p12
 *.mobileprovision

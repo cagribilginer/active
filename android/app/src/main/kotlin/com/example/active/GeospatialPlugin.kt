@@ -45,6 +45,12 @@ class GeospatialPlugin(
     /** Registry of Flutter UUID → ARCore Anchor for world-locked anchors. */
     private val anchorMap = mutableMapOf<String, Anchor>()
 
+    /** Latest VPS availability sampled from checkVpsAvailabilityAsync. */
+    @Volatile private var lastVpsAvailability: String = "UNKNOWN"
+
+    /** Native geospatial confidence scalar in the normalized range [0, 1]. */
+    @Volatile private var lastGeospatialConfidence: Double = 0.0
+
     init {
         channel.setMethodCallHandler(this)
     }
@@ -161,9 +167,10 @@ class GeospatialPlugin(
         try {
             session.checkVpsAvailabilityAsync(lat, lng) { availability ->
                 Log.d(TAG, "[VPS] checkVpsAvailabilityAsync result → ${availability.name}  (lat=$lat, lng=$lng)")
+                lastVpsAvailability = normalizeVpsAvailability(availability.name)
                 activity.runOnUiThread {
                     result.success(mapOf(
-                        "status"        to availability.name,
+                        "status"        to lastVpsAvailability,
                         "latitude"      to lat,
                         "longitude"     to lng,
                         "earthState"    to earthStateName,
@@ -316,22 +323,59 @@ class GeospatialPlugin(
      * in the "waiting" confidence state.
      */
     private fun getGeospatialAccuracy(result: MethodChannel.Result) {
-        val earth = arSession?.earth
-        if (earth == null || earth.trackingState != TrackingState.TRACKING) {
-            Log.d(TAG, "[Geo] getGeospatialAccuracy: earth not tracking yet "
-                + "(state=${earth?.trackingState})")
-            result.success(emptyMap<String, Any>())
+        val session = arSession
+        val earth = session?.earth
+        if (session == null || earth == null) {
+            lastVpsAvailability = "UNKNOWN"
+            Log.d(TAG, "[Geo] getGeospatialAccuracy: no active AR session")
+            result.success(mapOf(
+                "trackingMode" to "INERTIAL",
+                "vpsAvailability" to lastVpsAvailability,
+                "geospatialConfidence" to lastGeospatialConfidence,
+            ))
             return
         }
+
+        if (earth.earthState != Earth.EarthState.ENABLED) {
+            lastVpsAvailability = "UNSUPPORTED"
+        }
+
+        if (earth.trackingState != TrackingState.TRACKING) {
+            Log.d(TAG, "[Geo] getGeospatialAccuracy: earth not tracking yet "
+                + "(state=${earth.trackingState})")
+            result.success(mapOf(
+                "trackingMode" to "INERTIAL",
+                "vpsAvailability" to lastVpsAvailability,
+                "geospatialConfidence" to lastGeospatialConfidence,
+            ))
+            return
+        }
+
         try {
-            val pose         = earth.cameraGeospatialPose
-            // ARCore Earth TRACKING with EarthState.ENABLED = VPS is active.
-            val trackingMode = if (earth.earthState == Earth.EarthState.ENABLED)
-                "VPS" else "INERTIAL"
+            val pose = earth.cameraGeospatialPose
+
+            // Keep VPS availability live for the current geospatial pose.
+            refreshVpsAvailability(session, pose.latitude, pose.longitude)
+
+            val nativeConfidence = extractNativePoseConfidence(pose)
+                ?: confidenceFromAccuracy(
+                    horizontalAccuracy = pose.horizontalAccuracy.toDouble(),
+                    verticalAccuracy = pose.verticalAccuracy.toDouble(),
+                )
+            lastGeospatialConfidence = nativeConfidence.coerceIn(0.0, 1.0)
+
+            val hasVpsMatch =
+                lastVpsAvailability == "AVAILABLE" &&
+                pose.horizontalAccuracy < 10.0 &&
+                pose.verticalAccuracy < 10.0
+
+            val trackingMode = if (hasVpsMatch) "VPS" else "INERTIAL"
 
             Log.d(TAG, "[Geo] getGeospatialAccuracy → hAcc=${pose.horizontalAccuracy}m "
                 + "vAcc=${pose.verticalAccuracy}m hdgAcc=${pose.headingAccuracy}° "
-                + "hdg=${pose.heading}° trackingMode=$trackingMode")
+                + "hdg=${pose.heading}° trackingMode=$trackingMode "
+                + "vpsAvailability=$lastVpsAvailability "
+                + "confidence=$lastGeospatialConfidence")
 
             result.success(mapOf(
                 "horizontalAccuracy" to pose.horizontalAccuracy,
@@ -342,11 +386,62 @@ class GeospatialPlugin(
                 "longitude"          to pose.longitude,
                 "altitude"           to pose.altitude,
                 "trackingMode"       to trackingMode,
+                "vpsAvailability"    to lastVpsAvailability,
+                "geospatialConfidence" to lastGeospatialConfidence,
             ))
         } catch (e: Exception) {
             Log.e(TAG, "getGeospatialAccuracy: ${e.message}")
-            result.success(emptyMap<String, Any>())
+            result.success(mapOf(
+                "trackingMode" to "INERTIAL",
+                "vpsAvailability" to "UNKNOWN",
+                "geospatialConfidence" to lastGeospatialConfidence,
+            ))
         }
+    }
+
+    private fun normalizeVpsAvailability(raw: String?): String {
+        val value = raw?.uppercase() ?: return "UNKNOWN"
+        return when {
+            value == "AVAILABLE" -> "AVAILABLE"
+            value.contains("UNSUPPORTED") || value.contains("NOT_SUPPORTED") -> "UNSUPPORTED"
+            value.contains("UNAVAILABLE") -> "UNAVAILABLE"
+            value.contains("UNKNOWN") -> "UNKNOWN"
+            else -> "UNKNOWN"
+        }
+    }
+
+    private fun refreshVpsAvailability(session: Session, lat: Double, lng: Double) {
+        try {
+            session.checkVpsAvailabilityAsync(lat, lng) { availability ->
+                lastVpsAvailability = normalizeVpsAvailability(availability.name)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "[VPS] refresh failed: ${e.message}")
+            lastVpsAvailability = "UNKNOWN"
+        }
+    }
+
+    private fun extractNativePoseConfidence(pose: GeospatialPose): Double? {
+        return try {
+            // ARCore API surfaces may differ by version; use reflection to
+            // avoid compile-time breakage when getConfidence is absent.
+            val method = pose.javaClass.methods.firstOrNull {
+                it.name == "getConfidence" && it.parameterCount == 0
+            }
+            val raw = (method?.invoke(pose) as? Number)?.toDouble() ?: return null
+            if (raw > 1.0) (raw / 100.0).coerceIn(0.0, 1.0) else raw.coerceIn(0.0, 1.0)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun confidenceFromAccuracy(
+        horizontalAccuracy: Double,
+        verticalAccuracy: Double,
+    ): Double {
+        val h = (1.0 - ((horizontalAccuracy - 2.0) / 18.0)).coerceIn(0.0, 1.0)
+        val v = (1.0 - ((verticalAccuracy - 2.0) / 18.0)).coerceIn(0.0, 1.0)
+        return ((h + v) / 2.0).coerceIn(0.0, 1.0)
     }
 
     // ─────────────────────────────────────────────────────────────────────────
