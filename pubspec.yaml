@@ -62,7 +62,7 @@ dependencies:
   permission_handler: ^11.4.0
 
   # Voice & Audio
-  record: ^5.0.0  # For audio recording (web + native); AudioRecorder + pcm16bits added in 5.0
+  record: ^6.2.0  # For audio recording (web + native); AudioRecorder + pcm16bits added in 5.0
   just_audio: ^0.9.30
   speech_to_text: ^6.1.0  # For STT
   web_socket_channel: ^3.0.1  # Cross-platform WebSocket (dart:io on native, HtmlWebSocket on web)

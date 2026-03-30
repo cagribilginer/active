@@ -15,6 +15,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 // condition effectively selects the right file on each platform.
 import 'platform/recorder_web.dart'
     if (dart.library.io) 'platform/recorder_stub.dart';
+import 'platform/native_websocket_stub.dart'
+    if (dart.library.io) 'platform/native_websocket_io.dart';
 
 /// Handles voice capture and transcription via two platform-specific paths:
 ///
@@ -188,8 +190,9 @@ class DeepgramRealtimeDataSource {
       ),
     );
 
-    _channel = WebSocketChannel.connect(
+    _channel = connectNativeWebSocket(
       Uri.parse(VoiceConfig.buildWsUrl(apiKey: apiKey)),
+      apiKey,
     );
     try {
       await _channel!.ready;

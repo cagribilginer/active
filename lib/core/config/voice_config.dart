@@ -38,7 +38,8 @@ class VoiceConfig {
   // Deepgram WebSocket
   // ---------------------------------------------------------------------------
 
-  static const String _baseUrl = 'wss://api.deepgram.com/v1/listen';
+  static const String _wsHost = 'api.deepgram.com';
+  static const String _wsPath = '/v1/listen';
 
   /// Best accuracy/latency trade-off as of 2025.
   static const String model = 'nova-3';
@@ -48,19 +49,27 @@ class VoiceConfig {
   ///
   /// The [apiKey] is embedded as `?token=` so no custom headers are needed.
   static String buildWsUrl({required String apiKey}) {
-    // params applied on every platform
-    const common =
-        'model=$model'
-        '&language=$language'
-        '&interim_results=true'
-        '&endpointing=300';
+    final queryParameters = <String, String>{
+      'token': apiKey,
+      'model': model,
+      'language': language,
+      'interim_results': 'true',
+      'endpointing': '300',
+    };
 
     // On web: webm/opus container is self-describing → no encoding/rate needed.
     // On native: raw PCM has no container → must declare encoding and rate.
-    final platformParams = kIsWeb
-        ? ''
-        : '&encoding=linear16&sample_rate=$nativeSampleRate&channels=$channels';
+    if (!kIsWeb) {
+      queryParameters['encoding'] = 'linear16';
+      queryParameters['sample_rate'] = '$nativeSampleRate';
+      queryParameters['channels'] = '$channels';
+    }
 
-    return '$_baseUrl?token=$apiKey&$common$platformParams';
+    return Uri(
+      scheme: 'wss',
+      host: _wsHost,
+      path: _wsPath,
+      queryParameters: queryParameters,
+    ).toString();
   }
 }
