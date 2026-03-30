@@ -1,3 +1,9 @@
+# Local API keys (copy from .env.example)
+.env
+
+# iOS Maps key generated from .env (dart run tool/sync_ios_env.dart)
+ios/Flutter/Secrets.xcconfig
+
 # Miscellaneous
 *.class
 *.log

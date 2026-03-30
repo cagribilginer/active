@@ -126,6 +126,11 @@ class _NavigationPageState extends State<NavigationPage> {
   }
 
   Future<void> _initLocation() async {
+    if (kIsWeb) {
+      await _initLocationWeb();
+      return;
+    }
+
     try {
       bool serviceEnabled = await _location.serviceEnabled();
       if (!serviceEnabled) {
@@ -163,6 +168,52 @@ class _NavigationPageState extends State<NavigationPage> {
     }
   }
 
+  /// Chrome: skip the mobile permission/service sequence; call Geolocation API
+  /// directly. `google_maps_flutter_web` does not draw the blue dot, so we add
+  /// a circle + marker and recenter the camera when a fix arrives.
+  Future<void> _initLocationWeb() async {
+    try {
+      await _location.changeSettings(accuracy: LocationAccuracy.high);
+    } catch (_) {
+      // Web implementation may ignore some settings; continue.
+    }
+
+    try {
+      final loc = await _location.getLocation();
+      final lat = loc.latitude;
+      final lng = loc.longitude;
+      if (!mounted) return;
+      if (lat == null || lng == null) {
+        _setLocationError('Browser did not return coordinates.');
+        return;
+      }
+      setState(() {
+        _userLocation = LatLng(lat, lng);
+        _locationLoading = false;
+      });
+      await _recenterMapOnUserIfWeb();
+    } catch (e) {
+      if (!mounted) return;
+      _setLocationError(
+        'Could not get location in the browser. Allow location for this site '
+        'in Chrome (lock icon in the address bar). $e',
+      );
+    }
+  }
+
+  Future<void> _recenterMapOnUserIfWeb() async {
+    if (!kIsWeb || _userLocation == null || !mounted) return;
+    if (!_mapController.isCompleted) return;
+    try {
+      final c = await _mapController.future;
+      await c.animateCamera(
+        CameraUpdate.newLatLngZoom(_userLocation!, _defaultZoom),
+      );
+    } catch (_) {
+      // Map may not be ready yet; onMapCreated will try again.
+    }
+  }
+
   void _setLocationError(String msg) {
     if (!mounted) return;
     setState(() {
@@ -194,20 +245,39 @@ class _NavigationPageState extends State<NavigationPage> {
       );
     }).toSet();
 
-    // User location marker
+    // User location marker (default pin on web — hue markers are unreliable on
+    // google_maps_flutter_web; mobile keeps a distinct color).
     if (_userLocation != null) {
       markers.add(
         Marker(
           markerId: const MarkerId('user_location'),
           position: _userLocation!,
-          icon:
-              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueViolet),
+          icon: kIsWeb
+              ? BitmapDescriptor.defaultMarker
+              : BitmapDescriptor.defaultMarkerWithHue(
+                  BitmapDescriptor.hueViolet,
+                ),
           infoWindow: const InfoWindow(title: 'You are here'),
         ),
       );
     }
 
     return markers;
+  }
+
+  /// Extra visibility on web where the plugin does not show the blue dot.
+  Set<Circle> get _userLocationCircles {
+    if (!kIsWeb || _userLocation == null) return {};
+    return {
+      Circle(
+        circleId: const CircleId('user_location_radius'),
+        center: _userLocation!,
+        radius: 55,
+        fillColor: AppColors.primary.withValues(alpha: 0.22),
+        strokeColor: AppColors.primary,
+        strokeWidth: 2,
+      ),
+    };
   }
 
   // -----------------------------------------------------------------------
@@ -502,13 +572,18 @@ class _NavigationPageState extends State<NavigationPage> {
           ),
           markers: _markers,
           polylines: _polylines,
-          myLocationEnabled: !kIsWeb,
+          circles: _userLocationCircles,
+          // Web plugin may not draw the blue dot yet; circle + marker cover UX.
+          myLocationEnabled: true,
           myLocationButtonEnabled: false,
           zoomControlsEnabled: false,
           mapToolbarEnabled: false,
-          onMapCreated: (controller) {
+          onMapCreated: (controller) async {
             if (!_mapController.isCompleted) {
               _mapController.complete(controller);
+            }
+            if (kIsWeb && _userLocation != null) {
+              await _recenterMapOnUserIfWeb();
             }
             setState(() => _mapReady = true);
           },

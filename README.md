@@ -24,118 +24,39 @@ In your Google Cloud project, enable these APIs:
 | **Maps JavaScript API** | Web map rendering |
 | **Routes API** | In-app routing (directions, polylines, ETA) |
 
-#### 2. Create and Restrict API Keys
+#### 2. API keys (one per platform)
 
-Create separate API keys for each platform with the following restrictions:
+Use **one key per platform**, with **both** the Maps SDK for that platform **and** the Routes API enabled on that key.
 
-**Android key**
-- Restriction type: Android apps
-- Add your package name: `com.example.active`
-- Add your SHA-1 certificate fingerprint (get it with `./gradlew signingReport` in the `android/` directory)
-- For secure local development, you can keep `YOUR_ANDROID_API_KEY` placeholder in manifest and let the Android helper script inject your real key temporarily for each run.
-- Place the key in `android/app/src/main/AndroidManifest.xml`:
-  ```xml
-  <meta-data
-      android:name="com.google.android.geo.API_KEY"
-      android:value="YOUR_ANDROID_API_KEY" />
-  ```
+**Android**
 
-**iOS key**
-- Restriction type: iOS apps
-- Add your bundle ID: `com.example.active`
-- Place the key in `ios/Runner/AppDelegate.swift`:
-  ```swift
-  GMSServices.provideAPIKey("YOUR_IOS_API_KEY")
-  ```
+- Put `GOOGLE_MAPS_ANDROID_API_KEY` in the project root `.env`. Gradle injects it into `AndroidManifest.xml` when you build. The same value is used for Routes API calls from Dart on Android.
 
-**Web key**
-- Restriction type: HTTP referrers
-- Add allowed referrers:
-  - `http://localhost:55059/*` (local development with fixed port)
-  - `http://127.0.0.1:55059/*` (some browsers/tools use loopback)
-  - `https://your-production-domain.com/*` (production)
-- Place the key in `web/index.html`:
-  ```html
-  <script src="https://maps.googleapis.com/maps/api/js?key=YOUR_WEB_API_KEY"></script>
-  ```
+**iOS**
 
-### Secure Web Key Workflow (Recommended)
+- Put `GOOGLE_MAPS_IOS_API_KEY` in `.env` for Routes API calls from Dart on iOS.
+- The native Maps SDK reads the key from build settings: run **`dart run tool/sync_ios_env.dart`** from the project root before building/running on iOS (or after changing the iOS key). That writes `ios/Flutter/Secrets.xcconfig`, which Xcode merges via `Debug.xcconfig` / `Release.xcconfig`. `Secrets.xcconfig` is gitignored; see `ios/Flutter/Secrets.xcconfig.example`.
 
-Do not commit a real web key to Git. Keep `YOUR_WEB_API_KEY` in `web/index.html` and inject your real key only for local runs.
+**Web**
 
-PowerShell (Windows, recommended):
+- Put `WEB_MAPS_API_KEY` in `.env`. The app injects the Maps JavaScript API script at startup (nothing to edit in `web/index.html`). The same value is used for Routes API calls from Dart on web.
 
-```powershell
-# Prompts once, injects web key, passes ROUTES_API_KEY, and restores placeholder automatically
-./scripts/run_web_with_maps_key.ps1
-```
+### Local API keys (`.env`)
 
-Optional (pass key without prompt):
+1. Copy `.env.example` to `.env` in the project root.
+2. Set `GOOGLE_MAPS_ANDROID_API_KEY`, `GOOGLE_MAPS_IOS_API_KEY`, and `WEB_MAPS_API_KEY` as above.
+3. Optional legacy fallback: `ROUTES_API_KEY` is used only if the platform-specific key for the current platform is empty.
 
-```powershell
-./scripts/run_web_with_maps_key.ps1 -ApiKey "YOUR_REAL_WEB_KEY"
-```
+`.env` is gitignored. Flutter loads it via `flutter_dotenv` (listed under `assets` in `pubspec.yaml`). Android Gradle reads the same file when building.
 
-Optional (use a different key just for Routes API):
+You can still pass Dart defines instead of or to override empty `.env` values, for example:
 
-```powershell
-./scripts/run_web_with_maps_key.ps1 -ApiKey "YOUR_WEB_KEY" -RoutesApiKey "YOUR_ROUTES_KEY"
-```
+- `--dart-define=GOOGLE_MAPS_ANDROID_API_KEY=...`
+- `--dart-define=GOOGLE_MAPS_IOS_API_KEY=...`
+- `--dart-define=WEB_MAPS_API_KEY=...`
+- `--dart-define=ROUTES_API_KEY=...` (legacy)
 
-Optional (custom port):
-
-```powershell
-./scripts/run_web_with_maps_key.ps1 -Port 55059
-```
-
-Manual fallback:
-
-```powershell
-# 1) Store key in session env var
-$env:GOOGLE_MAPS_WEB_API_KEY="YOUR_REAL_WEB_KEY"
-
-# 2) Inject key into web/index.html for local run
-(Get-Content web/index.html) -replace 'YOUR_WEB_API_KEY', $env:GOOGLE_MAPS_WEB_API_KEY | Set-Content web/index.html
-
-# 3) Run with a fixed port (matches referrer restriction)
-flutter run -d chrome --web-port 55059
-
-# 4) After testing, restore placeholder before commit
-git restore web/index.html
-```
-
-If you use CI/CD, inject the web key in pipeline steps (from secret storage) and never store it in source control.
-
-### Secure Android Routing Key Workflow (Recommended)
-
-Use the helper script below to run Android with prompted keys (single command).
-It temporarily injects the Android Maps key into manifest, runs Flutter, then restores the placeholder.
-
-PowerShell (Windows):
-
-```powershell
-# Prompts for ROUTES_API_KEY and Android Maps key,
-# launches emulator if needed, runs Flutter, then restores manifest placeholder
-./scripts/run_android_with_routes_key.ps1
-```
-
-Optional (explicit emulator id):
-
-```powershell
-./scripts/run_android_with_routes_key.ps1 -EmulatorId "Pixel_9_Pro"
-```
-
-Optional (reuse one key for both prompts):
-
-```powershell
-./scripts/run_android_with_routes_key.ps1 -RoutesApiKey "YOUR_KEY" -AndroidMapsApiKey "YOUR_KEY"
-```
-
-Optional (skip launch if device is already running):
-
-```powershell
-./scripts/run_android_with_routes_key.ps1 -SkipLaunch
-```
+If you use CI/CD, create `.env` from secrets in the job (and run `dart run tool/sync_ios_env.dart` before iOS builds), or use `--dart-define`. Never commit real keys.
 
 ### In-App Routing (Routes API)
 
@@ -153,25 +74,9 @@ The routing layer lives under `lib/features/navigation/data/services/`:
 
 **Production apps must use `ProxyRoutingService`.** The direct-call mode exposes your API key in client network traffic and app binaries.
 
-#### Routes API key setup
+#### Routes API key resolution
 
-The Routes API key is injected at build time via a Dart define:
-
-```bash
-# Android / iOS
-flutter run --dart-define=ROUTES_API_KEY=YOUR_ROUTES_KEY
-
-# Web (with maps key injection)
-flutter run -d chrome --web-port 55059 --dart-define=ROUTES_API_KEY=YOUR_ROUTES_KEY
-```
-
-If you use the helper script above, you do not need to manually pass `--dart-define=ROUTES_API_KEY=...` for web.
-
-The key is read in `lib/core/di/service_locator.dart` using `String.fromEnvironment('ROUTES_API_KEY')`.
-
-For production, restrict this key:
-- **API restriction**: Routes API only
-- **Application restriction**: Android (package + SHA-1), iOS (bundle ID), or IP-restricted for your backend server
+Keys are resolved in `lib/core/config/app_env.dart` (`resolveRoutesApiKey`) and passed to `DevRoutingService` from `lib/core/di/service_locator.dart`, using the platform-specific variable for Android / iOS / web.
 
 #### Backend proxy contract
 
@@ -192,17 +97,16 @@ Switch to proxy mode by uncommenting the `ProxyRoutingService` registration in `
 ### Running the App
 
 ```bash
-# Install dependencies
 flutter pub get
 
-# Run on Android (with routing)
-./scripts/run_android_with_routes_key.ps1
+# Copy .env.example to .env and fill in keys (see above).
 
-# Run on iOS (with routing)
-flutter run -d ios --dart-define=ROUTES_API_KEY=YOUR_ROUTES_KEY
+# iOS: sync native Maps key from .env before building
+dart run tool/sync_ios_env.dart
 
-# Run on Web (with routing + maps key injection)
-./scripts/run_web_with_maps_key.ps1
+flutter run -d android
+flutter run -d ios
+flutter run -d chrome
 ```
 
 ## Project Structure

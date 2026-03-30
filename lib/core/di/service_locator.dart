@@ -1,4 +1,5 @@
 import 'package:get_it/get_it.dart';
+import 'package:active/core/config/app_env.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
@@ -89,9 +90,9 @@ void _setupRoutingService() {
   //   ProxyRoutingService(baseUrl: 'https://api.active-travel.com'),
   // );
 
-  // Default: dev direct-call (no-op key — replace before testing)
+  // Default: dev direct-call — key from `.env` (per-platform) / `--dart-define=...`
   getIt.registerSingleton<RoutingService>(
-    DevRoutingService(apiKey: const String.fromEnvironment('ROUTES_API_KEY')),
+    DevRoutingService(apiKey: resolveRoutesApiKey()),
   );
 }
 
