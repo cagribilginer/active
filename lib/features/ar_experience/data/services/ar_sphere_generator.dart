@@ -33,10 +33,15 @@ class ArSphereGenerator {
   static const double _defaultRadius = 0.10; // metres
 
   // ── Blue PBR material colour ───────────────────────────────────────────────
-  // Royal blue: hsl(220°, 90%, 58%)  →  sRGB linear-ish
-  static const List<double> _baseColor = [0.04, 0.24, 0.87, 1.0];
-  static const double _metallic   = 0.10;
-  static const double _roughness  = 0.55;
+  // Maximum-emissive white-blue: cuts through bright daylight and rain.
+  // baseColor is near-white so PBR shading adds a blue tint.
+  // emissiveFactor drives the HDR glow — values > 1 are legal in glTF 2.0
+  // when the KHR_materials_emissive_strength extension is used, but the
+  // 0-1 clamped [0.8, 0.9, 1.0] already saturates most mobile renderers.
+  static const List<double> _baseColor     = [0.20, 0.50, 1.00, 1.0];
+  static const List<double> _emissiveColor = [0.80, 0.90, 1.00]; // near-white blue
+  static const double _metallic  = 0.0;   // remove metallic so emission dominates
+  static const double _roughness = 0.0;   // mirror-smooth = max specular highlight
 
   // ── Entry point ────────────────────────────────────────────────────────────
 
@@ -53,6 +58,7 @@ class ArSphereGenerator {
     final dir   = await _appFolderDir();
     final file  = File('${dir.path}/$kSphereGlbFilename');
     await file.writeAsBytes(bytes, flush: true);
+    debugPrint('[AR] Sphere GLB: alphaMode=OPAQUE emissive=[0.80,0.90,1.00] roughness=0.0 (MAX GLOW)');
     debugPrint('[ArSphereGenerator] Sphere GLB written → ${file.path}');
     return kSphereGlbFilename; // relative URI for ARNode
   }
@@ -193,6 +199,8 @@ class ArSphereGenerator {
             'metallicFactor' : _metallic,
             'roughnessFactor': _roughness,
           },
+          'alphaMode': 'OPAQUE',
+          'emissiveFactor': _emissiveColor,
           'doubleSided': false,
         }
       ],

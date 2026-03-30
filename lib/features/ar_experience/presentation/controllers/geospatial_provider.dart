@@ -1,169 +1,160 @@
-// lib/features/ar_experience/presentation/controllers/geospatial_provider.dart
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:active/core/di/service_locator.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
-import 'package:active/features/ar_experience/domain/entities/vps_availability_result.dart';
-import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
-import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart'
-    as vps_uc;
-import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart'
-    as anchor_uc;
 
-// ── State ────────────────────────────────────────────────────────────────────
+// ── State ─────────────────────────────────────────────────────────────────────
 
 enum GeospatialStatus {
-  initial,
-  loading,
-  sessionReady,
-  geospatialNotSupported,
-  checkingVps,
-  vpsAvailable,
-  vpsUnavailable,
-  placingAnchor,
-  anchorPlaced,
-  error,
+  /// AR session just started — no confidence data yet.
+  initialising,
+
+  /// GPS accuracy is below the confidence gate threshold.
+  /// Nodes are being held back until accuracy improves.
+  waitingForAccuracy,
+
+  /// Confidence gate passed — nodes have been / are being placed.
+  ready,
+
+  /// User tapped a sphere node.
+  nodeTapped,
 }
 
 @immutable
 class GeospatialState extends Equatable {
   const GeospatialState({
-    this.status             = GeospatialStatus.initial,
-    this.vpsResult,
+    this.status = GeospatialStatus.initialising,
     this.placedAnchor,
-    this.placedAnchors      = const [],
-    this.errorMessage,
+    this.placedAnchors = const [],
+    this.tappedNodeId,
+    this.confidence = GeospatialConfidence.none,
+    this.horizontalAccuracy,
   });
 
-  final GeospatialStatus        status;
-  final VpsAvailabilityResult?  vpsResult;
-  final ArAnchorEntity?         placedAnchor;
-  final List<ArAnchorEntity>    placedAnchors;
-  final String?                 errorMessage;
+  final GeospatialStatus     status;
+  final ArAnchorEntity?      placedAnchor;
+  final List<ArAnchorEntity> placedAnchors;
+  final String?              tappedNodeId;
+
+  /// Current geospatial confidence level from the native AR session.
+  final GeospatialConfidence confidence;
+
+  /// Latest horizontal accuracy in metres (null until first native poll).
+  final double? horizontalAccuracy;
 
   GeospatialState copyWith({
-    GeospatialStatus?       status,
-    VpsAvailabilityResult?  vpsResult,
-    ArAnchorEntity?         placedAnchor,
-    List<ArAnchorEntity>?   placedAnchors,
-    String?                 errorMessage,
-  }) =>
-      GeospatialState(
-        status:        status        ?? this.status,
-        vpsResult:     vpsResult     ?? this.vpsResult,
-        placedAnchor:  placedAnchor  ?? this.placedAnchor,
-        placedAnchors: placedAnchors ?? this.placedAnchors,
-        errorMessage:  errorMessage  ?? this.errorMessage,
-      );
+    GeospatialStatus?     status,
+    ArAnchorEntity?       placedAnchor,
+    List<ArAnchorEntity>? placedAnchors,
+    String?               tappedNodeId,
+    GeospatialConfidence? confidence,
+    double?               horizontalAccuracy,
+  }) => GeospatialState(
+    status:             status             ?? this.status,
+    placedAnchor:       placedAnchor       ?? this.placedAnchor,
+    placedAnchors:      placedAnchors      ?? this.placedAnchors,
+    tappedNodeId:       tappedNodeId       ?? this.tappedNodeId,
+    confidence:         confidence         ?? this.confidence,
+    horizontalAccuracy: horizontalAccuracy ?? this.horizontalAccuracy,
+  );
 
   @override
-  List<Object?> get props =>
-      [status, vpsResult, placedAnchor, placedAnchors, errorMessage];
+  List<Object?> get props => [
+    status, placedAnchor, placedAnchors,
+    tappedNodeId, confidence, horizontalAccuracy,
+  ];
 }
 
-// ── Notifier ─────────────────────────────────────────────────────────────────
+// ── Notifier ──────────────────────────────────────────────────────────────────
 
 class GeospatialNotifier extends StateNotifier<GeospatialState> {
-  GeospatialNotifier(
-    this._checkSupport,
-    this._checkVps,
-    this._placeAnchor,
-  ) : super(const GeospatialState());
+  GeospatialNotifier() : super(const GeospatialState());
 
-  final CheckGeospatialSupportUsecase    _checkSupport;
-  final vps_uc.CheckVpsAvailabilityUsecase _checkVps;
-  final anchor_uc.PlaceGeospatialAnchorUsecase _placeAnchor;
-
-  // ── Session ready ──────────────────────────────────────────────
-  void onSessionReady() {
-    state = state.copyWith(status: GeospatialStatus.sessionReady);
-    checkGeospatialSupport();
+  void onSessionInitialising() {
+    state = state.copyWith(status: GeospatialStatus.initialising);
   }
 
-  // ── Geospatial support check ───────────────────────────────────
-  Future<void> checkGeospatialSupport() async {
-    state = state.copyWith(status: GeospatialStatus.loading);
-    final result = await _checkSupport();
-    result.fold(
-      (failure) => state = state.copyWith(
-          status: GeospatialStatus.error,
-          errorMessage: failure.message),
-      (supported) => state = state.copyWith(
-          status: supported
-              ? GeospatialStatus.sessionReady
-              : GeospatialStatus.geospatialNotSupported),
-    );
-  }
-
-  // ── VPS availability check ─────────────────────────────────────
-  /// [checkingOnly] = true → only update status to checkingVps without
-  /// making the actual network call (used for immediate UI feedback).
-  Future<void> checkVpsAvailability({
-    required double latitude,
-    required double longitude,
-    bool checkingOnly = false,
-  }) async {
-    state = state.copyWith(status: GeospatialStatus.checkingVps);
-    if (checkingOnly) return;
-    final result = await _checkVps(
-        vps_uc.Params(latitude: latitude, longitude: longitude));
-    result.fold(
-      (failure) => state = state.copyWith(
-          status: GeospatialStatus.error,
-          errorMessage: failure.message),
-      (vpsResult) => state = state.copyWith(
-          vpsResult: vpsResult,
-          status: vpsResult.isAvailable
-              ? GeospatialStatus.vpsAvailable
-              : GeospatialStatus.vpsUnavailable),
-    );
-  }
-
-  // ── Set error ──────────────────────────────────────────────────
-  void setError(String message) {
+  /// Called when the confidence gate is blocking (accuracy > 15 m).
+  void setWaitingForAccuracy(double hAcc) {
     state = state.copyWith(
-      status: GeospatialStatus.error,
-      errorMessage: message,
+      status:             GeospatialStatus.waitingForAccuracy,
+      confidence:         GeospatialConfidenceX.fromAccuracy(hAcc),
+      horizontalAccuracy: hAcc,
     );
   }
 
-  // ── Place anchor ───────────────────────────────────────────────
+  /// Called when confidence gate opens — nodes can now be placed.
+  void setConfidenceReady({
+    required GeospatialConfidence confidence,
+    required double horizontalAccuracy,
+  }) {
+    state = state.copyWith(
+      status:             GeospatialStatus.ready,
+      confidence:         confidence,
+      horizontalAccuracy: horizontalAccuracy,
+    );
+  }
+
+  void setReady() {
+    state = state.copyWith(status: GeospatialStatus.ready);
+  }
+
+  void setAnchors(List<ArAnchorEntity> anchors) {
+    state = state.copyWith(
+      status:        GeospatialStatus.ready,
+      placedAnchors: anchors,
+      placedAnchor:  anchors.isNotEmpty ? anchors.first : null,
+    );
+  }
+
   Future<void> placeAnchor({
     required double latitude,
     required double longitude,
     required double altitude,
-    double heading = 0.0,
+    double  heading              = 0.0,
     String? label,
+    String? poiId,
+    String? description,
+    double  altitudeAboveTerrain = 0.0,
   }) async {
-    state = state.copyWith(status: GeospatialStatus.placingAnchor);
-    final result = await _placeAnchor(anchor_uc.Params(
-      latitude:  latitude,
-      longitude: longitude,
-      altitude:  altitude,
-      heading:   heading,
-      label:     label,
-    ));
-    result.fold(
-      (failure) => state = state.copyWith(
-          status: GeospatialStatus.error,
-          errorMessage: failure.message),
-      (anchor) {
-        final updated = [...state.placedAnchors, anchor];
-        state = state.copyWith(
-          status:        GeospatialStatus.anchorPlaced,
-          placedAnchor:  anchor,
-          placedAnchors: updated,
-        );
+    final anchor = ArAnchorEntity(
+      id:          poiId ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      poiId:       poiId ?? 'manual_anchor',
+      poiName:     label ?? 'Manual Anchor',
+      latitude:    latitude,
+      longitude:   longitude,
+      altitude:    altitude,
+      description: description,
+      metadata: {
+        'altitudeAboveTerrain': altitudeAboveTerrain,
+        'heading':              heading,
       },
+      createdAt: DateTime.now(),
+    );
+
+    final updated = [...state.placedAnchors, anchor];
+    state = state.copyWith(
+      status:        GeospatialStatus.ready,
+      placedAnchor:  anchor,
+      placedAnchors: updated,
     );
   }
 
-  // ── Remove anchor ──────────────────────────────────────────────
+  void markNodeTapped(String nodeId) {
+    state = state.copyWith(
+      status:      GeospatialStatus.nodeTapped,
+      tappedNodeId: nodeId,
+    );
+  }
+
   void removeAnchor(String anchorId) {
-    final updated =
-        state.placedAnchors.where((a) => a.id != anchorId).toList();
+    final updated = state.placedAnchors.where((a) => a.id != anchorId).toList();
     state = state.copyWith(placedAnchors: updated);
+  }
+
+  void reset() {
+    state = const GeospatialState();
   }
 }
 
@@ -171,9 +162,5 @@ class GeospatialNotifier extends StateNotifier<GeospatialState> {
 
 final geospatialProvider =
     StateNotifierProvider<GeospatialNotifier, GeospatialState>((ref) {
-  return GeospatialNotifier(
-    getIt<CheckGeospatialSupportUsecase>(),
-    getIt<vps_uc.CheckVpsAvailabilityUsecase>(),
-    getIt<anchor_uc.PlaceGeospatialAnchorUsecase>(),
-  );
-});
+      return GeospatialNotifier();
+    });

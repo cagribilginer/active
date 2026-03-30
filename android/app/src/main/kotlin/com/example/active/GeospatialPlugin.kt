@@ -16,13 +16,15 @@ import kotlin.math.sin
  * Channel: com.example.active/ar_geospatial
  *
  * ┌──────────────────────────────────────────────────────────────────┐
- * │  Method                  │ Args (Map)           │ Returns        │
+ * │  Method                  │ Args (Map)                │ Returns   │
  * ├──────────────────────────────────────────────────────────────────┤
- * │  initArSession           │ —                    │ void           │
- * │  checkGeospatialSupport  │ —                    │ Boolean        │
- * │  checkVpsAvailability    │ latitude, longitude  │ Map            │
- * │  placeGeospatialAnchor   │ lat,lng,alt,heading  │ Map            │
- * │  removeAnchor            │ anchorId             │ void           │
+ * │  initArSession           │ —                         │ void      │
+ * │  checkGeospatialSupport  │ —                         │ Boolean   │
+ * │  checkVpsAvailability    │ latitude, longitude       │ Map       │
+ * │  placeGeospatialAnchor   │ lat,lng,alt,heading,      │ Map       │
+ * │                          │ altitudeAboveTerrain      │           │
+ * │  removeAnchor            │ anchorId                  │ void      │
+ * │  getGeospatialAccuracy   │ —                         │ Map       │
  * └──────────────────────────────────────────────────────────────────┘
  */
 class GeospatialPlugin(
@@ -55,6 +57,7 @@ class GeospatialPlugin(
             "checkVpsAvailability"    -> checkVpsAvailability(call, result)
             "placeGeospatialAnchor"   -> placeGeospatialAnchor(call, result)
             "removeAnchor"            -> removeAnchor(call, result)
+            "getGeospatialAccuracy"   -> getGeospatialAccuracy(result)
             else                      -> result.notImplemented()
         }
     }
@@ -87,10 +90,6 @@ class GeospatialPlugin(
     // ─────────────────────────────────────────────────────────────────────────
     /**
      * Returns [true] if the device supports ARCore Geospatial API.
-     *
-     * Checks:
-     *  1. ARCore is installed / up-to-date.
-     *  2. The device supports [Config.GeospatialMode.ENABLED].
      */
     private fun checkGeospatialSupport(result: MethodChannel.Result) {
         try {
@@ -114,9 +113,6 @@ class GeospatialPlugin(
     // ─────────────────────────────────────────────────────────────────────────
     /**
      * Asynchronously checks VPS availability at the given GPS coordinates.
-     *
-     * Returns: `{ status: String, latitude: Double, longitude: Double }`
-     * Status mirrors ARCore's VpsAvailability enum name, e.g. "AVAILABLE".
      */
     private fun checkVpsAvailability(call: MethodCall, result: MethodChannel.Result) {
         val lat = (call.argument<Any>("latitude")  as Number).toDouble()
@@ -128,47 +124,82 @@ class GeospatialPlugin(
             return
         }
 
+        val earth = session.earth
+        if (earth == null) {
+            Log.w(TAG, "[VPS] earth is null — session may not have started yet")
+        } else {
+            val es = earth.earthState
+            val ts = earth.trackingState
+            Log.d(TAG, "[VPS] EarthState=$es  TrackingState=$ts")
+
+            when (es) {
+                Earth.EarthState.ENABLED ->
+                    Log.d(TAG, "[VPS] EarthState=ENABLED ✓")
+                Earth.EarthState.ERROR_INTERNAL ->
+                    Log.e(TAG, "[VPS] EarthState=ERROR_INTERNAL — internal ARCore error")
+                Earth.EarthState.ERROR_NOT_AUTHORIZED ->
+                    Log.e(TAG, "[VPS] EarthState=ERROR_NOT_AUTHORIZED — check API key / billing")
+                Earth.EarthState.ERROR_RESOURCE_EXHAUSTED ->
+                    Log.e(TAG, "[VPS] EarthState=ERROR_RESOURCE_EXHAUSTED — quota exceeded")
+                else ->
+                    Log.w(TAG, "[VPS] EarthState=$es (unexpected value)")
+            }
+
+            if (ts == TrackingState.TRACKING) {
+                val pose = earth.cameraGeospatialPose
+                Log.d(TAG, "[VPS] GeospatialPose → lat=${pose.latitude} lng=${pose.longitude} " +
+                    "alt=${pose.altitude} hAcc=${pose.horizontalAccuracy}m " +
+                    "vAcc=${pose.verticalAccuracy}m hdgAcc=${pose.headingAccuracy}°")
+            } else {
+                Log.w(TAG, "[VPS] TrackingState=$ts — GeospatialPose not yet available")
+            }
+        }
+
+        val earthStateName    = earth?.earthState?.name    ?: "UNKNOWN"
+        val trackingStateName = earth?.trackingState?.name ?: "UNKNOWN"
+
         try {
             session.checkVpsAvailabilityAsync(lat, lng) { availability ->
+                Log.d(TAG, "[VPS] checkVpsAvailabilityAsync result → ${availability.name}  (lat=$lat, lng=$lng)")
                 activity.runOnUiThread {
                     result.success(mapOf(
-                        "status"    to availability.name,   // "AVAILABLE", "UNAVAILABLE", etc.
-                        "latitude"  to lat,
-                        "longitude" to lng,
+                        "status"        to availability.name,
+                        "latitude"      to lat,
+                        "longitude"     to lng,
+                        "earthState"    to earthStateName,
+                        "trackingState" to trackingStateName,
                     ))
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "checkVpsAvailability: ${e.message}")
+            Log.e(TAG, "[VPS] checkVpsAvailabilityAsync threw: ${e.message}")
             result.error("VPS_CHECK_FAILED", e.message, null)
         }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     /**
-     * Creates a world-locked Geospatial anchor attached to the ARCore Earth.
+     * Creates a world-locked Geospatial anchor.
      *
-     * The anchor remains fixed in physical space regardless of how the camera moves.
+     * Terrain-relative anchoring strategy:
+     *   - If `altitudeAboveTerrain` > 0: use [Earth.resolveAnchorOnTerrainAsync].
+     *     The anchor snaps to the physical terrain surface + the given offset,
+     *     which produces eye-level placement without knowing the WGS84 altitude.
+     *   - Otherwise: use [Earth.createAnchor] with the supplied absolute WGS84
+     *     `altitude` value.
      *
      * Returns:
      * ```
-     * {
-     *   anchorId:  String (UUID),
-     *   label:     String?,
-     *   placedAt:  String (ISO-8601),
-     *   pose: {
-     *     latitude, longitude, altitude, heading,
-     *     horizontalAccuracy, verticalAccuracy, headingAccuracy
-     *   }
-     * }
+     * { anchorId, label, placedAt, pose: {lat, lng, alt, heading, hAcc, vAcc, hdgAcc} }
      * ```
      */
     private fun placeGeospatialAnchor(call: MethodCall, result: MethodChannel.Result) {
-        val lat     = (call.argument<Any>("latitude")  as Number).toDouble()
-        val lng     = (call.argument<Any>("longitude") as Number).toDouble()
-        val alt     = (call.argument<Any>("altitude")  as Number).toDouble()
-        val heading = (call.argument<Any>("heading")   as Number).toDouble()
-        val label   = call.argument<String?>("label")
+        val lat               = (call.argument<Any>("latitude")             as Number).toDouble()
+        val lng               = (call.argument<Any>("longitude")            as Number).toDouble()
+        val alt               = (call.argument<Any>("altitude")             as Number).toDouble()
+        val heading           = (call.argument<Any>("heading")              as Number).toDouble()
+        val altAboveTerrain   = (call.argument<Any>("altitudeAboveTerrain") as? Number)?.toDouble() ?: 0.0
+        val label             = call.argument<String?>("label")
 
         val session = arSession ?: run {
             result.error("NO_SESSION", "AR session not initialised.", null)
@@ -188,34 +219,68 @@ class GeospatialPlugin(
                 return
             }
 
-            // Convert compass heading → East-Up-South quaternion
-            val q = headingToEusQuaternion(heading)
-
-            // Create world-locked anchor
-            val anchor = earth.createAnchor(
-                lat, lng, alt,
-                q[0], q[1], q[2], q[3],   // qx, qy, qz, qw
-            )
-
+            val q        = headingToEusQuaternion(heading)
             val anchorId = UUID.randomUUID().toString()
-            anchorMap[anchorId] = anchor
-            Log.d(TAG, "Placed Geospatial anchor id=$anchorId at ($lat, $lng, $alt)")
 
-            val pose = earth.cameraGeospatialPose
-            result.success(mapOf(
-                "anchorId"  to anchorId,
-                "label"     to label,
-                "placedAt"  to java.time.Instant.now().toString(),
-                "pose"      to mapOf(
-                    "latitude"           to lat,
-                    "longitude"          to lng,
-                    "altitude"           to alt,
-                    "heading"            to heading,
-                    "horizontalAccuracy" to pose.horizontalAccuracy,
-                    "verticalAccuracy"   to pose.verticalAccuracy,
-                    "headingAccuracy"    to pose.headingAccuracy,
-                ),
-            ))
+            if (altAboveTerrain > 0.0) {
+                // ── Terrain-relative anchor ───────────────────────────────────
+                // resolveAnchorOnTerrainAsync places the anchor at
+                // (altAboveTerrain) metres above the terrain surface, so a value
+                // of 1.5 produces eye-level placement regardless of absolute altitude.
+                Log.d(TAG, "[Geo] Terrain anchor: lat=$lat lng=$lng altAboveTerrain=$altAboveTerrain m")
+
+                earth.resolveAnchorOnTerrainAsync(
+                    lat, lng, altAboveTerrain,
+                    q[0], q[1], q[2], q[3],
+                ) { anchor, terrainState ->
+                    activity.runOnUiThread {
+                        if (anchor != null && anchor.trackingState != TrackingState.STOPPED) {
+                            anchorMap[anchorId] = anchor
+                            Log.d(TAG, "[Geo] Terrain anchor resolved id=$anchorId state=$terrainState")
+                            val pose = earth.cameraGeospatialPose
+                            result.success(mapOf(
+                                "anchorId" to anchorId,
+                                "label"    to label,
+                                "placedAt" to java.time.Instant.now().toString(),
+                                "pose"     to mapOf(
+                                    "latitude"           to lat,
+                                    "longitude"          to lng,
+                                    "altitude"           to alt,
+                                    "heading"            to heading,
+                                    "horizontalAccuracy" to pose.horizontalAccuracy,
+                                    "verticalAccuracy"   to pose.verticalAccuracy,
+                                    "headingAccuracy"    to pose.headingAccuracy,
+                                ),
+                            ))
+                        } else {
+                            Log.e(TAG, "[Geo] Terrain anchor failed: state=$terrainState")
+                            result.error("TERRAIN_ANCHOR_FAILED",
+                                "resolveAnchorOnTerrainAsync failed: $terrainState", null)
+                        }
+                    }
+                }
+            } else {
+                // ── Absolute altitude anchor ──────────────────────────────────
+                Log.d(TAG, "[Geo] Absolute anchor: lat=$lat lng=$lng alt=$alt m WGS84")
+                val anchor = earth.createAnchor(lat, lng, alt, q[0], q[1], q[2], q[3])
+                anchorMap[anchorId] = anchor
+
+                val pose = earth.cameraGeospatialPose
+                result.success(mapOf(
+                    "anchorId" to anchorId,
+                    "label"    to label,
+                    "placedAt" to java.time.Instant.now().toString(),
+                    "pose"     to mapOf(
+                        "latitude"           to lat,
+                        "longitude"          to lng,
+                        "altitude"           to alt,
+                        "heading"            to heading,
+                        "horizontalAccuracy" to pose.horizontalAccuracy,
+                        "verticalAccuracy"   to pose.verticalAccuracy,
+                        "headingAccuracy"    to pose.headingAccuracy,
+                    ),
+                ))
+            }
         } catch (e: Exception) {
             Log.e(TAG, "placeGeospatialAnchor: ${e.message}")
             result.error("ANCHOR_FAILED", e.message, null)
@@ -235,14 +300,60 @@ class GeospatialPlugin(
 
     // ─────────────────────────────────────────────────────────────────────────
     /**
-     * Converts a compass heading (degrees CW from true North) into an
-     * East-Up-South (EUS) quaternion expected by ARCore's [Earth.createAnchor].
+     * Returns the current ARCore Geospatial pose accuracy values.
      *
-     * Rotation is around the Y-axis (Up):
-     *   qx = 0
-     *   qy = sin(heading_rad / 2)
-     *   qz = 0
-     *   qw = cos(heading_rad / 2)
+     * Reads [GeospatialPose] fields from the live session and maps to:
+     *   horizontalAccuracy  — metres
+     *   verticalAccuracy    — metres
+     *   headingAccuracy     — degrees
+     *   heading             — true-north heading from GeospatialPose
+     *   latitude            — device latitude  (for GPS offset computation)
+     *   longitude           — device longitude
+     *   trackingMode        — "VPS" when Earth is TRACKING (ARCore VPS active),
+     *                         "INERTIAL" when Earth is PAUSED/initialising
+     *
+     * Returns an empty map if the Earth is not yet tracking so Flutter stays
+     * in the "waiting" confidence state.
+     */
+    private fun getGeospatialAccuracy(result: MethodChannel.Result) {
+        val earth = arSession?.earth
+        if (earth == null || earth.trackingState != TrackingState.TRACKING) {
+            Log.d(TAG, "[Geo] getGeospatialAccuracy: earth not tracking yet "
+                + "(state=${earth?.trackingState})")
+            result.success(emptyMap<String, Any>())
+            return
+        }
+        try {
+            val pose         = earth.cameraGeospatialPose
+            // ARCore Earth TRACKING with EarthState.ENABLED = VPS is active.
+            val trackingMode = if (earth.earthState == Earth.EarthState.ENABLED)
+                "VPS" else "INERTIAL"
+
+            Log.d(TAG, "[Geo] getGeospatialAccuracy → hAcc=${pose.horizontalAccuracy}m "
+                + "vAcc=${pose.verticalAccuracy}m hdgAcc=${pose.headingAccuracy}° "
+                + "hdg=${pose.heading}° trackingMode=$trackingMode")
+
+            result.success(mapOf(
+                "horizontalAccuracy" to pose.horizontalAccuracy,
+                "verticalAccuracy"   to pose.verticalAccuracy,
+                "headingAccuracy"    to pose.headingAccuracy,
+                "heading"            to pose.heading,
+                "latitude"           to pose.latitude,
+                "longitude"          to pose.longitude,
+                "altitude"           to pose.altitude,
+                "trackingMode"       to trackingMode,
+            ))
+        } catch (e: Exception) {
+            Log.e(TAG, "getGeospatialAccuracy: ${e.message}")
+            result.success(emptyMap<String, Any>())
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    /**
+     * Converts a compass heading (degrees CW from true North) into an
+     * East-Up-South (EUS) quaternion expected by ARCore's [Earth.createAnchor]
+     * and [Earth.resolveAnchorOnTerrainAsync].
      *
      * @return FloatArray [qx, qy, qz, qw]
      */

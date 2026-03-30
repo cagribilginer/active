@@ -21,9 +21,11 @@ class PlaceGeospatialAnchorUsecase {
         timestamp: DateTime.now().toUtc(),
       );
       final anchor = await _repository.placeArAnchor(
-        location: location,
-        poiId:    params.poiId,
-        poiName:  params.label ?? 'POI Marker',
+        location:             location,
+        poiId:                params.poiId,
+        poiName:              params.label ?? 'POI Marker',
+        description:          params.description,
+        altitudeAboveTerrain: params.altitudeAboveTerrain,
       );
       return Right(anchor);
     } catch (e) {
@@ -39,6 +41,8 @@ class Params extends Equatable {
     required this.altitude,
     this.heading = 0.0,
     this.label,
+    this.description,
+    this.altitudeAboveTerrain = 0.0,
     String? poiId,
   }) : poiId = poiId ?? 'poi_${latitude}_$longitude';
 
@@ -47,8 +51,12 @@ class Params extends Equatable {
   final double altitude;
   final double heading;
   final String? label;
+  final String? description;
+  final double altitudeAboveTerrain;
   final String poiId;
 
   @override
-  List<Object?> get props => [latitude, longitude, altitude, heading, label, poiId];
+  List<Object?> get props =>
+      [latitude, longitude, altitude, heading, label, description,
+       altitudeAboveTerrain, poiId];
 }

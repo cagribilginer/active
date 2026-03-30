@@ -7,11 +7,16 @@ abstract class ArRepository {
   /// Initialize ARCore session with geospatial capabilities
   Future<void> initializeArSession();
 
-  /// Place an AR anchor at a specific geospatial location
+  /// Place an AR anchor at a specific geospatial location.
+  ///
+  /// [description] is stored in [ArAnchorEntity.description] for display.
+  /// [altitudeAboveTerrain] enables terrain-relative anchoring when > 0.
   Future<ArAnchorEntity> placeArAnchor({
     required GeospatialLocationEntity location,
     required String poiId,
     required String poiName,
+    String? description,
+    double altitudeAboveTerrain = 0.0,
   });
 
   /// Update user's current geospatial location

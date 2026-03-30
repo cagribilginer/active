@@ -1,7 +1,7 @@
 // lib/features/ar_experience/data/datasources/ar_native_datasource.dart
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:active/core/constants/ar_constants.dart';
-import 'package:active/features/ar_experience/data/models/geospatial_pose_model.dart';
 import 'package:active/features/ar_experience/data/models/vps_availability_model.dart';
 
 /// Datasource that communicates with native ARCore (Android) and
@@ -18,9 +18,17 @@ abstract interface class IArNativeDatasource {
     required double altitude,
     required double heading,
     String? label,
+    /// When > 0 the native plugin uses terrain-relative anchoring:
+    /// ARCore `resolveAnchorOnTerrainAsync` on Android,
+    /// `ARGeoAnchor(coordinate:)` (no explicit altitude) on iOS.
+    double altitudeAboveTerrain = 0.0,
   });
   Future<void> removeAnchor(String anchorId);
   Future<void> initArSession();
+  /// Returns the latest ARCore/ARKit geospatial pose accuracy values.
+  /// Keys: horizontalAccuracy (m), verticalAccuracy (m), headingAccuracy (°).
+  /// Returns an empty map if the session is not tracking yet.
+  Future<Map<String, double>> getGeospatialAccuracy();
 }
 
 class ArNativeDatasource implements IArNativeDatasource {
@@ -61,10 +69,19 @@ class ArNativeDatasource implements IArNativeDatasource {
         kMethodCheckVpsAvailability,
         {'latitude': lat, 'longitude': lng},
       );
-      return VpsAvailabilityModel.fromMap(raw!);
+      final model = VpsAvailabilityModel.fromMap(raw!);
+      final earthState    = raw['earthState']    ?? 'N/A';
+      final trackingState = raw['trackingState'] ?? 'N/A';
+      debugPrint('[VPS] status=${model.status.name}  '
+          'earthState=$earthState  '
+          'trackingState=$trackingState  '
+          '(lat=$lat, lng=$lng)');
+      return model;
     } on PlatformException catch (e) {
+      debugPrint('[VPS] PlatformException [${e.code}]: ${e.message}');
       throw Exception('[${e.code}] ${e.message}');
     } on MissingPluginException {
+      debugPrint('[VPS] MissingPluginException — plugin not available on this platform');
       return VpsAvailabilityModel.fromMap({
         'status': 'UNKNOWN',
         'latitude': lat,
@@ -80,21 +97,42 @@ class ArNativeDatasource implements IArNativeDatasource {
     required double altitude,
     required double heading,
     String? label,
+    double altitudeAboveTerrain = 0.0,
   }) async {
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         kMethodPlaceGeospatialAnchor,
         {
-          'latitude':  latitude,
-          'longitude': longitude,
-          'altitude':  altitude,
-          'heading':   heading,
+          'latitude':             latitude,
+          'longitude':            longitude,
+          'altitude':             altitude,
+          'heading':              heading,
+          'altitudeAboveTerrain': altitudeAboveTerrain,
           if (label != null) 'label': label,
         },
       );
       return Map<String, dynamic>.from(raw!);
     } on PlatformException catch (e) {
       throw Exception('[${e.code}] ${e.message}');
+    }
+  }
+
+  @override
+  Future<Map<String, double>> getGeospatialAccuracy() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getGeospatialAccuracy',
+      );
+      if (raw == null) return {};
+      return {
+        'horizontalAccuracy': (raw['horizontalAccuracy'] as num?)?.toDouble() ?? 0.0,
+        'verticalAccuracy':   (raw['verticalAccuracy']   as num?)?.toDouble() ?? 0.0,
+        'headingAccuracy':    (raw['headingAccuracy']    as num?)?.toDouble() ?? 0.0,
+      };
+    } on PlatformException {
+      return {};
+    } on MissingPluginException {
+      return {};
     }
   }
 
