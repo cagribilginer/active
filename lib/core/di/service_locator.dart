@@ -5,7 +5,6 @@ import 'package:active/features/ar_experience/data/datasources/mock_ar_datasourc
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 import 'package:get_it/get_it.dart';
-import 'package:active/features/navigation/data/services/routing_service.dart';
 
 /// Service Locator using GetIt for dependency injection
 /// 
@@ -32,10 +31,7 @@ Future<void> setupServiceLocator() async {
   // Feature Repositories
   _setupArRepository();
   print('✅ [DI] ArRepository registered');
-
-  _setupRoutingService();
-  print('✅ [DI] RoutingService registered');
-
+  
   _setupCompanionRepository();
   _setupVoiceRepository();
   _setupUserProfileRepository();
@@ -68,33 +64,6 @@ void _setupArRepository() {
     ArRepositoryImpl(
       arDatasource: getIt<MockArDatasource>(),
     ),
-  );
-}
-
-/// Register Navigation routing service.
-///
-/// ⚠️  PRODUCTION: switch to [ProxyRoutingService] with your backend URL.
-/// The [DevRoutingService] below calls Google Routes API directly from the
-/// client — acceptable only during local development.
-void _setupRoutingService() {
-  // --- DEV MODE (direct Google Routes API call) ---
-  // Replace the key below with your Routes-enabled Google API key, or
-  // inject it via environment variable / flutter_dotenv at runtime.
-  //
-  // const devApiKey = String.fromEnvironment('ROUTES_API_KEY');
-  // getIt.registerSingleton<RoutingService>(
-  //   DevRoutingService(apiKey: devApiKey),
-  // );
-
-  // --- PRODUCTION MODE (backend proxy) ---
-  // Uncomment and set your backend URL:
-  // getIt.registerSingleton<RoutingService>(
-  //   ProxyRoutingService(baseUrl: 'https://api.active-travel.com'),
-  // );
-
-  // Default: dev direct-call (no-op key — replace before testing)
-  getIt.registerSingleton<RoutingService>(
-    DevRoutingService(apiKey: const String.fromEnvironment('ROUTES_API_KEY')),
   );
 }
 
