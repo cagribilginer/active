@@ -54,8 +54,8 @@ dependencies:
   hive_flutter: ^1.1.0
 
   # Location & Maps
-  location: ^4.4.0
-  # google_maps_flutter will be integrated in Phase 2
+  location: ^8.0.1
+  google_maps_flutter: ^2.10.0
 
   # Camera & AR
   camera: ^0.10.0
@@ -64,7 +64,7 @@ dependencies:
   # Voice & Audio
   record: ^4.4.0  # For audio recording
   just_audio: ^0.9.30
-  speech_to_text: ^6.1.0  # For STT
+  speech_to_text: ^7.3.0  # For STT
   # TTS support will be added after project stabilizes
 
   # HTTP Client for API calls
