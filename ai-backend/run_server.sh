@@ -1,5 +1,4 @@
 #!/bin/bash
-# Script to run the AI backend server
 
 # Activate venv
 source ../.venv/bin/activate
@@ -9,8 +8,16 @@ IP=$(ipconfig getifaddr en0)
 
 echo "IP: $IP"
 
-echo "Updating Flutter .env file..."
-echo "BASE_URL=http://$IP:8000" > ../.env
+ENV_FILE="../.env"
+
+echo "Updating BASE_URL in .env file..."
+
+# Eğer BASE_URL varsa değiştir, yoksa ekle
+if grep -q "^BASE_URL=" "$ENV_FILE"; then
+    sed -i '' "s|^BASE_URL=.*|BASE_URL=http://$IP:8000|" "$ENV_FILE"
+else
+    echo "BASE_URL=http://$IP:8000" >> "$ENV_FILE"
+fi
 
 # Run the server
 echo "Starting backend..."
