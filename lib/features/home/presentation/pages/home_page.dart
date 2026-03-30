@@ -11,6 +11,7 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: const Text('A.C.T.I.V.E'),
         elevation: 0,
       ),
@@ -25,7 +26,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 32),
 
               // Quick actions grid
-              Text(
+              const Text(
                 'Quick Access',
                 style: TextStyles.headline5,
               ),
@@ -34,7 +35,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 32),
 
               // Recent activity / Stats section
-              Text(
+              const Text(
                 'Today\'s Stats',
                 style: TextStyles.headline5,
               ),
@@ -55,7 +56,7 @@ class HomePage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Welcome, Traveler! 👋',
               style: TextStyles.headline4,
             ),

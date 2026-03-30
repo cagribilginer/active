@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:active/core/di/service_locator.dart';
-import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/app_theme.dart';
 import 'package:active/core/navigation/app_router.dart';
 

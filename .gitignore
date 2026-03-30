@@ -1,5 +1,6 @@
-# Local API keys (copy from .env.example)
-.env
+# ==============================================================
+# Flutter / Dart / iOS / Android / macOS - Team .gitignore
+# ==============================================================
 
 # iOS Maps key generated from .env (dart run tool/sync_ios_env.dart)
 ios/Flutter/Secrets.xcconfig
@@ -8,7 +9,6 @@ ios/Flutter/Secrets.xcconfig
 *.class
 *.log
 *.pyc
-*.swp
 .DS_Store
 .atom/
 .build/
@@ -18,44 +18,107 @@ ios/Flutter/Secrets.xcconfig
 .swiftpm/
 migrate_working_dir/
 
-# IntelliJ related
-*.iml
-*.ipr
-*.iws
-.idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# --------------------------------------------------------------
+# OS / generic temp files
+# --------------------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.temp
 
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
+# --------------------------------------------------------------
+# Flutter / Dart
+# --------------------------------------------------------------
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
-.pub-cache/
 .pub/
-/build/
-/coverage/
+.pub-cache/
+.packages
+build/
+coverage/
+doc/api/
+
+# Keep this ignored only if your team decided NOT to lock dependencies.
+# If your team wants reproducible builds, remove this line and commit pubspec.lock.
+pubspec.lock
+
+# Flutter generated for Apple builds
+**/ios/Flutter/.last_build_id
 **/Flutter/ephemeral/
 
-# CocoaPods
-**/Pods/
+# Symbolication / obfuscation outputs
+app.*.symbols
+app.*.map.json
 
-# Xcode user data
+# --------------------------------------------------------------
+# iOS / macOS / Xcode
+# --------------------------------------------------------------
+**/Pods/
+**/.symlinks/
+DerivedData/
+**/DerivedData/
+
+# Workspace files generated locally by Xcode/CocoaPods
+*.workspace
+*.xcworkspace
+
+# Xcode user-specific files
 **/*.xcworkspace/xcuserdata/
 **/*.xcodeproj/xcuserdata/
 **/*.xcuserdatad/
 **/*.xcuserstate
 
-# Symbolication related
-app.*.symbols
+# --------------------------------------------------------------
+# Android / Gradle
+# --------------------------------------------------------------
+.gradle/
+**/.gradle/
+android/local.properties
+local.properties
 
-# Obfuscation related
-app.*.map.json
+# Signing keys and secrets
+*.keystore
+*.jks
+key.properties
 
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
+# Android build outputs
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+# --------------------------------------------------------------
+# IDE / Editor (user-specific)
+# --------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# --------------------------------------------------------------
+# Environment and credentials
+# --------------------------------------------------------------
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+*.key
+*.crt
+*.cer
+
+# Service account and cloud credentials
+*credentials*.json
+*secret*.json
+firebase-adminsdk*.json
+
+# --------------------------------------------------------------
+# Python artifacts (for ai-backend tooling)
+# --------------------------------------------------------------
+venv/
+.venv/
+__pycache__/
+*.pyc
