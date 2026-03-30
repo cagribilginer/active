@@ -74,6 +74,8 @@
 	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>This app uses your location to provide navigation and nearby points of interest even in the background.</string>
+	<key>GoogleMapsAPIKey</key>
+	<string>$(GOOGLE_MAPS_IOS_API_KEY)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
 </dict>

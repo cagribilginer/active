@@ -8,8 +8,10 @@ import GoogleMaps
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    // Replace YOUR_IOS_API_KEY with a real Google Maps API key
-    GMSServices.provideAPIKey("YOUR_IOS_API_KEY")
+    if let key = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
+       !key.isEmpty {
+      GMSServices.provideAPIKey(key)
+    }
     GeneratedPluginRegistrant.register(with: self)
 
     // Register Geospatial platform-channel plugin

@@ -101,7 +101,9 @@ class DevRoutingService implements RoutingService {
   }) async {
     if (_apiKey.isEmpty) {
       throw Exception(
-        'ROUTES_API_KEY is missing. Run with --dart-define=ROUTES_API_KEY=...',
+        'Routes API key is missing. Set the platform key in .env '
+        '(e.g. GOOGLE_MAPS_ANDROID_API_KEY / GOOGLE_MAPS_IOS_API_KEY / WEB_MAPS_API_KEY) '
+        'or use --dart-define. See .env.example and README.',
       );
     }
 
@@ -194,7 +196,7 @@ String _buildRouteHttpErrorMessage(DioException e) {
 
   if (statusCode == 403) {
     return 'Routes API rejected the key (403). '
-        'Ensure ROUTES_API_KEY has Routes API enabled and valid app restriction. '
+        'Ensure the key has Routes API enabled and matches your platform (.env / Google Cloud). '
         'Provider: $providerMessage';
   }
 

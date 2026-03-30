@@ -1,4 +1,38 @@
+import java.io.File
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+fun loadDotEnv(repoRoot: File): Map<String, String> {
+    val envFile = File(repoRoot, ".env")
+    if (!envFile.isFile) return emptyMap()
+    val text = envFile.readText()
+    if (text.isBlank()) return emptyMap()
+    val map = mutableMapOf<String, String>()
+    for (line in text.lineSequence()) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+        val eq = trimmed.indexOf('=')
+        if (eq <= 0) continue
+        val key = trimmed.substring(0, eq).trim()
+        if (key.isEmpty()) continue
+        var value = trimmed.substring(eq + 1).trim()
+        if (value.length >= 2) {
+            val q0 = value.first()
+            val q1 = value.last()
+            if ((q0 == '"' && q1 == '"') || (q0 == '\'' && q1 == '\'')) {
+                value = value.substring(1, value.length - 1)
+            }
+        }
+        map[key] = value
+    }
+    return map
+}
+
+val repoRoot: File = rootProject.projectDir.parentFile!!
+val dotEnvKeys: Map<String, String> = loadDotEnv(repoRoot)
+val googleMapsAndroidKey: String =
+    dotEnvKeys["GOOGLE_MAPS_ANDROID_API_KEY"]?.takeIf { it.isNotBlank() }
+        ?: dotEnvKeys["ROUTES_API_KEY"]?.takeIf { it.isNotBlank() }
+        ?: ""
 
 plugins {
     id("com.android.application")
@@ -26,10 +60,13 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["GOOGLE_MAPS_ANDROID_KEY"] = googleMapsAndroidKey
+
         val localProps = java.util.Properties()
         val localPropsFile = rootProject.file("local.properties")
         if (localPropsFile.exists()) localProps.load(localPropsFile.inputStream())
-        manifestPlaceholders["MAPS_API_KEY"] = localProps.getProperty("MAPS_API_KEY", "")
+
+
     }
 
     buildTypes {
