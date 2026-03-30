@@ -80,13 +80,13 @@ class _NavigationPageState extends State<NavigationPage> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.location_on,
                       size: 64,
                       color: AppColors.primary,
                     ),
                     const SizedBox(height: 16),
-                    Text(
+                    const Text(
                       'Map View',
                       style: TextStyles.headline4,
                     ),
@@ -114,7 +114,7 @@ class _NavigationPageState extends State<NavigationPage> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
+                      const Text(
                         'Nearby Places',
                         style: TextStyles.headline5,
                       ),
@@ -206,7 +206,7 @@ class _NavigationPageState extends State<NavigationPage> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.star,
                     color: Colors.amber,
                     size: 16,

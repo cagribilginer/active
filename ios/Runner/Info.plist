@@ -47,5 +47,7 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>This app needs camera access to provide AR experience and visualize points of interest in real-time.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
 </dict>
 </plist>

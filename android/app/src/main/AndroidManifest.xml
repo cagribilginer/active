@@ -44,4 +44,8 @@
     </queries>
     <!-- Camera permissions for AR Experience -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Microphone for real-time Deepgram STT streaming -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WebSocket connection to api.deepgram.com -->
+    <uses-permission android:name="android.permission.INTERNET" />
 </manifest>

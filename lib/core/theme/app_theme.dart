@@ -9,7 +9,7 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      colorScheme: ColorScheme.light(
+      colorScheme: const ColorScheme.light(
         primary: AppColors.primary,
         secondary: AppColors.secondary,
         surface: AppColors.surface,
@@ -94,7 +94,7 @@ class AppTheme {
         hintStyle: TextStyles.body2.copyWith(color: AppColors.textHint),
         labelStyle: TextStyles.body1,
       ),
-      textTheme: TextTheme(
+      textTheme: const TextTheme(
         displayLarge: TextStyles.headline1,
         displayMedium: TextStyles.headline2,
         displaySmall: TextStyles.headline3,
@@ -127,10 +127,10 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      colorScheme: ColorScheme.dark(
+      colorScheme: const ColorScheme.dark(
         primary: AppColors.primary,
         secondary: AppColors.secondary,
-        surface: const Color(0xFF1E1E1E),
+        surface: Color(0xFF1E1E1E),
         error: AppColors.error,
       ),
       scaffoldBackgroundColor: const Color(0xFF121212),

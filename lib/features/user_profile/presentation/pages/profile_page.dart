@@ -231,7 +231,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
+                        const Text(
                           'Current Fatigue Level',
                           style: TextStyles.headline5,
                         ),
@@ -255,7 +255,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     const SizedBox(height: 12),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: LinearProgressIndicator(
+                      child: const LinearProgressIndicator(
                         value: 0.65,
                         minHeight: 8,
                         backgroundColor: AppColors.border,
@@ -478,7 +478,7 @@ class _ProfilePageState extends State<ProfilePage> {
               value: value,
               minHeight: 6,
               backgroundColor: AppColors.border,
-              valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+              valueColor: const AlwaysStoppedAnimation<Color>(AppColors.primary),
             ),
           ),
         ],

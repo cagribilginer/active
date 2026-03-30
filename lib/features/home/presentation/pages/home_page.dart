@@ -25,7 +25,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 32),
 
               // Quick actions grid
-              Text(
+              const Text(
                 'Quick Access',
                 style: TextStyles.headline5,
               ),
@@ -34,7 +34,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 32),
 
               // Recent activity / Stats section
-              Text(
+              const Text(
                 'Today\'s Stats',
                 style: TextStyles.headline5,
               ),
@@ -55,7 +55,7 @@ class HomePage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Welcome, Traveler! 👋',
               style: TextStyles.headline4,
             ),
