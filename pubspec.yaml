@@ -69,7 +69,7 @@ dependencies:
   path_provider: ^2.1.4  # Used by ArSphereGenerator to write the sphere GLB at runtime
 
   # Voice & Audio
-  record: ^5.0.0  # For audio recording (web + native); AudioRecorder + pcm16bits added in 5.0
+  record: ^6.2.0  # For audio recording (web + native)
   just_audio: ^0.9.30
   speech_to_text: ^7.3.0  # For STT
   web_socket_channel: ^3.0.1  # Cross-platform WebSocket (dart:io on native, HtmlWebSocket on web)
