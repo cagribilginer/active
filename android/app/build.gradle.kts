@@ -61,12 +61,6 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["GOOGLE_MAPS_ANDROID_KEY"] = googleMapsAndroidKey
-
-        val localProps = java.util.Properties()
-        val localPropsFile = rootProject.file("local.properties")
-        if (localPropsFile.exists()) localProps.load(localPropsFile.inputStream())
-
-
     }
 
     buildTypes {

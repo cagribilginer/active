@@ -1,3 +1,7 @@
+import org.gradle.api.tasks.compile.JavaCompile
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
+
 allprojects {
     repositories {
         google()
@@ -61,6 +65,19 @@ subprojects {
     } else {
         afterEvaluate {
             ensureNamespaceForLegacyAndroidPlugin()
+        }
+    }
+}
+
+// Keep legacy plugin compile targets aligned (avoids Java/Kotlin mismatch errors).
+subprojects {
+    if (name == "ar_flutter_plugin") {
+        tasks.withType<JavaCompile>().configureEach {
+            sourceCompatibility = JavaVersion.VERSION_1_8.toString()
+            targetCompatibility = JavaVersion.VERSION_1_8.toString()
+        }
+        tasks.withType<KotlinJvmCompile>().configureEach {
+            compilerOptions.jvmTarget.set(JvmTarget.JVM_1_8)
         }
     }
 }
