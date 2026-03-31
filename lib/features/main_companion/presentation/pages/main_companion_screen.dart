@@ -8,7 +8,10 @@ import 'package:intl/intl.dart';
 import 'package:location/location.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:get_it/get_it.dart';
+
 import 'package:active/core/theme/app_colors.dart';
+import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
 import 'package:active/features/companion/domain/entities/user_context_entity.dart';
@@ -89,6 +92,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
 
   Future<void> _handleSend(String text) async {
     if (text.trim().isEmpty) return;
+
+    // Cut off any in-progress TTS when the user sends a new message.
+    unawaited(GetIt.instance<TtsService>().stop());
+
     _inputController.clear();
 
     // 1. Append user message to chat history.
@@ -165,6 +172,15 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
         updated[updated.length - 1] =
             updated.last.copyWith(isStreaming: false);
         ref.read(chatMessagesProvider.notifier).state = updated;
+
+        // Speak the completed response if TTS is not muted (fire-and-forget).
+        if (!ref.read(ttsMutedProvider)) {
+          debugPrint(
+              '[_handleSend] TTS not muted, calling speak() with: $accumulatedText');
+          unawaited(GetIt.instance<TtsService>().speak(accumulatedText));
+        } else {
+          debugPrint('[_handleSend] TTS is muted, skipping speak()');
+        }
       }
     } catch (e) {
       debugPrint('[AI] error: $e');

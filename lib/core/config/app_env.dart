@@ -72,3 +72,13 @@ String resolveGeminiApiKey() {
   const fromDefine = String.fromEnvironment('GEMINI_API_KEY');
   return fromDefine;
 }
+
+/// ElevenLabs TTS API key.
+/// Read from `.env` `ELEVENLABS_API_KEY` or `--dart-define=ELEVENLABS_API_KEY=...`.
+/// Returns an empty string when absent — TtsService treats that as "disabled".
+String resolveElevenLabsApiKey() {
+  final fromDot = _dot('ELEVENLABS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('ELEVENLABS_API_KEY');
+  return fromDefine;
+}

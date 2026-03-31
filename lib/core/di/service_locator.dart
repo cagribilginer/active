@@ -1,5 +1,7 @@
 import 'package:active/core/config/app_env.dart';
+import 'package:flutter/foundation.dart';
 import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
+import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/voice/data/repositories/voice_repository_impl.dart';
@@ -48,6 +50,7 @@ Future<void> setupServiceLocator() async {
 
 
   _setupCompanionRepository();
+  _setupTtsService();
   _setupVoiceRepository();
   _setupUserProfileRepository();
   _setupAdaptiveUiRepository();
@@ -143,6 +146,23 @@ void _setupCompanionRepository() {
   getIt.registerSingleton<CompanionRepository>(
     CompanionRepositoryImpl(
       remoteDataSource: getIt<CompanionRemoteDataSource>(),
+    ),
+  );
+}
+
+/// Register ElevenLabs TTS service.
+///
+/// Registered as a lazy singleton so the [AudioPlayer] is only created
+/// the first time TTS is actually triggered.
+/// The API key is read from `.env` `ELEVENLABS_API_KEY`; when absent the
+/// service silently no-ops on every call.
+void _setupTtsService() {
+  final apiKey = resolveElevenLabsApiKey();
+  debugPrint('[DI] Setting up TtsService with key length: ${apiKey.length}');
+  getIt.registerLazySingleton<TtsService>(
+    () => TtsService(
+      client: getIt<http.Client>(),
+      apiKey: apiKey,
     ),
   );
 }

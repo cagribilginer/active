@@ -11,3 +11,6 @@ final arActiveProvider = StateProvider<bool>((ref) => false);
 /// Ordered chat message list. Newest message is last.
 final chatMessagesProvider =
     StateProvider<List<ChatMessage>>((ref) => const []);
+
+/// Whether the TTS speaker is muted. Defaults to unmuted.
+final ttsMutedProvider = StateProvider<bool>((ref) => false);

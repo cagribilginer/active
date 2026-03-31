@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+
 /// Glassmorphism status pill anchored at the top of the screen.
 ///
 /// Displays: compass heading placeholder, live clock, step count placeholder.
@@ -37,6 +39,7 @@ class _StatusBarPillState extends ConsumerState<StatusBarPill> {
   Widget build(BuildContext context) {
     final timeStr =
         '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
+    final muted = ref.watch(ttsMutedProvider);
 
     return Center(
       child: ClipRRect(
@@ -79,6 +82,19 @@ class _StatusBarPillState extends ConsumerState<StatusBarPill> {
                 const Text(
                   '—',
                   style: TextStyle(color: Colors.white60, fontSize: 13),
+                ),
+                _divider(),
+                GestureDetector(
+                  onTap: () => ref
+                      .read(ttsMutedProvider.notifier)
+                      .state = !muted,
+                  child: Icon(
+                    muted
+                        ? Icons.volume_off_outlined
+                        : Icons.volume_up_outlined,
+                    color: muted ? Colors.white60 : Colors.white,
+                    size: 15,
+                  ),
                 ),
               ],
             ),
