@@ -6,13 +6,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:location/location.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
 import 'package:active/features/companion/domain/entities/user_context_entity.dart';
 import 'package:active/features/companion/presentation/controllers/companion_provider.dart';
+import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/main_companion/presentation/widgets/chat_message_list.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/map_fab.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
@@ -52,6 +55,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
 
   final List<PoiModel> _mockPois = kIstanbulPois;
 
+  // ── Peek sheet key — used to collapse sheet on map tap ────────────────────
+  final _peekSheetKey = GlobalKey<_ChatPeekSheetState>();
+
   // ── Mixin abstract getter implementations ──────────────────────────────────
 
   @override
@@ -85,6 +91,32 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
     if (text.trim().isEmpty) return;
     _inputController.clear();
 
+    // 1. Append user message to chat history.
+    final userMsg = ChatMessage(
+      id: const Uuid().v4(),
+      role: ChatRole.user,
+      text: text,
+      isStreaming: false,
+      timestamp: DateTime.now(),
+    );
+    ref.read(chatMessagesProvider.notifier).state = [
+      ...ref.read(chatMessagesProvider),
+      userMsg,
+    ];
+
+    // 2. Append empty AI placeholder (isStreaming = true).
+    final aiMsg = ChatMessage(
+      id: const Uuid().v4(),
+      role: ChatRole.assistant,
+      text: '',
+      isStreaming: true,
+      timestamp: DateTime.now(),
+    );
+    ref.read(chatMessagesProvider.notifier).state = [
+      ...ref.read(chatMessagesProvider),
+      aiMsg,
+    ];
+
     final mockContext = UserContextEntity(
       userId: 'user123',
       currentLocation: GeospatialLocationEntity(
@@ -107,7 +139,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
     );
 
     try {
-      final buffer = StringBuffer();
+      var accumulatedText = '';
+
       await for (final chunk in ref
           .read(companionRepositoryProvider)
           .getCompanionResponseStream(
@@ -115,12 +148,39 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
             context: mockContext,
           )) {
         if (!mounted) return;
-        buffer.write(chunk);
-        debugPrint('[AI] chunk: $chunk');
+        accumulatedText += chunk;
+
+        // 3. Replace last item in provider with growing text.
+        final current = ref.read(chatMessagesProvider);
+        final updated = List<ChatMessage>.from(current);
+        updated[updated.length - 1] =
+            updated.last.copyWith(text: accumulatedText);
+        ref.read(chatMessagesProvider.notifier).state = updated;
       }
-      debugPrint('[AI] full response: $buffer');
+
+      // 4. Stream ended — mark as no longer streaming.
+      if (mounted) {
+        final current = ref.read(chatMessagesProvider);
+        final updated = List<ChatMessage>.from(current);
+        updated[updated.length - 1] =
+            updated.last.copyWith(isStreaming: false);
+        ref.read(chatMessagesProvider.notifier).state = updated;
+      }
     } catch (e) {
       debugPrint('[AI] error: $e');
+      if (mounted) {
+        final current = ref.read(chatMessagesProvider);
+        if (current.isNotEmpty &&
+            current.last.role == ChatRole.assistant &&
+            current.last.isStreaming) {
+          final updated = List<ChatMessage>.from(current);
+          updated[updated.length - 1] = updated.last.copyWith(
+            text: 'Sorry, something went wrong. Try again.',
+            isStreaming: false,
+          );
+          ref.read(chatMessagesProvider.notifier).state = updated;
+        }
+      }
     }
   }
 
@@ -194,6 +254,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
   @override
   Widget build(BuildContext context) {
     final mapVisible = ref.watch(mapVisibleProvider);
+    final topPad = MediaQuery.of(context).padding.top;
 
     // Voice transcription → populate input field → auto-send.
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
@@ -219,16 +280,41 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
           // ── Plane 0 — AR placeholder ──────────────────────────────────────
           _buildArPlaceholder(),
 
-          // ── Plane 3 — Map Overlay ─────────────────────────────────────────
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            reverseDuration: const Duration(milliseconds: 200),
-            child: mapVisible
-                ? KeyedSubtree(
-                    key: const ValueKey('map'),
-                    child: _buildMapOverlay(),
-                  )
-                : const SizedBox.shrink(key: ValueKey('empty')),
+          // ── Plane 1 — Full-screen chat (map-off / power-save mode) ────────
+          if (!mapVisible)
+            Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: topPad + 56,
+                  bottom: 80,
+                ),
+                child: const ChatMessageList(),
+              ),
+            ),
+
+          // ── Plane 1b — Draggable peek sheet (map-on mode) ─────────────────
+          if (mapVisible)
+            Positioned(
+              bottom: 80,
+              left: 0,
+              right: 0,
+              child: _ChatPeekSheet(key: _peekSheetKey),
+            ),
+
+          // ── Plane 3 — Map overlay (GestureDetector collapses peek sheet) ──
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => _peekSheetKey.currentState?.collapse(),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              reverseDuration: const Duration(milliseconds: 200),
+              child: mapVisible
+                  ? KeyedSubtree(
+                      key: const ValueKey('map'),
+                      child: _buildMapOverlay(),
+                    )
+                  : const SizedBox.shrink(key: ValueKey('empty')),
+            ),
           ),
 
           // ── Plane 2 — UI Chrome ───────────────────────────────────────────
@@ -628,6 +714,134 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Chat Peek Sheet — draggable panel above the input bar in map-on mode
+// ═══════════════════════════════════════════════════════════════════════════════
+
+class _ChatPeekSheet extends StatefulWidget {
+  const _ChatPeekSheet({super.key});
+
+  @override
+  _ChatPeekSheetState createState() => _ChatPeekSheetState();
+}
+
+class _ChatPeekSheetState extends State<_ChatPeekSheet>
+    with SingleTickerProviderStateMixin {
+  static const double _maxHeight = 320.0;
+
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      value: 0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  // ── Public API (callable via GlobalKey) ────────────────────────────────────
+
+  void collapse() {
+    _controller.animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _expand() {
+    _controller.animateTo(
+      1,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  // ── Drag handlers ──────────────────────────────────────────────────────────
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    // Drag upward (negative dy) opens; drag downward (positive dy) closes.
+    final delta = -details.delta.dy / _maxHeight;
+    _controller.value = (_controller.value + delta).clamp(0.0, 1.0);
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final vy = details.velocity.pixelsPerSecond.dy;
+    if (vy < -300) {
+      _expand();
+    } else if (vy > 300) {
+      collapse();
+    } else if (_controller.value >= 0.5) {
+      _expand();
+    } else {
+      collapse();
+    }
+  }
+
+  // ── Build ──────────────────────────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Drag handle — always visible even when the content is collapsed.
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragUpdate: _onDragUpdate,
+          onVerticalDragEnd: _onDragEnd,
+          onTap: () => _controller.value < 0.5 ? _expand() : collapse(),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Center(child: _DragHandlePill()),
+          ),
+        ),
+
+        // Animated content area.
+        AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) => SizedBox(
+            height: _controller.value * _maxHeight,
+            child: child,
+          ),
+          child: ClipRect(
+            child: Container(
+              color: Colors.black.withValues(alpha: 0.80),
+              child: const ChatMessageList(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Drag handle pill ──────────────────────────────────────────────────────────
+
+class _DragHandlePill extends StatelessWidget {
+  const _DragHandlePill();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 40,
+      height: 4,
+      decoration: BoxDecoration(
+        color: Colors.white30,
+        borderRadius: BorderRadius.circular(2),
       ),
     );
   }
