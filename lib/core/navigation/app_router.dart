@@ -6,10 +6,11 @@ import 'package:active/features/companion/presentation/pages/companion_chat_page
 import 'package:active/features/voice/presentation/pages/voice_interaction_page.dart';
 import 'package:active/features/user_profile/presentation/pages/profile_page.dart';
 import 'package:active/features/home/presentation/pages/home_page.dart';
+import 'package:active/features/main_companion/presentation/pages/main_companion_screen.dart';
 
 /// Navigation router for the A.C.T.I.V.E. application
 class AppRouter {
-  static const String initialRoute = Routes.home;
+  static const String initialRoute = Routes.mainCompanion;
 
   /// Define all named routes
   static final Map<String, WidgetBuilder> routes = {
@@ -19,6 +20,7 @@ class AppRouter {
     Routes.companion: (context) => const CompanionChatPage(),
     Routes.voiceInteraction: (context) => const VoiceInteractionPage(),
     Routes.userProfile: (context) => const ProfilePage(),
+    Routes.mainCompanion: (context) => const MainCompanionScreen(),
   };
 
   /// Handle onGenerateRoute for dynamic route generation
@@ -38,6 +40,8 @@ class AppRouter {
         return _buildPageRoute(const VoiceInteractionPage());
       case Routes.userProfile:
         return _buildPageRoute(const ProfilePage());
+      case Routes.mainCompanion:
+        return _buildPageRoute(const MainCompanionScreen());
       default:
         return _buildErrorRoute();
     }

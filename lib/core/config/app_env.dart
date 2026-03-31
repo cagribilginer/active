@@ -63,3 +63,12 @@ String resolveWebMapsApiKey() {
   const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
   return fromDefine;
 }
+
+/// Gemini API key for direct LLM calls from the Flutter client.
+/// Read from `.env` `GEMINI_API_KEY` or `--dart-define=GEMINI_API_KEY=...`.
+String resolveGeminiApiKey() {
+  final fromDot = _dot('GEMINI_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GEMINI_API_KEY');
+  return fromDefine;
+}
