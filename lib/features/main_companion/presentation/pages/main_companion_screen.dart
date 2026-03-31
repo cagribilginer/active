@@ -7,7 +7,6 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:location/location.dart';
 
-import 'package:active/core/di/service_locator.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
@@ -17,8 +16,8 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/map_fab.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
-import 'package:active/features/navigation/data/models/route_result.dart';
-import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/navigation/data/models/poi_data_model.dart';
+import 'package:active/features/navigation/presentation/mixins/map_routing_mixin.dart';
 import 'package:active/features/user_profile/domain/repositories/user_profile_repository.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
@@ -30,7 +29,8 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
       _MainCompanionScreenState();
 }
 
-class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
+    with MapRoutingMixin<MainCompanionScreen> {
   // ── Input / Voice ──────────────────────────────────────────────────────────
   final TextEditingController _inputController = TextEditingController();
   Timer? _autoSendTimer;
@@ -41,59 +41,27 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   final ScrollController _poiListCtrl = ScrollController();
   final Map<int, GlobalKey> _poiCardKeys = {};
 
-  int _selectedPoiIndex = -1;
   bool _mapReady = false;
   String? _mapError;
 
   // Location — null means "unknown", not an error blocking the UI.
   LatLng? _userLocation;
 
-  // Routing
-  RouteResult? _activeRoute;
-  bool _routeLoading = false;
-  String? _routeError;
-
   static const _mapInitial = LatLng(41.0082, 28.9784);
   static const _mapZoom = 14.0;
 
-  final List<Map<String, dynamic>> _mockPois = [
-    {
-      'id': '1', 'name': 'Hagia Sophia', 'distance': 0.4, 'rating': 4.8,
-      'category': 'Landmark',
-      'description': 'Historic mosque and museum in the heart of Sultanahmet.',
-      'lat': 41.0086, 'lng': 28.9802,
-    },
-    {
-      'id': '2', 'name': 'Blue Mosque', 'distance': 0.6, 'rating': 4.8,
-      'category': 'Mosque',
-      'description': 'Iconic Ottoman-era mosque known for blue Iznik tiles.',
-      'lat': 41.0054, 'lng': 28.9768,
-    },
-    {
-      'id': '3', 'name': 'Grand Bazaar', 'distance': 1.3, 'rating': 4.6,
-      'category': 'Market',
-      'description': 'Vibrant historic bazaar with thousands of local shops.',
-      'lat': 41.0107, 'lng': 28.9680,
-    },
-    {
-      'id': '4', 'name': 'Galata Tower', 'distance': 2.4, 'rating': 4.6,
-      'category': 'Tower',
-      'description': 'Medieval stone tower with panoramic Bosphorus views.',
-      'lat': 41.0256, 'lng': 28.9741,
-    },
-    {
-      'id': '5', 'name': 'Dolmabahce Palace', 'distance': 4.1, 'rating': 4.7,
-      'category': 'Palace',
-      'description': '19th-century waterfront palace on the Bosphorus.',
-      'lat': 41.0392, 'lng': 29.0007,
-    },
-    {
-      'id': '6', 'name': 'Ortakoy Mosque', 'distance': 5.3, 'rating': 4.7,
-      'category': 'Mosque',
-      'description': 'Scenic mosque by the Bosphorus Bridge in Ortakoy.',
-      'lat': 41.0474, 'lng': 29.0279,
-    },
-  ];
+  final List<PoiModel> _mockPois = kIstanbulPois;
+
+  // ── Mixin abstract getter implementations ──────────────────────────────────
+
+  @override
+  LatLng? get userLocation => _userLocation;
+
+  @override
+  Completer<GoogleMapController> get mapController => _mapController;
+
+  @override
+  List<PoiModel> get pois => _mockPois;
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
@@ -219,163 +187,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     final c = await _mapController.future;
     await c.animateCamera(
         CameraUpdate.newLatLngZoom(_userLocation!, _mapZoom));
-  }
-
-  // ── Map: markers / circles / polylines ────────────────────────────────────
-
-  Set<Marker> get _markers {
-    final markers = _mockPois.asMap().entries.map((e) {
-      final i = e.key;
-      final poi = e.value;
-      return Marker(
-        markerId: MarkerId(poi['id'] as String),
-        position: LatLng(poi['lat'] as double, poi['lng'] as double),
-        icon: _selectedPoiIndex == i
-            ? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure)
-            : BitmapDescriptor.defaultMarker,
-        infoWindow: InfoWindow(
-          title: poi['name'] as String,
-          snippet: '${poi['distance']} km away',
-        ),
-        onTap: () => _selectPoi(i),
-      );
-    }).toSet();
-
-    if (_userLocation != null) {
-      markers.add(Marker(
-        markerId: const MarkerId('user_location'),
-        position: _userLocation!,
-        icon: kIsWeb
-            ? BitmapDescriptor.defaultMarker
-            : BitmapDescriptor.defaultMarkerWithHue(
-                BitmapDescriptor.hueViolet),
-        infoWindow: const InfoWindow(title: 'You are here'),
-      ));
-    }
-    return markers;
-  }
-
-  Set<Circle> get _userLocationCircles {
-    if (!kIsWeb || _userLocation == null) return {};
-    return {
-      Circle(
-        circleId: const CircleId('user_location_radius'),
-        center: _userLocation!,
-        radius: 55,
-        fillColor: AppColors.primary.withValues(alpha: 0.22),
-        strokeColor: AppColors.primary,
-        strokeWidth: 2,
-      ),
-    };
-  }
-
-  Set<Polyline> get _polylines {
-    if (_activeRoute == null) return {};
-    return {
-      Polyline(
-        polylineId: const PolylineId('active_route'),
-        points: _activeRoute!.polylinePoints,
-        color: AppColors.primary,
-        width: 5,
-      ),
-    };
-  }
-
-  // ── Map: POI selection ─────────────────────────────────────────────────────
-
-  Future<void> _selectPoi(int index) async {
-    setState(() {
-      _selectedPoiIndex = _selectedPoiIndex == index ? -1 : index;
-      // Clear any active route when selection changes.
-      _activeRoute = null;
-      _routeError = null;
-    });
-    if (_selectedPoiIndex == -1) return;
-
-    final poi = _mockPois[_selectedPoiIndex];
-    final target = LatLng(poi['lat'] as double, poi['lng'] as double);
-    if (_mapController.isCompleted) {
-      final c = await _mapController.future;
-      await c.animateCamera(CameraUpdate.newLatLngZoom(target, 15.5));
-    }
-  }
-
-  // ── Map: routing ───────────────────────────────────────────────────────────
-
-  Future<void> _requestRoute() async {
-    if (_selectedPoiIndex == -1) return;
-
-    if (_userLocation == null) {
-      setState(() => _routeError = 'Location unavailable — GPS fix needed.');
-      return;
-    }
-
-    setState(() {
-      _routeLoading = true;
-      _routeError = null;
-      _activeRoute = null;
-    });
-
-    try {
-      final routingService = getIt<RoutingService>();
-      final poi = _mockPois[_selectedPoiIndex];
-
-      final result = await routingService.getRoute(
-        originLat: _userLocation!.latitude,
-        originLng: _userLocation!.longitude,
-        destLat: poi['lat'] as double,
-        destLng: poi['lng'] as double,
-      );
-
-      if (!mounted) return;
-      setState(() {
-        _activeRoute = result;
-        _routeLoading = false;
-      });
-      await _fitRouteBounds();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _routeError = 'Could not load route: $e';
-        _routeLoading = false;
-      });
-    }
-  }
-
-  Future<void> _fitRouteBounds() async {
-    if (_activeRoute == null || _userLocation == null) return;
-    if (_selectedPoiIndex == -1) return;
-    if (!_mapController.isCompleted) return;
-
-    final poi = _mockPois[_selectedPoiIndex];
-    final dest = LatLng(poi['lat'] as double, poi['lng'] as double);
-
-    double south = _userLocation!.latitude;
-    double north = _userLocation!.latitude;
-    double west = _userLocation!.longitude;
-    double east = _userLocation!.longitude;
-
-    for (final p in [dest, ..._activeRoute!.polylinePoints]) {
-      if (p.latitude < south) south = p.latitude;
-      if (p.latitude > north) north = p.latitude;
-      if (p.longitude < west) west = p.longitude;
-      if (p.longitude > east) east = p.longitude;
-    }
-
-    final bounds = LatLngBounds(
-      southwest: LatLng(south, west),
-      northeast: LatLng(north, east),
-    );
-
-    final c = await _mapController.future;
-    await c.animateCamera(CameraUpdate.newLatLngBounds(bounds, 60));
-  }
-
-  void _clearRoute() {
-    setState(() {
-      _activeRoute = null;
-      _routeError = null;
-    });
   }
 
   // ── Build ──────────────────────────────────────────────────────────────────
@@ -516,9 +327,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             target: _mapInitial,
             zoom: _mapZoom,
           ),
-          markers: _markers,
-          circles: _userLocationCircles,
-          polylines: _polylines,
+          markers: buildMarkers((i) => () => selectPoi(i), _userLocation),
+          circles: buildUserCircles(_userLocation),
+          polylines: buildPolylines(),
           myLocationEnabled: true,
           myLocationButtonEnabled: false,
           zoomControlsEnabled: false,
@@ -541,7 +352,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           ),
 
         // ── Clear route button (top-left when route is active) ───────────────
-        if (_activeRoute != null)
+        if (activeRoute != null)
           Positioned(
             top: 12,
             left: 12,
@@ -550,7 +361,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               child: FloatingActionButton.small(
                 heroTag: 'clear_route',
                 backgroundColor: Colors.white,
-                onPressed: _clearRoute,
+                onPressed: clearRoute,
                 tooltip: 'Clear route',
                 child: const Icon(Icons.close, color: Colors.black87),
               ),
@@ -569,15 +380,15 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 // Route summary strip
-                if (_activeRoute != null) _buildRouteSummary(),
+                if (activeRoute != null) _buildRouteSummary(),
 
                 // Route error banner
-                if (_routeError != null && _activeRoute == null)
+                if (routeError != null && activeRoute == null)
                   _buildRouteErrorBanner(),
 
                 // Directions action strip (shown when a POI is selected,
                 // no route active yet)
-                if (_selectedPoiIndex != -1 && _activeRoute == null)
+                if (selectedPoiIndex != -1 && activeRoute == null)
                   _buildDirectionsStrip(),
 
                 // Horizontal POI cards
@@ -598,7 +409,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 8, vertical: 8),
-                    itemCount: _mockPois.length,
+                    itemCount: pois.length,
                     itemBuilder: (_, i) => _buildPoiCard(i),
                   ),
                 ),
@@ -613,7 +424,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // ── Route summary strip ───────────────────────────────────────────────────
 
   Widget _buildRouteSummary() {
-    final route = _activeRoute!;
+    final route = activeRoute!;
     final distText = route.distanceKm.toStringAsFixed(1);
     final durMinutes = (route.durationSeconds / 60).ceil();
     final etaText = DateFormat.Hm().format(route.eta);
@@ -649,7 +460,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.close, size: 20),
-            onPressed: _clearRoute,
+            onPressed: clearRoute,
             tooltip: 'Clear route',
           ),
         ],
@@ -670,7 +481,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              _routeError!,
+              routeError!,
               style: TextStyles.caption.copyWith(color: AppColors.error),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -678,7 +489,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.close, size: 16),
-            onPressed: () => setState(() => _routeError = null),
+            onPressed: () => setState(() => routeError = null),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),
           ),
@@ -690,7 +501,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // ── Directions action strip ────────────────────────────────────────────────
 
   Widget _buildDirectionsStrip() {
-    final poi = _mockPois[_selectedPoiIndex];
+    final poi = pois[selectedPoiIndex];
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -715,9 +526,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(poi['name'] as String, style: TextStyles.headline6),
+                Text(poi.name, style: TextStyles.headline6),
                 Text(
-                  '${poi['distance']} km  •  ★ ${poi['rating']}',
+                  '${poi.distance} km  •  ★ ${poi.rating}',
                   style: TextStyles.caption
                       .copyWith(color: AppColors.textSecondary),
                 ),
@@ -735,8 +546,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   ),
                 )
               : ElevatedButton.icon(
-                  onPressed: _routeLoading ? null : _requestRoute,
-                  icon: _routeLoading
+                  onPressed: routeLoading ? null : requestRoute,
+                  icon: routeLoading
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -756,11 +567,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // ── POI card (horizontal strip) ────────────────────────────────────────────
 
   Widget _buildPoiCard(int index) {
-    final poi = _mockPois[index];
-    final isSelected = _selectedPoiIndex == index;
+    final poi = pois[index];
+    final isSelected = selectedPoiIndex == index;
 
     return GestureDetector(
-      onTap: () => _selectPoi(index),
+      onTap: () => selectPoi(index),
       child: Card(
         key: _poiCardKeys.putIfAbsent(index, () => GlobalKey()),
         margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -777,7 +588,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  poi['name'] as String,
+                  poi.name,
                   style: TextStyles.headline6.copyWith(
                     color: isSelected ? Colors.white : null,
                   ),
@@ -785,7 +596,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  poi['category'] as String,
+                  poi.category,
                   style: TextStyles.caption.copyWith(
                     color: isSelected ? Colors.white70 : null,
                   ),
@@ -796,14 +607,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     const Icon(Icons.star, color: Colors.amber, size: 13),
                     const SizedBox(width: 3),
                     Text(
-                      '${poi['rating']}',
+                      '${poi.rating}',
                       style: TextStyles.caption.copyWith(
                         color: isSelected ? Colors.white70 : null,
                       ),
                     ),
                     const Spacer(),
                     Text(
-                      '${poi['distance']} km',
+                      '${poi.distance} km',
                       style: TextStyles.caption.copyWith(
                         color: isSelected
                             ? Colors.white

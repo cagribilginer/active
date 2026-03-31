@@ -2,15 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:get_it/get_it.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:location/location.dart';
 
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
-import 'package:active/features/navigation/data/models/route_result.dart';
-import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/navigation/data/models/poi_data_model.dart';
+import 'package:active/features/navigation/presentation/mixins/map_routing_mixin.dart';
 
 /// Navigation Page - Google Map with POI markers and in-app routing.
 class NavigationPage extends StatefulWidget {
@@ -20,94 +19,45 @@ class NavigationPage extends StatefulWidget {
   State<NavigationPage> createState() => _NavigationPageState();
 }
 
-class _NavigationPageState extends State<NavigationPage> {
+class _NavigationPageState extends State<NavigationPage>
+    with MapRoutingMixin<NavigationPage> {
   final Completer<GoogleMapController> _mapController = Completer();
   final Location _location = Location();
   final ScrollController _poiListController = ScrollController();
   final Map<int, GlobalKey> _poiCardKeys = {};
 
   // --- Map state ---
-  int _selectedPoiIndex = -1;
   bool _mapReady = false;
   String? _mapError;
 
   // --- User location state ---
   LatLng? _userLocation;
-  String? _locationError;
   bool _locationLoading = true;
 
-  // --- Routing state ---
-  RouteResult? _activeRoute;
-  bool _routeLoading = false;
-  String? _routeError;
+  final List<PoiModel> _mockPois = kIstanbulPois;
 
   // Default camera: Sultanahmet, Istanbul
   static const _initialPosition = LatLng(41.0082, 28.9784);
   static const _defaultZoom = 14.0;
 
-  // Mock POI data with coordinates (Istanbul)
-  final List<Map<String, dynamic>> _mockPois = [
-    {
-      'id': '1',
-      'name': 'Hagia Sophia',
-      'distance': 0.4,
-      'rating': 4.8,
-      'category': 'Landmark',
-      'description': 'Historic mosque and museum in the heart of Sultanahmet.',
-      'lat': 41.0086,
-      'lng': 28.9802,
-    },
-    {
-      'id': '2',
-      'name': 'Blue Mosque',
-      'distance': 0.6,
-      'rating': 4.8,
-      'category': 'Mosque',
-      'description': 'Iconic Ottoman-era mosque known for blue Iznik tiles.',
-      'lat': 41.0054,
-      'lng': 28.9768,
-    },
-    {
-      'id': '3',
-      'name': 'Grand Bazaar',
-      'distance': 1.3,
-      'rating': 4.6,
-      'category': 'Market',
-      'description': 'Vibrant historic bazaar with thousands of local shops.',
-      'lat': 41.0107,
-      'lng': 28.9680,
-    },
-    {
-      'id': '4',
-      'name': 'Galata Tower',
-      'distance': 2.4,
-      'rating': 4.6,
-      'category': 'Tower',
-      'description': 'Medieval stone tower with panoramic Bosphorus views.',
-      'lat': 41.0256,
-      'lng': 28.9741,
-    },
-    {
-      'id': '5',
-      'name': 'Dolmabahce Palace',
-      'distance': 4.1,
-      'rating': 4.7,
-      'category': 'Palace',
-      'description': '19th-century waterfront palace on the Bosphorus.',
-      'lat': 41.0392,
-      'lng': 29.0007,
-    },
-    {
-      'id': '6',
-      'name': 'Ortakoy Mosque',
-      'distance': 5.3,
-      'rating': 4.7,
-      'category': 'Mosque',
-      'description': 'Scenic mosque by the Bosphorus Bridge in Ortakoy.',
-      'lat': 41.0474,
-      'lng': 29.0279,
-    },
-  ];
+  // ── Mixin abstract getter implementations ──────────────────────────────────
+
+  @override
+  LatLng? get userLocation => _userLocation;
+
+  @override
+  Completer<GoogleMapController> get mapController => _mapController;
+
+  @override
+  List<PoiModel> get pois => _mockPois;
+
+  // ── Override selectPoi to also scroll the POI list card into view ──────────
+
+  @override
+  Future<void> selectPoi(int index) async {
+    await super.selectPoi(index);
+    if (selectedPoiIndex != -1) _scrollToPoiCard(selectedPoiIndex);
+  }
 
   // -----------------------------------------------------------------------
   // Lifecycle
@@ -216,112 +166,15 @@ class _NavigationPageState extends State<NavigationPage> {
 
   void _setLocationError(String msg) {
     if (!mounted) return;
+    debugPrint('[NavigationPage] location error: $msg');
     setState(() {
-      _locationError = msg;
       _locationLoading = false;
     });
   }
 
   // -----------------------------------------------------------------------
-  // Markers
+  // POI card scroll helper (unique to this screen's vertical list)
   // -----------------------------------------------------------------------
-
-  Set<Marker> get _markers {
-    final markers = _mockPois.asMap().entries.map((entry) {
-      final index = entry.key;
-      final poi = entry.value;
-      final isSelected = _selectedPoiIndex == index;
-      return Marker(
-        markerId: MarkerId(poi['id'] as String),
-        position: LatLng(poi['lat'] as double, poi['lng'] as double),
-        icon: isSelected
-            ? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure)
-            : BitmapDescriptor.defaultMarker,
-        infoWindow: InfoWindow(
-          title: poi['name'] as String,
-          snippet: '${poi['distance']} km away',
-        ),
-        onTap: () => _selectPoi(index),
-      );
-    }).toSet();
-
-    // User location marker (default pin on web — hue markers are unreliable on
-    // google_maps_flutter_web; mobile keeps a distinct color).
-    if (_userLocation != null) {
-      markers.add(
-        Marker(
-          markerId: const MarkerId('user_location'),
-          position: _userLocation!,
-          icon: kIsWeb
-              ? BitmapDescriptor.defaultMarker
-              : BitmapDescriptor.defaultMarkerWithHue(
-                  BitmapDescriptor.hueViolet,
-                ),
-          infoWindow: const InfoWindow(title: 'You are here'),
-        ),
-      );
-    }
-
-    return markers;
-  }
-
-  /// Extra visibility on web where the plugin does not show the blue dot.
-  Set<Circle> get _userLocationCircles {
-    if (!kIsWeb || _userLocation == null) return {};
-    return {
-      Circle(
-        circleId: const CircleId('user_location_radius'),
-        center: _userLocation!,
-        radius: 55,
-        fillColor: AppColors.primary.withValues(alpha: 0.22),
-        strokeColor: AppColors.primary,
-        strokeWidth: 2,
-      ),
-    };
-  }
-
-  // -----------------------------------------------------------------------
-  // Polylines
-  // -----------------------------------------------------------------------
-
-  Set<Polyline> get _polylines {
-    if (_activeRoute == null) return {};
-    return {
-      Polyline(
-        polylineId: const PolylineId('active_route'),
-        points: _activeRoute!.polylinePoints,
-        color: AppColors.primary,
-        width: 5,
-      ),
-    };
-  }
-
-  // -----------------------------------------------------------------------
-  // POI selection
-  // -----------------------------------------------------------------------
-
-  Future<void> _selectPoi(int index) async {
-    setState(() {
-      _selectedPoiIndex = _selectedPoiIndex == index ? -1 : index;
-      // Clear active route when selection changes
-      if (_activeRoute != null) {
-        _activeRoute = null;
-        _routeError = null;
-      }
-    });
-
-    if (_selectedPoiIndex == -1) return;
-
-  _scrollToPoiCard(_selectedPoiIndex);
-
-    final poi = _mockPois[_selectedPoiIndex];
-    final target = LatLng(poi['lat'] as double, poi['lng'] as double);
-
-    final controller = await _mapController.future;
-    await controller.animateCamera(
-      CameraUpdate.newLatLngZoom(target, 15.5),
-    );
-  }
 
   void _scrollToPoiCard(int index) {
     if (index < 0 || !mounted) return;
@@ -357,92 +210,7 @@ class _NavigationPageState extends State<NavigationPage> {
   }
 
   // -----------------------------------------------------------------------
-  // Routing
-  // -----------------------------------------------------------------------
-
-  Future<void> _requestRoute() async {
-    if (_selectedPoiIndex == -1) return;
-
-    if (_userLocation == null) {
-      setState(() => _routeError = _locationError ?? 'Location unavailable.');
-      return;
-    }
-
-    setState(() {
-      _routeLoading = true;
-      _routeError = null;
-      _activeRoute = null;
-    });
-
-    try {
-      final routingService = GetIt.instance<RoutingService>();
-      final poi = _mockPois[_selectedPoiIndex];
-
-      final result = await routingService.getRoute(
-        originLat: _userLocation!.latitude,
-        originLng: _userLocation!.longitude,
-        destLat: poi['lat'] as double,
-        destLng: poi['lng'] as double,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        _activeRoute = result;
-        _routeLoading = false;
-      });
-
-      // Fit camera to show entire route
-      await _fitRouteBounds();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _routeError = 'Could not load route: $e';
-        _routeLoading = false;
-      });
-    }
-  }
-
-  Future<void> _fitRouteBounds() async {
-    if (_activeRoute == null || _userLocation == null) return;
-    if (_selectedPoiIndex == -1) return;
-
-    final poi = _mockPois[_selectedPoiIndex];
-    final dest = LatLng(poi['lat'] as double, poi['lng'] as double);
-
-    // Build bounds that include user + destination + all polyline points
-    double south = _userLocation!.latitude;
-    double north = _userLocation!.latitude;
-    double west = _userLocation!.longitude;
-    double east = _userLocation!.longitude;
-
-    for (final p in [dest, ..._activeRoute!.polylinePoints]) {
-      if (p.latitude < south) south = p.latitude;
-      if (p.latitude > north) north = p.latitude;
-      if (p.longitude < west) west = p.longitude;
-      if (p.longitude > east) east = p.longitude;
-    }
-
-    final bounds = LatLngBounds(
-      southwest: LatLng(south, west),
-      northeast: LatLng(north, east),
-    );
-
-    final controller = await _mapController.future;
-    await controller.animateCamera(
-      CameraUpdate.newLatLngBounds(bounds, 60),
-    );
-  }
-
-  void _clearRoute() {
-    setState(() {
-      _activeRoute = null;
-      _routeError = null;
-    });
-  }
-
-  // -----------------------------------------------------------------------
-  // Camera reset
+  // Camera reset (unique to this screen)
   // -----------------------------------------------------------------------
 
   Future<void> _resetCamera() async {
@@ -454,9 +222,9 @@ class _NavigationPageState extends State<NavigationPage> {
       CameraUpdate.newLatLngZoom(target, _defaultZoom),
     );
     setState(() {
-      _selectedPoiIndex = -1;
-      _activeRoute = null;
-      _routeError = null;
+      selectedPoiIndex = -1;
+      activeRoute = null;
+      routeError = null;
     });
   }
 
@@ -471,11 +239,11 @@ class _NavigationPageState extends State<NavigationPage> {
         title: const Text('Navigation'),
         elevation: 0,
         actions: [
-          if (_activeRoute != null)
+          if (activeRoute != null)
             IconButton(
               icon: const Icon(Icons.close),
               tooltip: 'Clear route',
-              onPressed: _clearRoute,
+              onPressed: clearRoute,
             ),
           IconButton(
             icon: const Icon(Icons.my_location),
@@ -492,11 +260,11 @@ class _NavigationPageState extends State<NavigationPage> {
           ),
 
           // Route summary (visible when a route is active)
-          if (_activeRoute != null) _buildRouteSummary(),
+          if (activeRoute != null) _buildRouteSummary(),
 
           // Route error banner
-          if (_routeError != null && _activeRoute == null)
-            _buildErrorBanner(_routeError!),
+          if (routeError != null && activeRoute == null)
+            _buildErrorBanner(routeError!),
 
           // POI List
           Expanded(
@@ -529,7 +297,7 @@ class _NavigationPageState extends State<NavigationPage> {
                               ),
                             ),
                           Chip(
-                            label: Text('${_mockPois.length} found'),
+                            label: Text('${pois.length} found'),
                           ),
                         ],
                       ),
@@ -540,7 +308,7 @@ class _NavigationPageState extends State<NavigationPage> {
                   child: ListView.builder(
                     controller: _poiListController,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    itemCount: _mockPois.length,
+                    itemCount: pois.length,
                     itemBuilder: (context, index) {
                       return _buildPoiCard(index);
                     },
@@ -570,9 +338,9 @@ class _NavigationPageState extends State<NavigationPage> {
             target: _initialPosition,
             zoom: _defaultZoom,
           ),
-          markers: _markers,
-          polylines: _polylines,
-          circles: _userLocationCircles,
+          markers: buildMarkers((i) => () => selectPoi(i), _userLocation),
+          polylines: buildPolylines(),
+          circles: buildUserCircles(_userLocation),
           // Web plugin may not draw the blue dot yet; circle + marker cover UX.
           myLocationEnabled: true,
           myLocationButtonEnabled: false,
@@ -603,7 +371,7 @@ class _NavigationPageState extends State<NavigationPage> {
             ),
           ),
         // Loading overlay while fetching route
-        if (_routeLoading)
+        if (routeLoading)
           Container(
             color: Colors.black26,
             child: const Center(
@@ -658,7 +426,7 @@ class _NavigationPageState extends State<NavigationPage> {
   // -----------------------------------------------------------------------
 
   Widget _buildRouteSummary() {
-    final route = _activeRoute!;
+    final route = activeRoute!;
     final distText = route.distanceKm.toStringAsFixed(1);
     final durMinutes = (route.durationSeconds / 60).ceil();
     final etaText = DateFormat.Hm().format(route.eta);
@@ -699,7 +467,7 @@ class _NavigationPageState extends State<NavigationPage> {
           ),
           IconButton(
             icon: const Icon(Icons.close, size: 20),
-            onPressed: _clearRoute,
+            onPressed: clearRoute,
             tooltip: 'Clear route',
           ),
         ],
@@ -730,7 +498,7 @@ class _NavigationPageState extends State<NavigationPage> {
           ),
           IconButton(
             icon: const Icon(Icons.close, size: 16),
-            onPressed: () => setState(() => _routeError = null),
+            onPressed: () => setState(() => routeError = null),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),
           ),
@@ -744,11 +512,11 @@ class _NavigationPageState extends State<NavigationPage> {
   // -----------------------------------------------------------------------
 
   Widget _buildPoiCard(int index) {
-    final poi = _mockPois[index];
-    final isSelected = _selectedPoiIndex == index;
+    final poi = pois[index];
+    final isSelected = selectedPoiIndex == index;
 
     return GestureDetector(
-      onTap: () => _selectPoi(index),
+      onTap: () => selectPoi(index),
       child: Card(
         key: _poiCardKeys.putIfAbsent(index, () => GlobalKey()),
         margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -768,12 +536,12 @@ class _NavigationPageState extends State<NavigationPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          poi['name'] as String,
+                          poi.name,
                           style: TextStyles.headline6,
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          poi['category'] as String,
+                          poi.category,
                           style: TextStyles.caption,
                         ),
                       ],
@@ -790,7 +558,7 @@ class _NavigationPageState extends State<NavigationPage> {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      '${poi['distance']} km',
+                      '${poi.distance} km',
                       style: TextStyles.caption.copyWith(
                         color: AppColors.primary,
                         fontWeight: FontWeight.w600,
@@ -807,7 +575,7 @@ class _NavigationPageState extends State<NavigationPage> {
                   const Icon(Icons.star, color: Colors.amber, size: 16),
                   const SizedBox(width: 4),
                   Text(
-                    '${poi['rating']} (234 reviews)',
+                    '${poi.rating} (234 reviews)',
                     style: TextStyles.caption,
                   ),
                 ],
@@ -817,7 +585,7 @@ class _NavigationPageState extends State<NavigationPage> {
               if (isSelected) ...[
                 const SizedBox(height: 12),
                 Text(
-                  poi['description'] as String,
+                  poi.description,
                   style: TextStyles.body2,
                 ),
                 const SizedBox(height: 12),
@@ -825,7 +593,7 @@ class _NavigationPageState extends State<NavigationPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     ElevatedButton.icon(
-                      onPressed: _routeLoading ? null : _requestRoute,
+                      onPressed: routeLoading ? null : requestRoute,
                       icon: const Icon(Icons.directions),
                       label: const Text('Directions'),
                     ),
