@@ -16,8 +16,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 /// On native we send raw PCM so we must explicitly declare encoding and rate.
 ///
 /// ## WebSocket authentication
-/// Browsers forbid custom WebSocket headers, so auth uses `?token=` for BOTH
-/// platforms.  Deepgram treats it identically to the `Authorization` header.
+/// Browsers forbid custom WebSocket headers, so web auth uses `?token=`.
+/// Native platforms use the `Authorization` header instead, so the token must
+/// not be duplicated in the query string there.
 class VoiceConfig {
   VoiceConfig._();
 
@@ -46,7 +47,9 @@ class VoiceConfig {
 
   /// Builds the full Deepgram WebSocket URL for the current platform.
   ///
-  /// The [apiKey] is embedded as `?token=` so no custom headers are needed.
+  /// On web the [apiKey] is embedded as `?token=` because browsers cannot set
+  /// custom WebSocket headers. On native the URL omits `token` and auth is sent
+  /// via the `Authorization` handshake header instead.
   static String buildWsUrl({required String apiKey}) {
     // params applied on every platform
     const common =
@@ -61,6 +64,7 @@ class VoiceConfig {
         ? ''
         : '&encoding=linear16&sample_rate=$nativeSampleRate&channels=$channels';
 
-    return '$_baseUrl?token=$apiKey&$common$platformParams';
+    final authParams = kIsWeb ? 'token=$apiKey&' : '';
+    return '$_baseUrl?$authParams$common$platformParams';
   }
 }
