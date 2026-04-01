@@ -1,0 +1,65 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+
+/// Loads `.env` from Flutter assets (see `pubspec.yaml` and `.env.example`).
+Future<void> loadAppDotEnv() async {
+  try {
+    await dotenv.load(fileName: '.env', isOptional: true);
+  } on EmptyEnvFileError {
+    dotenv.testLoad(fileInput: '# placeholder\n');
+  }
+}
+
+String _dot(String name) {
+  if (!dotenv.isInitialized) return '';
+  return dotenv.env[name]?.trim() ?? '';
+}
+
+/// Routes API key used by [DevRoutingService], matched to the same Google key
+/// you use for the native map SDK on each platform.
+///
+/// - Web: `WEB_MAPS_API_KEY` (or `--dart-define=WEB_MAPS_API_KEY=...`)
+/// - Android: `GOOGLE_MAPS_ANDROID_API_KEY` (legacy: `ROUTES_API_KEY`)
+/// - iOS: `GOOGLE_MAPS_IOS_API_KEY` (legacy: `ROUTES_API_KEY`)
+String resolveRoutesApiKey() {
+  if (kIsWeb) {
+    final fromDot = _dot('WEB_MAPS_API_KEY');
+    if (fromDot.isNotEmpty) return fromDot;
+    const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
+    if (fromDefine.isNotEmpty) return fromDefine;
+    return _legacyRoutesKey();
+  }
+
+  switch (defaultTargetPlatform) {
+    case TargetPlatform.android:
+      final fromDot = _dot('GOOGLE_MAPS_ANDROID_API_KEY');
+      if (fromDot.isNotEmpty) return fromDot;
+      const fromDefine = String.fromEnvironment('GOOGLE_MAPS_ANDROID_API_KEY');
+      if (fromDefine.isNotEmpty) return fromDefine;
+      return _legacyRoutesKey();
+    case TargetPlatform.iOS:
+      final fromDot = _dot('GOOGLE_MAPS_IOS_API_KEY');
+      if (fromDot.isNotEmpty) return fromDot;
+      const fromDefine = String.fromEnvironment('GOOGLE_MAPS_IOS_API_KEY');
+      if (fromDefine.isNotEmpty) return fromDefine;
+      return _legacyRoutesKey();
+    default:
+      return _legacyRoutesKey();
+  }
+}
+
+String _legacyRoutesKey() {
+  final fromDot = _dot('ROUTES_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('ROUTES_API_KEY');
+  return fromDefine;
+}
+
+/// Web Maps JavaScript API: `.env` `WEB_MAPS_API_KEY`, else `--dart-define=WEB_MAPS_API_KEY=...`.
+String resolveWebMapsApiKey() {
+  final fromDot = _dot('WEB_MAPS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
+  return fromDefine;
+}

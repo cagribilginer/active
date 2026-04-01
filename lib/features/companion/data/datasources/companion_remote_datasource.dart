@@ -1,6 +1,18 @@
 import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:http/http.dart' as http;
+
+String _resolveCompanionBaseUrl(String? explicit) {
+  final trimmed = explicit?.trim();
+  if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+  if (dotenv.isInitialized) {
+    final fromEnv = dotenv.env['BASE_URL']?.trim();
+    if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
+  }
+  const fromDefine = String.fromEnvironment('BASE_URL');
+  if (fromDefine.isNotEmpty) return fromDefine;
+  return '';
+}
 
 abstract class CompanionRemoteDataSource {
   Future<Map<String, dynamic>> sendChatMessage(
@@ -21,13 +33,23 @@ class CompanionRemoteDataSourceImpl implements CompanionRemoteDataSource {
   CompanionRemoteDataSourceImpl({
     required this.client,
     String? baseUrl,
-  }) : baseUrl = baseUrl ?? dotenv.env['BASE_URL']!;
+  }) : baseUrl = _resolveCompanionBaseUrl(baseUrl);
+
+  void _ensureBaseUrl() {
+    if (baseUrl.isEmpty) {
+      throw Exception(
+        'BASE_URL is not set. Add BASE_URL to .env (see .env.example) '
+        'or pass --dart-define=BASE_URL=https://your-api.example.com',
+      );
+    }
+  }
 
   @override
   Future<Map<String, dynamic>> sendChatMessage(
     String message, {
     Map<String, dynamic>? context,
   }) async {
+    _ensureBaseUrl();
     try {
       final requestBody = {
         'prompt': message,
@@ -61,6 +83,7 @@ class CompanionRemoteDataSourceImpl implements CompanionRemoteDataSource {
     String message, {
     Map<String, dynamic>? context,
   }) async* {
+    _ensureBaseUrl();
     final requestBody = {
       'prompt': message,
       if (context != null) 'context': context,

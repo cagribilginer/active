@@ -2,6 +2,23 @@
 # Flutter / Dart / iOS / Android / macOS - Team .gitignore
 # ==============================================================
 
+# iOS Maps key generated from .env (dart run tool/sync_ios_env.dart)
+ios/Flutter/Secrets.xcconfig
+
+# Miscellaneous
+*.class
+*.log
+*.pyc
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+
 # --------------------------------------------------------------
 # OS / generic temp files
 # --------------------------------------------------------------

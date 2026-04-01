@@ -1,3 +1,4 @@
+import 'package:active/core/config/app_env.dart';
 import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
@@ -122,9 +123,9 @@ void _setupRoutingService() {
   //   ProxyRoutingService(baseUrl: 'https://api.active-travel.com'),
   // );
 
-  // Default: dev direct-call (no-op key — replace before testing)
+  // Default: dev direct-call — key from `.env` (per-platform) / `--dart-define=...`
   getIt.registerSingleton<RoutingService>(
-    DevRoutingService(apiKey: const String.fromEnvironment('ROUTES_API_KEY')),
+    DevRoutingService(apiKey: resolveRoutesApiKey()),
   );
 }
 
