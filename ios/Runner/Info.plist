@@ -68,8 +68,6 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>This app needs camera access to provide AR experience and visualize points of interest in real-time.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

@@ -82,6 +82,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
 
   @override
   void dispose() {
+    // Stop mic / WebSocket before releasing the widget to prevent the voice
+    // StreamSubscription from calling setState after unmount and to free the
+    // AVAudioSession microphone lock so ARKit can reconfigure it cleanly.
+    ref.read(voiceControllerNotifierProvider.notifier).reset();
+
+    // Stop any in-progress TTS so the audio session is idle when iOS tears
+    // down the screen (prevents AVAudioSession "deactivate while playing"
+    // warnings that can freeze the next AR session startup).
+    GetIt.instance<TtsService>().stop().ignore();
+
     _inputController.dispose();
     _autoSendTimer?.cancel();
     _poiListCtrl.dispose();
@@ -288,36 +298,59 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
       }
     });
 
+    // viewInsets.bottom = keyboard height (0 when keyboard is closed).
+    //
+    // We intentionally keep resizeToAvoidBottomInset: false so the Scaffold
+    // body stays full-screen height.  The keyboard inset is then applied
+    // manually to only the interactive bottom widgets (input bar, FAB, peek
+    // sheet) so they slide up with the keyboard without shrinking the
+    // AR/map background.
+    //
+    // Using resizeToAvoidBottomInset: true here causes double-counting:
+    // the body is already shrunk by K, and bottom: K would place widgets
+    // another K pixels higher → input bar floats to the middle of screen.
+    final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Scaffold(
+      // false: background (AR/map) stays full-screen; bottom widgets move up
+      // via keyboardInset so they are never hidden by the software keyboard.
       resizeToAvoidBottomInset: false,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // ── Plane 0 — AR placeholder ──────────────────────────────────────
+          // ── Layer 0 — AR / background (always FIRST = lowest Z) ───────────
+          // Plain Flutter Container; actual ARView lives in ar_experience_page.
+          // Being the first child in the Stack gives it the lowest Z-index so
+          // it never renders on top of any interactive UI element.
           _buildArPlaceholder(),
 
-          // ── Plane 1 — Full-screen chat (map-off / power-save mode) ────────
+          // ── Layer 1 — Full-screen chat (map-off mode) ─────────────────────
+          // Uses Positioned with explicit top/bottom instead of
+          // Positioned.fill(Padding(...)) to avoid any ambiguity about which
+          // widget owns hit-testing in the padded area.
           if (!mapVisible)
-            Positioned.fill(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  top: topPad + 56,
-                  bottom: 80,
-                ),
-                child: const ChatMessageList(),
-              ),
+            Positioned(
+              top: topPad + 56,
+              bottom: 80,
+              left: 0,
+              right: 0,
+              child: const ChatMessageList(),
             ),
 
-          // ── Plane 1b — Draggable peek sheet (map-on mode) ─────────────────
+          // ── Layer 1b — Draggable peek sheet (map-on mode) ─────────────────
           if (mapVisible)
             Positioned(
-              bottom: 80,
+              bottom: 80 + keyboardInset,
               left: 0,
               right: 0,
               child: _ChatPeekSheet(key: _peekSheetKey),
             ),
 
-          // ── Plane 3 — Map overlay (GestureDetector collapses peek sheet) ──
+          // ── Layer 2 — Map overlay (contains GoogleMap UiKitView on iOS) ───
+          // HitTestBehavior.translucent: the detector participates in hit-
+          // testing across its full area (needed so tapping outside the peek
+          // sheet collapses it), but does NOT prevent the Positioned UI widgets
+          // above it (Layers 3–5) from also receiving the same tap.
           GestureDetector(
             behavior: HitTestBehavior.translucent,
             onTap: () => _peekSheetKey.currentState?.collapse(),
@@ -333,8 +366,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
             ),
           ),
 
-          // ── Plane 2 — UI Chrome ───────────────────────────────────────────
-          // Status pill — top
+          // ── Layer 3 — Status pill (top, always visible) ───────────────────
           const Positioned(
             top: 0,
             left: 0,
@@ -348,16 +380,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
             ),
           ),
 
-          // Map FAB — bottom-right, above the input bar
-          const Positioned(
-            bottom: 96,
+          // ── Layer 4 — Map FAB (bottom-right, above input bar) ─────────────
+          // keyboardInset lifts it above the keyboard when open.
+          Positioned(
+            bottom: 96 + keyboardInset,
             right: 16,
-            child: MapFab(),
+            child: const MapFab(),
           ),
 
-          // Input bar — bottom
+          // ── Layer 5 — Chat input bar (bottom, highest Z) ──────────────────
+          // Positioned at viewInsets.bottom so it sits exactly above the
+          // software keyboard on both iOS and Android.
           Positioned(
-            bottom: 0,
+            bottom: keyboardInset,
             left: 0,
             right: 0,
             child: SafeArea(

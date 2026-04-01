@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ar_flutter_plugin/ar_flutter_plugin.dart';
 import 'package:ar_flutter_plugin/datatypes/config_planedetection.dart';
@@ -445,18 +446,23 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               ),
             ),
 
-          // ── Bottom gradient ──────────────────────────────────────────────
+          // ── Bottom gradient (decorative only — must not absorb taps) ───────
+          // Without IgnorePointer this Container(height: 220) would claim
+          // all touch events in the bottom 220px of the AR view, blocking
+          // both AR sphere taps and the "Start AR" button below it.
           Positioned(
             bottom: 0,
             left:   0,
             right:  0,
-            child: Container(
-              height: 220,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin:  Alignment.bottomCenter,
-                  end:    Alignment.topCenter,
-                  colors: [Colors.black87, Colors.black54, Colors.transparent],
+            child: IgnorePointer(
+              child: Container(
+                height: 220,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin:  Alignment.bottomCenter,
+                    end:    Alignment.topCenter,
+                    colors: [Colors.black87, Colors.black54, Colors.transparent],
+                  ),
                 ),
               ),
             ),
@@ -536,6 +542,25 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 ref.read(geospatialProvider.notifier).reset();
                                 arNotifier.reset();
                               } else {
+                                // On iOS, ARKit renders a black view if the
+                                // AVCaptureDevice authorization dialog fires
+                                // AFTER the ARSession has already started.
+                                // Request camera permission explicitly here so
+                                // the permission is granted before ARView init.
+                                final cameraStatus =
+                                    await Permission.camera.request();
+                                if (!cameraStatus.isGranted) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Camera access is required to start AR.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return;
+                                }
                                 await arNotifier.initializeArSession();
                                 setState(() => _isArActive = true);
                               }

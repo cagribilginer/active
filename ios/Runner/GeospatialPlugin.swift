@@ -84,14 +84,20 @@ import Flutter
     // MARK: – MethodCallHandler
 
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        switch call.method {
-        case "initArSession":           initArSession(result: result)
-        case "checkGeospatialSupport":  checkGeospatialSupport(result: result)
-        case "checkVpsAvailability":    checkVpsAvailability(call: call, result: result)
-        case "placeGeospatialAnchor":   placeGeospatialAnchor(call: call, result: result)
-        case "removeAnchor":            removeAnchor(call: call, result: result)
-        case "getGeospatialAccuracy":   getGeospatialAccuracy(result: result)
-        default:                        result(FlutterMethodNotImplemented)
+        // ARKit and CLLocationManager APIs must always run on the main thread.
+        // Flutter's method channel may invoke this handler on a background
+        // thread, so explicitly dispatch to the main queue here.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch call.method {
+            case "initArSession":           self.initArSession(result: result)
+            case "checkGeospatialSupport":  self.checkGeospatialSupport(result: result)
+            case "checkVpsAvailability":    self.checkVpsAvailability(call: call, result: result)
+            case "placeGeospatialAnchor":   self.placeGeospatialAnchor(call: call, result: result)
+            case "removeAnchor":            self.removeAnchor(call: call, result: result)
+            case "getGeospatialAccuracy":   self.getGeospatialAccuracy(result: result)
+            default:                        result(FlutterMethodNotImplemented)
+            }
         }
     }
 
