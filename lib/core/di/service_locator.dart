@@ -157,7 +157,7 @@ void _setupCompanionRepository() {
 /// The API key is read from `.env` `ELEVENLABS_API_KEY`; when absent the
 /// service silently no-ops on every call.
 void _setupTtsService() {
-  final apiKey = resolveElevenLabsApiKey();
+  final apiKey = resolveGoogleTtsApiKey();
   debugPrint('[DI] Setting up TtsService with key length: ${apiKey.length}');
   getIt.registerLazySingleton<TtsService>(
     () => TtsService(

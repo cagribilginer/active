@@ -10,27 +10,26 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 
-/// Thin ElevenLabs TTS wrapper that calls the single-shot REST endpoint and
-/// plays the returned MP3 via just_audio.
+/// Thin Google Cloud Text-to-Speech wrapper that calls the synchronous REST
+/// endpoint and plays the returned MP3 via just_audio.
 ///
 /// Design constraints:
 /// • No-op when [_apiKey] is absent — the app works without a key.
-/// • Skips responses over [_maxChars] to protect free-plan credits.
+/// • Skips responses over [_maxChars] to protect free-tier quota.
 /// • All network / playback errors are caught silently — TTS is optional.
 /// • Uses [_BytesAudioSource] (in-memory StreamAudioSource) so the same
 ///   code path works on Android, iOS, and web — no temp-file I/O needed.
 ///
-/// Web note: the HTTP POST goes through the browser's XHR stack and is
-/// subject to CORS. ElevenLabs explicitly discourages direct browser calls.
-/// If the browser blocks the request the exception is caught silently and
-/// TTS is simply skipped. For a production web build, route the request
-/// through your own backend (proxy) instead.
+/// Google Cloud TTS free tier:
+/// • Neural2 voices: 1 million characters/month free.
+/// • Auth: API key passed as `key` query parameter (no OAuth needed).
+/// • Response: JSON { "audioContent": "<base64 MP3>" }.
 class TtsService {
-  static const _voiceId = '21m00Tcm4TlvDq8ikWAM'; // Rachel
-  static const _modelId = 'eleven_flash_v2_5'; // cheapest / fastest
+  static const _voiceName = 'en-US-Neural2-F';
+  static const _languageCode = 'en-US';
   static const _maxChars = 300;
   static const _endpoint =
-      'https://api.elevenlabs.io/v1/text-to-speech/$_voiceId';
+      'https://texttospeech.googleapis.com/v1/text:synthesize';
 
   final http.Client _client;
   final AudioPlayer _player;
@@ -43,13 +42,13 @@ class TtsService {
 
   bool get isConfigured => _apiKey.isNotEmpty;
 
-  /// Speaks [text] aloud via ElevenLabs.
+  /// Speaks [text] aloud via Google Cloud TTS.
   ///
   /// Returns immediately (no-op) when:
   /// • [_apiKey] is empty
   /// • [text] is blank or exceeds [_maxChars]
   ///
-  /// All other errors (network, CORS, playback) are caught silently.
+  /// All other errors (network, playback) are caught silently.
   Future<void> speak(String text) async {
     debugPrint('[TTS] speak() called with text length: ${text.length}');
 
@@ -70,23 +69,19 @@ class TtsService {
       return;
     }
 
-    debugPrint('[TTS] Requesting MP3 from ElevenLabs...');
+    debugPrint('[TTS] Requesting MP3 from Google Cloud TTS...');
     try {
       final response = await _client
           .post(
-            Uri.parse('$_endpoint?optimize_streaming_latency=3'),
-            headers: {
-              'xi-api-key': _apiKey,
-              'Content-Type': 'application/json',
-              'Accept': 'audio/mpeg',
-            },
+            Uri.parse('$_endpoint?key=$_apiKey'),
+            headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
-              'text': trimmed,
-              'model_id': _modelId,
-              'voice_settings': {
-                'stability': 0.50,
-                'similarity_boost': 0.75,
+              'input': {'text': trimmed},
+              'voice': {
+                'languageCode': _languageCode,
+                'name': _voiceName,
               },
+              'audioConfig': {'audioEncoding': 'MP3'},
             }),
           )
           .timeout(const Duration(seconds: 15));
@@ -99,17 +94,19 @@ class TtsService {
         return;
       }
 
-      debugPrint(
-          '[TTS] Received MP3, size: ${response.bodyBytes.length} bytes');
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final audioBytes = base64.decode(json['audioContent'] as String);
+
+      debugPrint('[TTS] Received MP3, size: ${audioBytes.length} bytes');
 
       await _player.stop();
-      await _player.setAudioSource(_BytesAudioSource(response.bodyBytes));
+      await _player.setAudioSource(_BytesAudioSource(audioBytes));
       debugPrint('[TTS] Audio source set, starting playback...');
       await _player.play();
       debugPrint('[TTS] Playback started.');
     } catch (e) {
       debugPrint('[TTS] Error: $e');
-      // Network / CORS / playback errors must never surface to the UI.
+      // Network / playback errors must never surface to the UI.
     }
   }
 

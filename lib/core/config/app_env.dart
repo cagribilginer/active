@@ -73,12 +73,12 @@ String resolveGeminiApiKey() {
   return fromDefine;
 }
 
-/// ElevenLabs TTS API key.
-/// Read from `.env` `ELEVENLABS_API_KEY` or `--dart-define=ELEVENLABS_API_KEY=...`.
+/// Google Cloud Text-to-Speech API key.
+/// Read from `.env` `GOOGLE_TTS_API_KEY` or `--dart-define=GOOGLE_TTS_API_KEY=...`.
 /// Returns an empty string when absent — TtsService treats that as "disabled".
-String resolveElevenLabsApiKey() {
-  final fromDot = _dot('ELEVENLABS_API_KEY');
+String resolveGoogleTtsApiKey() {
+  final fromDot = _dot('GOOGLE_TTS_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('ELEVENLABS_API_KEY');
+  const fromDefine = String.fromEnvironment('GOOGLE_TTS_API_KEY');
   return fromDefine;
 }
