@@ -27,7 +27,7 @@ import 'package:just_audio/just_audio.dart';
 class TtsService {
   static const _voiceName = 'en-US-Neural2-F';
   static const _languageCode = 'en-US';
-  static const _maxChars = 300;
+  static const _maxChars = 1000;
   static const _endpoint =
       'https://texttospeech.googleapis.com/v1/text:synthesize';
 
