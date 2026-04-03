@@ -50,6 +50,7 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     return ListView.builder(
       controller: _scrollCtrl,
       reverse: true,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, // The keyboard closes when you drag it down.
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       itemCount: messages.length,
       itemBuilder: (context, index) {

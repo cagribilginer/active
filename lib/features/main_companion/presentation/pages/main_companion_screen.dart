@@ -101,6 +101,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
   // ── LLM send ───────────────────────────────────────────────────────────────
 
   Future<void> _handleSend(String text) async {
+    // FocusManager.instance.primaryFocus?.unfocus(); // The keyboard turns off when you click anywhere on the screen.
+
     if (text.trim().isEmpty) return;
 
     // Cut off any in-progress TTS when the user sends a new message.
@@ -200,10 +202,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
             current.last.role == ChatRole.assistant &&
             current.last.isStreaming) {
           final updated = List<ChatMessage>.from(current);
+
+          final errorText = e.toString();
+          String userMessage = 'Sorry, something went wrong. Try again.';
+
+          if (errorText.contains('429') ||
+              errorText.contains('RESOURCE_EXHAUSTED') ||
+              errorText.contains('quota')) {
+            userMessage =
+                'AI usage limit reached. Please wait a moment and try again.';
+          }
+
           updated[updated.length - 1] = updated.last.copyWith(
-            text: 'Sorry, something went wrong. Try again.',
+            text: userMessage,
             isStreaming: false,
           );
+
           ref.read(chatMessagesProvider.notifier).state = updated;
         }
       }
@@ -331,7 +345,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
           if (!mapVisible)
             Positioned(
               top: topPad + 56,
-              bottom: 80,
+              bottom: 80 + keyboardInset, // Lift above input bar when keyboard is open.
               left: 0,
               right: 0,
               child: const ChatMessageList(),
@@ -353,7 +367,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
           // above it (Layers 3–5) from also receiving the same tap.
           GestureDetector(
             behavior: HitTestBehavior.translucent,
-            onTap: () => _peekSheetKey.currentState?.collapse(),
+            onTap: () {
+              FocusManager.instance.primaryFocus?.unfocus(); // The keyboard turns off when you click anywhere on the screen.
+              _peekSheetKey.currentState?.collapse();
+            },
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 300),
               reverseDuration: const Duration(milliseconds: 200),

@@ -83,36 +83,49 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // ── Text field ──────────────────────────────────────────────
+               // ── Text field ──────────────────────────────────────────────
                 Expanded(
-                  child: TextField(
-                    controller: widget.controller,
-                    maxLines: 3,
-                    minLines: 1,
-                    enabled: !isProcessing,
-                    textInputAction: TextInputAction.newline,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      height: 1.4,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: TextField(
+                      controller: widget.controller,
+                      maxLines: 3,
+                      minLines: 1,
+                      enabled: !isProcessing,
+                      textInputAction: TextInputAction.newline,
+                      cursorColor: Colors.white,
+
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        height: 1.4,
+                      ),
+
+                      decoration: InputDecoration(
+                        hintText: isProcessing
+                            ? 'Transcribing…'
+                            : isListening
+                                ? 'Listening…'
+                                : 'Ask your companion…',
+                        hintStyle: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 15,
+                        ),
+
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+
+                        filled: false,
+                        fillColor: Colors.transparent,
+
+                        contentPadding: EdgeInsets.zero,
+                        isDense: true,
+                      ),
+
+                      onSubmitted: (_) => _send(),
                     ),
-                    decoration: InputDecoration(
-                      hintText: isProcessing
-                          ? 'Transcribing…'
-                          : isListening
-                              ? 'Listening…'
-                              : 'Ask your companion…',
-                      hintStyle: const TextStyle(
-                          color: Colors.white54, fontSize: 15),
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding:
-                          const EdgeInsets.symmetric(vertical: 6),
-                    ),
-                    onSubmitted: (_) => _send(),
                   ),
                 ),
 

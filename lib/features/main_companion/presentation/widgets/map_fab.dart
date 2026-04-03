@@ -14,8 +14,10 @@ class MapFab extends ConsumerWidget {
     final mapVisible = ref.watch(mapVisibleProvider);
 
     return GestureDetector(
-      onTap: () =>
-          ref.read(mapVisibleProvider.notifier).state = !mapVisible,
+      onTap: ()  {
+          FocusManager.instance.primaryFocus?.unfocus(); // The keyboard turns off when you click anywhere on the screen.
+          ref.read(mapVisibleProvider.notifier).state = !mapVisible;
+        },
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: BackdropFilter(
