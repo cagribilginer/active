@@ -118,3 +118,14 @@ This project follows Clean Architecture with feature-based organization. See `li
 - [Flutter documentation](https://docs.flutter.dev/)
 - [Google Maps Flutter plugin](https://pub.dev/packages/google_maps_flutter)
 - [Google Cloud Console](https://console.cloud.google.com/)
+
+## To run on IOS
+
+The person pulling the repository
+1. copies the ios/Flutter/LocalSigning.example.xcconfig file
+2. renames it LocalSigning.xcconfig
+3. enters their Team ID and bundle ID
+4. selects their Apple account in Xcode
+5. and retrieves the build
+
+They don't do this with every pull. They do it only once.

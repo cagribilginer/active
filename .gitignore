@@ -2,6 +2,8 @@
 # Flutter / Dart / iOS / Android / macOS - Team .gitignore
 # ==============================================================
 
+ios/Flutter/LocalSigning.xcconfig
+
 # iOS Maps key generated from .env (dart run tool/sync_ios_env.dart)
 ios/Flutter/Secrets.xcconfig
 
