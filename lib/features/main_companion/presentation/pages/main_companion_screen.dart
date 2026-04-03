@@ -13,7 +13,9 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
+import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
@@ -29,6 +31,10 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
 
 class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   late final ArSessionService _arSessionService;
+  late final dynamic _voiceNotifier;
+
+  final TextEditingController _inputController = TextEditingController();
+  Timer? _autoSendTimer;
 
   bool _isArActive = false;
   bool _isArViewReady = false;
@@ -38,6 +44,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   void initState() {
     super.initState();
     _arSessionService = GetIt.instance<ArSessionService>();
+    _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestCameraAndStartAr();
@@ -46,8 +53,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   @override
   void dispose() {
-    ref.read(voiceControllerNotifierProvider.notifier).reset();
+    _voiceNotifier.reset();
     GetIt.instance<TtsService>().stop().ignore();
+    _autoSendTimer?.cancel();
+    _inputController.dispose();
 
     _arSessionService.dispose();
     ref.read(arExperienceNotifierProvider.notifier).reset();
@@ -112,9 +121,39 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     );
   }
 
+  Future<void> _handleSend(String text) async {
+    if (text.trim().isEmpty) return;
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    _inputController.clear();
+
+    await MainCompanionMessageController.sendMessage(
+      ref: ref,
+      text: text,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
+      if (next is VoiceStateTranscribed) {
+        _inputController.text = next.transcript.text;
+        _inputController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _inputController.text.length),
+        );
+        _voiceNotifier.reset();
+
+        _autoSendTimer?.cancel();
+        _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
+          if (mounted) _handleSend(_inputController.text.trim());
+        });
+      }
+    });
+
+    final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -147,7 +186,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
           Positioned(
             right: 16,
-            bottom: 24,
+            bottom: keyboardInset + 90,
             child: SafeArea(
               top: false,
               child: Column(
@@ -165,6 +204,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     child: const Icon(Icons.chat_bubble_outline),
                   ),
                 ],
+              ),
+            ),
+          ),
+
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: keyboardInset,
+            child: SafeArea(
+              top: false,
+              child: CompanionInputBar(
+                controller: _inputController,
+                onSend: _handleSend,
               ),
             ),
           ),
