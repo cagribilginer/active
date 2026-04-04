@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -8,37 +7,13 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 
 /// Glassmorphism status pill anchored at the top of the screen.
 ///
-/// Displays: compass heading placeholder, live clock, step count placeholder.
+/// Displays: compass heading placeholder, step count placeholder, mute toggle.
 /// Real sensor data (compass, pedometer) will be wired in a future branch.
-class StatusBarPill extends ConsumerStatefulWidget {
+class StatusBarPill extends ConsumerWidget {
   const StatusBarPill({super.key});
 
   @override
-  ConsumerState<StatusBarPill> createState() => _StatusBarPillState();
-}
-
-class _StatusBarPillState extends ConsumerState<StatusBarPill> {
-  late Timer _timer;
-  DateTime _now = DateTime.now();
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final timeStr =
-        '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
+  Widget build(BuildContext context, WidgetRef ref) {
     final muted = ref.watch(ttsMutedProvider);
 
     return Center(
@@ -62,18 +37,6 @@ class _StatusBarPillState extends ConsumerState<StatusBarPill> {
                 const Text(
                   '-- °',
                   style: TextStyle(color: Colors.white60, fontSize: 13),
-                ),
-                _divider(),
-                const Icon(Icons.access_time_outlined,
-                    color: Colors.white60, size: 15),
-                const SizedBox(width: 5),
-                Text(
-                  timeStr,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
                 ),
                 _divider(),
                 const Icon(Icons.directions_walk_outlined,

@@ -113,12 +113,46 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _openMapPage() async {
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => const NavigationPage(),
-      ),
-    );
+    // [Master Rule §3 — Z-Index & Hit Testing]
+    // Two native platform views (ARKit + Google Maps) cannot share the
+    // camera / CLLocationManager simultaneously on iOS.
+    // Pause AR → navigate → resume on return.
+    await _pauseAr();
+
+    if (!mounted) return;
+
+    // [Master Rule §1 — SRP / §4 — Graceful Failures]
+    // Guard the navigation with try-catch so a broken route or missing
+    // Google Maps API key never kills the app.
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const NavigationPage(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[NAV] Map navigation failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open map: $e')),
+        );
+      }
+    }
+
+    if (mounted) _resumeAr();
+  }
+
+  Future<void> _pauseAr() async {
+    await _arSessionService.pause();
+    if (!mounted) return;
+    setState(() {
+      _isArActive = false;
+      _isArViewReady = false;
+    });
+  }
+
+  void _resumeAr() {
+    _requestCameraAndStartAr();
   }
 
   Future<void> _handleSend(String text) async {

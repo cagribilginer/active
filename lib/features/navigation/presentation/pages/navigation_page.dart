@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
-import 'package:location/location.dart';
+import 'package:geolocator/geolocator.dart';
 
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
@@ -22,12 +22,12 @@ class NavigationPage extends StatefulWidget {
 class _NavigationPageState extends State<NavigationPage>
     with MapRoutingMixin<NavigationPage> {
   final Completer<GoogleMapController> _mapController = Completer();
-  final Location _location = Location();
   final ScrollController _poiListController = ScrollController();
   final Map<int, GlobalKey> _poiCardKeys = {};
 
   // --- Map state ---
   bool _mapReady = false;
+  bool _locationResolved = false;
   String? _mapError;
 
   // --- User location state ---
@@ -82,24 +82,21 @@ class _NavigationPageState extends State<NavigationPage>
     }
 
     try {
-      bool serviceEnabled = await _location.serviceEnabled();
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
-        serviceEnabled = await _location.requestService();
-        if (!serviceEnabled) {
-          _setLocationError('Location services are disabled.');
-          return;
-        }
+        _setLocationError('Location services are disabled.');
+        return;
       }
 
-      PermissionStatus permission = await _location.hasPermission();
-      if (permission == PermissionStatus.denied) {
-        permission = await _location.requestPermission();
-        if (permission == PermissionStatus.denied) {
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
           _setLocationError('Location permission denied.');
           return;
         }
       }
-      if (permission == PermissionStatus.deniedForever) {
+      if (permission == LocationPermission.deniedForever) {
         _setLocationError(
           'Location permission permanently denied. '
           'Enable it in device settings.',
@@ -107,41 +104,52 @@ class _NavigationPageState extends State<NavigationPage>
         return;
       }
 
-      final loc = await _location.getLocation();
+      // [Master Rule §3 — Throttling / §4 — Graceful Failures]
+      // After AR pause, CLLocationManager needs time to re-acquire a fix.
+      // Use a 10 s timeout so the map shows at the default position rather
+      // than hanging on "Initialising location…" forever.
+      final loc = await Geolocator.getCurrentPosition(
+        timeLimit: const Duration(seconds: 10),
+      );
       if (!mounted) return;
       setState(() {
-        _userLocation = LatLng(loc.latitude!, loc.longitude!);
+        _userLocation = LatLng(loc.latitude, loc.longitude);
         _locationLoading = false;
+        _locationResolved = true;
       });
+    } on TimeoutException {
+      // GPS fix timed out — show map at default position.
+      debugPrint('[NavigationPage] Location timed out — using default position');
+      _resolveWithoutLocation();
     } catch (e) {
       _setLocationError('Could not determine location: $e');
     }
   }
 
-  /// Chrome: skip the mobile permission/service sequence; call Geolocation API
-  /// directly. `google_maps_flutter_web` does not draw the blue dot, so we add
-  /// a circle + marker and recenter the camera when a fix arrives.
+  /// Shows the map at the default Istanbul position when GPS is unavailable.
+  void _resolveWithoutLocation() {
+    if (!mounted) return;
+    setState(() {
+      _locationLoading = false;
+      _locationResolved = true;
+    });
+  }
+
   Future<void> _initLocationWeb() async {
     try {
-      await _location.changeSettings(accuracy: LocationAccuracy.high);
-    } catch (_) {
-      // Web implementation may ignore some settings; continue.
-    }
-
-    try {
-      final loc = await _location.getLocation();
-      final lat = loc.latitude;
-      final lng = loc.longitude;
+      final loc = await Geolocator.getCurrentPosition(
+        timeLimit: const Duration(seconds: 10),
+      );
       if (!mounted) return;
-      if (lat == null || lng == null) {
-        _setLocationError('Browser did not return coordinates.');
-        return;
-      }
       setState(() {
-        _userLocation = LatLng(lat, lng);
+        _userLocation = LatLng(loc.latitude, loc.longitude);
         _locationLoading = false;
+        _locationResolved = true;
       });
       await _recenterMapOnUserIfWeb();
+    } on TimeoutException {
+      debugPrint('[NavigationPage] Web location timed out');
+      _resolveWithoutLocation();
     } catch (e) {
       if (!mounted) return;
       _setLocationError(
@@ -169,6 +177,7 @@ class _NavigationPageState extends State<NavigationPage>
     debugPrint('[NavigationPage] location error: $msg');
     setState(() {
       _locationLoading = false;
+      _locationResolved = true;
     });
   }
 
@@ -331,18 +340,37 @@ class _NavigationPageState extends State<NavigationPage>
       return _buildMapFallback(_mapError!);
     }
 
+    // [Master Rule §3 — Resource Management]
+    // Defer GoogleMap creation until location permission flow completes.
+    // Creating the native map view before the location subsystem is ready
+    // causes CLLocationManager conflicts on iOS.
+    if (!_locationResolved) {
+      return Container(
+        color: AppColors.primaryLight,
+        child: const Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(color: AppColors.primary),
+              SizedBox(height: 16),
+              Text('Initialising location…', style: TextStyles.body2),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Stack(
       children: [
         GoogleMap(
-          initialCameraPosition: const CameraPosition(
-            target: _initialPosition,
+          initialCameraPosition: CameraPosition(
+            target: _userLocation ?? _initialPosition,
             zoom: _defaultZoom,
           ),
           markers: buildMarkers((i) => () => selectPoi(i), _userLocation),
           polylines: buildPolylines(),
           circles: buildUserCircles(_userLocation),
-          // Web plugin may not draw the blue dot yet; circle + marker cover UX.
-          myLocationEnabled: true,
+          myLocationEnabled: _userLocation != null,
           myLocationButtonEnabled: false,
           zoomControlsEnabled: false,
           mapToolbarEnabled: false,
@@ -353,7 +381,7 @@ class _NavigationPageState extends State<NavigationPage>
             if (kIsWeb && _userLocation != null) {
               await _recenterMapOnUserIfWeb();
             }
-            setState(() => _mapReady = true);
+            if (mounted) setState(() => _mapReady = true);
           },
         ),
         if (!_mapReady)

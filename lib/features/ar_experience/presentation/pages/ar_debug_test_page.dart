@@ -133,9 +133,7 @@ class _ArDebugTestPageState extends State<ArDebugTestPage> {
   }
 
   Future<void> _placeIosSphere() async {
-    final uri = await ArSphereGenerator.generateAndSave(
-      radius: kPoiSphereRadius,
-    );
+    final uri = await ArSphereGenerator.generateAndSave();
     // iOS's makeNodeFromFileSystemGltf applies an internal 0.01 scale to
     // compensate for mm-based models; our GLB uses metres (radius=0.10 m),
     // so we counter-compensate: 0.20 m target ÷ (0.10 m × 0.01) = 200.

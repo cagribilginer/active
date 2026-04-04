@@ -29,16 +29,24 @@ import UIKit
       print("[AppDelegate] AVAudioSession configuration failed: \(error)")
     }
 
+    // [Master Rule §4 — Graceful Failures]
+    // Google Maps MUST be initialised BEFORE GeneratedPluginRegistrant,
+    // otherwise the google_maps_flutter plugin crashes on first use.
     if let key = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
        !key.isEmpty {
       GMSServices.provideAPIKey(key)
+      print("[AppDelegate] GMSServices initialised with API key")
+    } else {
+      print("[AppDelegate] ⚠️ GoogleMapsAPIKey missing from Info.plist — map will not load")
     }
+
     GeneratedPluginRegistrant.register(with: self)
 
-    // Register Geospatial platform-channel plugin
-    if let controller = window?.rootViewController as? FlutterViewController {
-      GeospatialPlugin.register(with: controller.binaryMessenger)
-    }
+    // Register Geospatial platform-channel plugin.
+    // Use the registrar API so registration works regardless of whether
+    // the root FlutterViewController is ready at this point.
+    let registrar = self.registrar(forPlugin: "GeospatialPlugin")!
+    GeospatialPlugin.register(with: registrar.messenger())
 
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }

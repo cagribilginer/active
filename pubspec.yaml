@@ -55,7 +55,6 @@ dependencies:
   hive_flutter: ^1.1.0
 
   # Location & Maps
-  location: ^8.0.1
   google_maps_flutter: ^2.10.0
 
   # Camera & AR

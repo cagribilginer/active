@@ -185,6 +185,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
         horizontalAccuracy: hAcc ?? 0.0,
       );
       _stopScanHintTimer();
+      // Resolve POIs once when confidence first reaches threshold.
+      if (_activePois.isEmpty) {
+        _activePois = _resolveActivePois();
+      }
       _placeGeospatialNodes();
     } else {
       ref.read(geospatialProvider.notifier).setWaitingForAccuracy(
@@ -264,9 +268,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   Future<void> _placeGeospatialNodes() async {
     if (!_isArViewReady || !_arSessionService.canRenderNodes) return;
 
-    // Resolve which POI list to use (static or dynamic fallback).
-    final pois = _resolveActivePois();
-    if (mounted) setState(() => _activePois = pois);
+    // Use already-resolved POI list (populated in _onConfidenceChanged).
+    final pois = _activePois;
 
     // Populate the placed-anchor list in Riverpod for tap resolution.
     final anchors = pois.map((poi) => ArAnchorEntity(

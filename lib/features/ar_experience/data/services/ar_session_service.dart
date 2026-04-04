@@ -186,6 +186,8 @@ class ArSessionService {
   final Map<String, ARNode>    _activeNodes   = {};
   /// node.name (= POI ID) → ARAnchor reference (used for cleanup only).
   final Map<String, ARAnchor>  _activeAnchors = {};
+  /// Cached sphere GLB URI — generated once, reused for all nodes.
+  String? _cachedSphereUri;
 
   // ── Device location (updated from ARLocationManager) ──────────────────────
   double? _deviceLat;
@@ -309,10 +311,18 @@ class ArSessionService {
       handleRotation:    false,
     );
 
+    // [Master Rule §4 — Graceful Failures / LateInitializationError]
+    // The plugin declares onPlaneOrPointTap as `late` — accessing it
+    // before assignment (even for a null-check) throws. Assign a safe
+    // no-op BEFORE any native callback can fire.
+    _sessionManager!.onPlaneOrPointTap = (hits) {
+      debugPrint('[AR] Plane/point tap (${hits.length} hits) — ignored');
+    };
+
     _objectManager!.onInitialize();
     _objectManager!.onNodeTap = (tappedNames) {
+      // Guard against closed stream (e.g. after pause/dispose).
       if (tappedNames.isEmpty || _nodeTapController.isClosed) return;
-      // Node name is set to the exact POI ID — emit as-is.
       _nodeTapController.add(tappedNames.first);
     };
 
@@ -533,10 +543,8 @@ class ArSessionService {
     // always covers a reasonable solid angle.
     final double scale = _scaleForDistance(distance);
 
-    // Step 3: Generate sphere GLB and create ARNode.
-    final sphereUri = await ArSphereGenerator.generateAndSave(
-      radius: kPoiSphereRadius,
-    );
+    // Step 3: Reuse cached sphere GLB and create ARNode.
+    final sphereUri = await _ensureSphereGenerated();
 
     final node = ARNode(
       type:     NodeType.fileSystemAppFolderGLTF2,
@@ -558,6 +566,16 @@ class ArSessionService {
       return poiId;
     }
     return null;
+  }
+
+  // ── Sphere GLB cache ──────────────────────────────────────────────────────
+
+  Future<String> _ensureSphereGenerated() async {
+    if (_cachedSphereUri != null) return _cachedSphereUri!;
+    _cachedSphereUri = await ArSphereGenerator.generateAndSave(
+      radius: kPoiSphereRadius,
+    );
+    return _cachedSphereUri!;
   }
 
   // ── Giant mode ────────────────────────────────────────────────────────────
@@ -593,9 +611,7 @@ class ArSessionService {
     final scale    = _giantModeActive ? 10.0 : 3.0;
     final position = vector.Vector3(0.0, 0.0, -distanceAhead);
 
-    final sphereUri = await ArSphereGenerator.generateAndSave(
-      radius: kPoiSphereRadius,
-    );
+    final sphereUri = await _ensureSphereGenerated();
     final node = ARNode(
       type:     NodeType.fileSystemAppFolderGLTF2,
       uri:      sphereUri,
@@ -721,6 +737,37 @@ class ArSessionService {
 
     _latestDebugData = debug;
     _debugDataController.add(debug);
+  }
+
+  // ── Pause / Resume ─────────────────────────────────────────────────────────
+
+  /// Releases the AR camera and timers without closing streams.
+  /// The singleton stays alive and can accept a new [onArViewCreated] call.
+  Future<void> pause() async {
+    _debugTimer?.cancel();
+    _accuracyPollTimer?.cancel();
+    _giantModeTimer?.cancel();
+
+    for (final node in _activeNodes.values) {
+      await _objectManager?.removeNode(node);
+    }
+    for (final anchor in _activeAnchors.values) {
+      _anchorManager?.removeAnchor(anchor);
+    }
+
+    _activeNodes.clear();
+    _activeAnchors.clear();
+    _activeNodePositions.clear();
+
+    _sessionManager?.dispose();
+    _sessionManager  = null;
+    _objectManager   = null;
+    _anchorManager   = null;
+    _isInitialized   = false;
+    _trackingState   = 'notAvailable';
+    _confidence      = GeospatialConfidence.none;
+    _cachedSphereUri = null;
+    debugPrint('[AR] Session paused — camera released');
   }
 
   // ── Dispose ───────────────────────────────────────────────────────────────
