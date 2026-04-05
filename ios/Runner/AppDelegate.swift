@@ -29,24 +29,43 @@ import UIKit
       print("[AppDelegate] AVAudioSession configuration failed: \(error)")
     }
 
-    // [Master Rule §4 — Graceful Failures]
-    // Google Maps MUST be initialised BEFORE GeneratedPluginRegistrant,
-    // otherwise the google_maps_flutter plugin crashes on first use.
+    // ── Google Maps — must run BEFORE GeneratedPluginRegistrant ─────────────
+    // google_maps_flutter crashes at first use if GMSServices is not primed.
     if let key = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
        !key.isEmpty {
       GMSServices.provideAPIKey(key)
-      print("[AppDelegate] GMSServices initialised with API key")
+      print("[AppDelegate] ✅ GMSServices initialised (len=\(key.count))")
     } else {
       print("[AppDelegate] ⚠️ GoogleMapsAPIKey missing from Info.plist — map will not load")
     }
 
+    // ── ARCore Geospatial API key — pre-flight check ──────────────────────
+    // The key is injected via the AR_GEOSPATIAL_API_KEY xcconfig variable into
+    // Info.plist as "ARCoreAPIKey".  If the key is absent or empty the GARSession
+    // will fail silently and Google Cloud usage will stay at 0.
+    // This check fires at launch so problems are visible before any AR screen opens.
+    //
+    // IMPORTANT: The key must be restricted to bundle ID com.ku.activeapp in
+    // Google Cloud Console → Credentials.  Any other restriction (HTTP referrer,
+    // IP address) will make GARSession reject every frame silently.
+    if let arKey = Bundle.main.object(forInfoDictionaryKey: "ARCoreAPIKey") as? String,
+       !arKey.isEmpty {
+      print("[AppDelegate] ✅ ARCoreAPIKey present (len=\(arKey.count)) — GARSession will use com.ku.activeapp restriction")
+    } else {
+      print("[AppDelegate] ❌ ARCoreAPIKey missing or empty — GARSession WILL FAIL, Geospatial API usage will stay at 0")
+      print("[AppDelegate]    Check: Configs/Debug.xcconfig and Release.xcconfig contain AR_GEOSPATIAL_API_KEY")
+    }
+
     GeneratedPluginRegistrant.register(with: self)
 
-    // Register Geospatial platform-channel plugin.
-    // Use the registrar API so registration works regardless of whether
+    // ── Geospatial platform-channel plugin ───────────────────────────────
+    // Registered via the registrar API so it works regardless of whether
     // the root FlutterViewController is ready at this point.
+    // Channel name must match Flutter side: "com.ku.activeapp/ar_geospatial"
     let registrar = self.registrar(forPlugin: "GeospatialPlugin")!
     GeospatialPlugin.register(with: registrar.messenger())
+
+    print("[AppDelegate] ✅ GeospatialPlugin registered on channel com.ku.activeapp/ar_geospatial")
 
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }

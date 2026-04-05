@@ -37,16 +37,30 @@ class PoiData {
   });
 }
 
-/// Returns 2 real-world POIs in downtown San Francisco.
+/// Returns real-world POIs including Mutlu Mini Market (Istanbul) and two
+/// San Francisco storefronts used for development/testing.
 ///
-/// Coordinates are precise GPS locations of storefronts on Market Street.
-/// The terrain-relative altitude offsets (+2.5 m and +2.0 m) place the
-/// spheres at eye-level (roughly storefront display windows / entrances).
+/// When the device is in Istanbul, the San Francisco POIs are automatically
+/// skipped by the 500 m distance guard in [ArSessionService.placeGeospatialNode].
+/// When the device is in San Francisco the Istanbul POI is skipped the same way.
 ///
-/// WGS84 altitudes are approximate for downtown SF (used only as fallback;
-/// native plugins will snap to actual terrain when altitudeAboveTerrain > 0).
-///   MSL ≈ 5–10 m, EGM2008 geoid ≈ −28 m → WGS84 ≈ −20 m baseline.
+/// WGS84 altitudes: Istanbul ground ≈ 38–40 m MSL, EGM2008 geoid ≈ +35 m
+/// → WGS84 ellipsoidal ≈ 3–5 m.  SF ground ≈ 5–10 m MSL, geoid ≈ −28 m
+/// → WGS84 ≈ −20 m baseline.
 List<PoiData> fetchMockPOIs() => const [
+      // ── Istanbul ──────────────────────────────────────────────────────────
+      PoiData(
+        id:   'poi_mutlu_mini_market',
+        name: 'Mutlu Mini Market',
+        latitude:  41.08467562554491,
+        longitude: 29.00239606279868,
+        altitude:  3.5,
+        altitudeAboveTerrain: 1.5,
+        description:
+            'Mutlu Mini Market — neighbourhood grocery and convenience store '
+            'in the Beykoz district of Istanbul.',
+      ),
+      // ── San Francisco (dev / testing) ─────────────────────────────────────
       PoiData(
         id: 'poi_nintendo_sf',
         name: 'Nintendo San Francisco',

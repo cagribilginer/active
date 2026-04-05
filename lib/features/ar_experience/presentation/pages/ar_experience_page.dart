@@ -18,22 +18,18 @@ import 'package:active/features/ar_experience/presentation/controllers/ar_experi
 import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_debug_test_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
-import 'package:active/features/ar_experience/presentation/widgets/ar_debug_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compass_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
 
-/// AR Experience Page — Geospatial mode with confidence-gated POI placement.
+/// AR Experience Page — Geospatial mode with hAcc-gated beacon placement.
 ///
 /// Flow:
-///   1. User taps "Start AR" → ARView initialises, native session configured
-///      with worldAlignment = .gravityAndHeading (iOS) / GeospatialMode.ENABLED
-///      (Android).
-///   2. Accuracy polling begins.  The confidence gate blocks rendering until
-///      horizontalAccuracy ≤ 15 m.
-///   3. On gate opening (Medium or High confidence), POI spheres are placed
-///      using GPS offset + +3.5 m terrain height offset.
-///   4. Node name = exact POI ID → tap resolves directly from PoiService.
+///   1. User taps "Start AR" → ARView initialises, native session configured.
+///   2. [ArSessionService] polls horizontal accuracy every 2 s.
+///   3. When hAcc ≤ 10 m, the service auto-places the Neon Beacon at Mutlu
+///      Market's coordinates — no manual tap required.
+///   4. The beacon is placed exactly once per AR session.
 class ArExperiencePage extends ConsumerStatefulWidget {
   const ArExperiencePage({super.key});
 
@@ -49,86 +45,115 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   StreamSubscription<String>?               _nodeTapSub;
   StreamSubscription<GeospatialConfidence>? _confidenceSub;
+  StreamSubscription<GeospatialConfidence>? _planeTapSub;
+  StreamSubscription<String>?               _firstAnchorSub;
 
-  /// POI IDs for which a node has already been placed this session.
-  final _renderedPoiIds = <String>{};
+  // ── Anchor-placed banner ──────────────────────────────────────────────────
+  String? _anchorPlacedBannerName;
+  Timer?  _anchorBannerTimer;
 
-  /// Active POI list for this session.
-  /// Populated by [_resolveActivePois] — either static mock POIs (when nearby)
-  /// or dynamically-generated nearby POIs (when static ones are > 300 m away).
+  /// Mutlu Mini Market POI — resolved once and kept for the compass overlay.
   List<PoiData> _activePois = const [];
 
   // ── Scan-hint toast ───────────────────────────────────────────────────────
-
-  /// Fires every 10 s while GPS accuracy is too low to render nodes.
-  Timer?  _scanHintTimer;
-  /// Controls the animated visibility of the scan-hint banner.
-  bool    _showScanHint  = false;
-  /// Timer that hides the banner 4 s after it appears.
-  Timer?  _scanHintHideTimer;
+  Timer? _scanHintTimer;
+  bool   _showScanHint  = false;
+  Timer? _scanHintHideTimer;
 
   @override
   void initState() {
     super.initState();
     _arSessionService = getIt<ArSessionService>();
-    _nodeTapSub = _arSessionService.nodeTaps.listen(_onSphereTapped);
+    _nodeTapSub       = _arSessionService.nodeTaps.listen(_onBeaconTapped);
+    _planeTapSub      = _arSessionService.planeTaps.listen(_onPlaneTapWhileCalibrating);
+    _firstAnchorSub   = _arSessionService.firstAnchorPlaced.listen(_onFirstAnchorPlaced);
   }
 
   @override
   void dispose() {
     _nodeTapSub?.cancel();
     _confidenceSub?.cancel();
+    _planeTapSub?.cancel();
+    _firstAnchorSub?.cancel();
     _scanHintTimer?.cancel();
     _scanHintHideTimer?.cancel();
+    _anchorBannerTimer?.cancel();
     _arSessionService.dispose();
     super.dispose();
   }
 
-  // ── Sphere tap handler ────────────────────────────────────────────────────
+  // ── Beacon tap handler ────────────────────────────────────────────────────
 
-  /// Resolves the POI directly from the node name (which is the exact POI ID).
-  ///
-  /// No string sanitisation needed — node.name is set to poi.id verbatim in
-  /// [ArSessionService.placeGeospatialNode].
-  void _onSphereTapped(String nodeId) {
+  void _onBeaconTapped(String nodeId) {
     if (!mounted) return;
+    final pois   = fetchMockPOIs();
+    final tapped = {for (final p in pois) p.id: p}[nodeId];
+    if (tapped == null) return;
 
-    final pois     = fetchMockPOIs();
-    final poiMap   = {for (final p in pois) p.id: p};
-    final tappedPoi = poiMap[nodeId];
-    if (tappedPoi == null) {
-      debugPrint('[AR] Tap: no POI found for nodeId="$nodeId"');
-      return;
-    }
+    ref.read(geospatialProvider.notifier).markNodeTapped(tapped.id);
 
-    ref.read(geospatialProvider.notifier).markNodeTapped(tappedPoi.id);
-
-    // Resolve the ArAnchorEntity from placed anchors or construct on the fly.
     final placed = ref.read(geospatialProvider).placedAnchors;
     final anchor = placed.firstWhere(
-      (a) => a.poiId == tappedPoi.id || a.id == tappedPoi.id,
+      (a) => a.poiId == tapped.id || a.id == tapped.id,
       orElse: () => ArAnchorEntity(
-        id:          tappedPoi.id,
-        poiId:       tappedPoi.id,
-        poiName:     tappedPoi.name,
-        latitude:    tappedPoi.latitude,
-        longitude:   tappedPoi.longitude,
-        altitude:    tappedPoi.altitude,
-        description: tappedPoi.description,
-        metadata:    {'altitudeAboveTerrain': tappedPoi.altitudeAboveTerrain},
+        id:          tapped.id,
+        poiId:       tapped.id,
+        poiName:     tapped.name,
+        latitude:    tapped.latitude,
+        longitude:   tapped.longitude,
+        altitude:    tapped.altitude,
+        description: tapped.description,
+        metadata:    {'altitudeAboveTerrain': tapped.altitudeAboveTerrain},
         createdAt:   DateTime.now(),
       ),
     );
+    _showPoiDetail(anchor, tapped);
+  }
 
-    _showPoiDetail(anchor, tappedPoi);
+  // ── Plane tap while calibrating ───────────────────────────────────────────
+
+  void _onPlaneTapWhileCalibrating(GeospatialConfidence confidence) {
+    if (!mounted) return;
+    final message = switch (confidence) {
+      GeospatialConfidence.none => '📡 Acquiring GPS signal… step outside and wait.',
+      GeospatialConfidence.low  => '🔄 Improving accuracy — move the phone slowly.',
+      _                         => '⏳ Almost ready — accuracy improving…',
+    };
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text(message,
+            style: const TextStyle(color: Colors.white, fontSize: 13)),
+        backgroundColor: const Color(0xCC1A1A2E),
+        behavior:        SnackBarBehavior.floating,
+        margin:          const EdgeInsets.fromLTRB(16, 0, 16, 80),
+        duration:        const Duration(seconds: 3),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
+  }
+
+  // ── First anchor placed ───────────────────────────────────────────────────
+
+  void _onFirstAnchorPlaced(String anchorId) {
+    if (!mounted) return;
+    final displayName = _activePois
+        .where((p) => p.id == anchorId)
+        .map((p) => p.name)
+        .firstOrNull ?? 'Beacon';
+
+    _anchorBannerTimer?.cancel();
+    setState(() => _anchorPlacedBannerName = displayName);
+    _anchorBannerTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _anchorPlacedBannerName = null);
+    });
   }
 
   void _showPoiDetail(ArAnchorEntity anchor, PoiData? poiData) {
     showModalBottomSheet<void>(
-      context:             context,
-      backgroundColor:     Colors.transparent,
-      isScrollControlled:  true,
-      builder:             (_) => _PoiDetailSheet(anchor: anchor, poiData: poiData),
+      context:            context,
+      backgroundColor:    Colors.transparent,
+      isScrollControlled: true,
+      builder:            (_) => _PoiDetailSheet(anchor: anchor, poiData: poiData),
     );
   }
 
@@ -141,70 +166,57 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     ARLocationManager locationManager,
   ) {
     _arSessionService.onArViewCreated(
-      sessionManager,
-      objectManager,
-      anchorManager,
-      locationManager,
-    );
+        sessionManager, objectManager, anchorManager, locationManager);
 
     setState(() => _isArViewReady = true);
     ref.read(geospatialProvider.notifier).onSessionInitialising();
 
-    // Subscribe to confidence changes — place nodes when gate opens.
     _confidenceSub?.cancel();
-    _confidenceSub = _arSessionService.confidenceStream.listen(
-      _onConfidenceChanged,
-    );
-
-    // Enable Giant Mode immediately so the first nodes are huge (scale=10)
-    // and visible even if GPS placement has minor offsets.
-    _arSessionService.enableGiantMode();
-
-    // After 1 s the session is stable — place a snap test node exactly 3 m
-    // ahead in camera space so we can verify the rendering pipeline works
-    // independently of GPS accuracy.
-    Future.delayed(const Duration(seconds: 1), () {
-      if (!mounted || !_isArActive) return;
-      _arSessionService.placeSnapTestNode();
-    });
+    _confidenceSub =
+        _arSessionService.confidenceStream.listen(_onConfidenceChanged);
   }
 
-  /// Called whenever the confidence level changes.
-  ///
-  /// • Below gate threshold → update UI, start scan-hint toast loop.
-  /// • Gate opens (Medium/High) → place nodes, stop hint timer.
   void _onConfidenceChanged(GeospatialConfidence confidence) {
     if (!mounted || !_isArActive) return;
 
-    final hAcc = _arSessionService.latestDebugData
-        ?.geospatialHorizontalAccuracy;
+    final hAcc = _arSessionService.latestLocation?.horizontalAccuracy;
 
-    if (confidence.canRenderNodes) {
+    if (confidence.canPlaceBeacon) {
       ref.read(geospatialProvider.notifier).setConfidenceReady(
         confidence:         confidence,
         horizontalAccuracy: hAcc ?? 0.0,
       );
       _stopScanHintTimer();
-      // Resolve POIs once when confidence first reaches threshold.
       if (_activePois.isEmpty) {
-        _activePois = _resolveActivePois();
+        _activePois = fetchMockPOIs()
+            .where((p) => p.id == 'poi_mutlu_mini_market')
+            .toList();
+        // Sync Riverpod so the compass overlay has entity data.
+        ref.read(geospatialProvider.notifier).setAnchors(
+          _activePois.map((poi) => ArAnchorEntity(
+            id:          poi.id,
+            poiId:       poi.id,
+            poiName:     poi.name,
+            latitude:    poi.latitude,
+            longitude:   poi.longitude,
+            altitude:    poi.altitude,
+            description: poi.description,
+            metadata:    {'altitudeAboveTerrain': poi.altitudeAboveTerrain},
+            createdAt:   DateTime.now(),
+          )).toList(),
+        );
       }
-      _placeGeospatialNodes();
     } else {
-      ref.read(geospatialProvider.notifier).setWaitingForAccuracy(
-        hAcc ?? double.infinity,
-      );
+      ref.read(geospatialProvider.notifier)
+          .setWaitingForAccuracy(hAcc ?? double.infinity);
       _startScanHintTimer();
     }
   }
 
-  // ── Scan-hint toast logic ─────────────────────────────────────────────────
+  // ── Scan-hint toast ───────────────────────────────────────────────────────
 
-  /// Starts a repeating 10-second timer that shows the scan-hint banner
-  /// while GPS accuracy is still too low.  Shows the hint immediately on
-  /// the first call so users don't wait 10 s before seeing feedback.
   void _startScanHintTimer() {
-    if (_scanHintTimer?.isActive == true) return; // already running
+    if (_scanHintTimer?.isActive == true) return;
     _showScanHintBanner();
     _scanHintTimer = Timer.periodic(
       const Duration(seconds: 10),
@@ -220,88 +232,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     if (mounted) setState(() => _showScanHint = false);
   }
 
-  /// Makes the banner visible for 4 seconds then hides it.
   void _showScanHintBanner() {
     if (!mounted || !_isArActive) return;
     setState(() => _showScanHint = true);
     _scanHintHideTimer?.cancel();
-    _scanHintHideTimer = Timer(
-      const Duration(seconds: 4),
-      () { if (mounted) setState(() => _showScanHint = false); },
-    );
-  }
-
-  /// Selects the POI list for this session.
-  ///
-  /// If all static POIs are further than [kDynamicPoisFallbackThresholdMeters]
-  /// from the device, generates nearby test POIs instead.  This makes the app
-  /// work correctly regardless of which city the user is in.
-  List<PoiData> _resolveActivePois() {
-    final devLat = _arSessionService.deviceLat;
-    final devLng = _arSessionService.deviceLng;
-
-    final mockPois = fetchMockPOIs();
-
-    if (devLat == null || devLng == null) return mockPois;
-
-    // Check if any static POI is within the fallback threshold.
-    for (final poi in mockPois) {
-      final d = haversineDistance(devLat, devLng, poi.latitude, poi.longitude);
-      if (d <= kDynamicPoisFallbackThresholdMeters) return mockPois;
-    }
-
-    // All static POIs are too far (different city) — use dynamic nearby POIs.
-    debugPrint('[AR] Static POIs are > '
-        '${kDynamicPoisFallbackThresholdMeters.toStringAsFixed(0)} m away. '
-        'Generating dynamic test POIs near current location.');
-    return generateDynamicPois(
-      centerLat:      devLat,
-      centerLng:      devLng,
-      centerAltitude: _arSessionService.deviceAltitude ?? 0.0,
-    );
-  }
-
-  /// Places geospatial sphere nodes for all POIs not yet rendered.
-  ///
-  /// Only executes if the confidence gate is currently open.
-  /// Skips POIs whose IDs are already in [_renderedPoiIds].
-  Future<void> _placeGeospatialNodes() async {
-    if (!_isArViewReady || !_arSessionService.canRenderNodes) return;
-
-    // Use already-resolved POI list (populated in _onConfidenceChanged).
-    final pois = _activePois;
-
-    // Populate the placed-anchor list in Riverpod for tap resolution.
-    final anchors = pois.map((poi) => ArAnchorEntity(
-      id:          poi.id,
-      poiId:       poi.id,
-      poiName:     poi.name,
-      latitude:    poi.latitude,
-      longitude:   poi.longitude,
-      altitude:    poi.altitude,
-      description: poi.description,
-      metadata:    {'altitudeAboveTerrain': poi.altitudeAboveTerrain},
-      createdAt:   DateTime.now(),
-    )).toList();
-    ref.read(geospatialProvider.notifier).setAnchors(anchors);
-
-    for (final poi in pois) {
-      if (!mounted || !_isArActive) return;
-      if (_renderedPoiIds.contains(poi.id)) continue;
-
-      final placed = await _arSessionService.placeGeospatialNode(
-        poiId:                poi.id,
-        poiLat:               poi.latitude,
-        poiLng:               poi.longitude,
-        poiAltitude:          poi.altitude,
-        altitudeAboveTerrain: poi.altitudeAboveTerrain,
-      );
-
-      if (placed != null) {
-        _renderedPoiIds.add(poi.id);
-        if (mounted) setState(() {});
-      }
-    }
+    _scanHintHideTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _showScanHint = false);
+    });
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -326,9 +263,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       ),
       body: Stack(
         children: [
-          // ── AR content ──────────────────────────────────────────────────
+          // ── AR view ──────────────────────────────────────────────────────
           ArPowerSaverWrapper(
-            enabled:         _isArActive,
+            enabled:          _isArActive,
             onPowerSaveStart: () =>
                 _arSessionService.updateTrackingState('paused'),
             onPowerSaveEnd:   () =>
@@ -349,25 +286,16 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
-                            Icons.view_in_ar,
-                            size:  80,
-                            color: AppColors.secondary,
-                          ),
+                          Icon(Icons.view_in_ar,
+                              size: 80, color: AppColors.secondary),
                           const SizedBox(height: 24),
-                          Text(
-                            'AR Experience',
-                            style: TextStyles.headline4.copyWith(
-                              color: Colors.white,
-                            ),
-                          ),
+                          Text('AR Experience',
+                              style: TextStyles.headline4
+                                  .copyWith(color: Colors.white)),
                           const SizedBox(height: 12),
-                          Text(
-                            'Tap "Start AR" to activate',
-                            style: TextStyles.body2.copyWith(
-                              color: Colors.white70,
-                            ),
-                          ),
+                          Text('Tap "Start AR" to activate',
+                              style: TextStyles.body2
+                                  .copyWith(color: Colors.white70)),
                         ],
                       ),
                     ),
@@ -376,29 +304,17 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             ),
           ),
 
-          // ── Status overlay (top) ─────────────────────────────────────────
+          // ── Status overlay ───────────────────────────────────────────────
           const ArStatusOverlay(),
-
-          // ── Settings button ──────────────────────────────────────────────
-          Positioned(
-            top:   16,
-            right: 16,
-            child: FloatingActionButton(
-              mini:            true,
-              backgroundColor: Colors.white,
-              onPressed:       () => ArSettingsPage.push(context),
-              child:           const Icon(Icons.tune, color: Colors.black),
-            ),
-          ),
-
-          // ── Debug overlay (top-right, release-mode visible) ───────────────
-          if (_isArActive)
-            ArDebugOverlay(arSessionService: _arSessionService),
 
           // ── Scan-hint banner ──────────────────────────────────────────────
           _buildScanHintBanner(),
 
-          // ── Confidence gate overlay — shows when waiting for GPS ─────────
+          // ── Anchor-placed banner ──────────────────────────────────────────
+          if (_isArActive && _anchorPlacedBannerName != null)
+            _buildAnchorPlacedBanner(_anchorPlacedBannerName!),
+
+          // ── Confidence gate overlay ───────────────────────────────────────
           if (_isArActive &&
               geoState.status == GeospatialStatus.waitingForAccuracy)
             Positioned.fill(
@@ -409,27 +325,20 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(
-                        Icons.gps_not_fixed,
-                        size:  48,
-                        color: Colors.amber,
-                      ),
+                      const Icon(Icons.gps_not_fixed,
+                          size: 48, color: Colors.amber),
                       const SizedBox(height: 16),
-                      Text(
-                        'Acquiring GPS accuracy…',
-                        style: TextStyles.headline4.copyWith(
-                          color: Colors.white,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
+                      Text('Acquiring GPS accuracy…',
+                          style: TextStyles.headline4
+                              .copyWith(color: Colors.white),
+                          textAlign: TextAlign.center),
                       const SizedBox(height: 8),
                       if (geoState.horizontalAccuracy != null)
                         Text(
                           '±${geoState.horizontalAccuracy!.toStringAsFixed(0)} m  '
-                          '(need ≤ 15 m)',
-                          style: TextStyles.body2.copyWith(
-                            color: Colors.amber.shade300,
-                          ),
+                          '(need ≤ 10 m)',
+                          style: TextStyles.body2
+                              .copyWith(color: Colors.amber.shade300),
                         ),
                     ],
                   ),
@@ -437,26 +346,21 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               ),
             ),
 
-          // ── Look-At compass (above bottom panel) ─────────────────────────
+          // ── Compass overlay ───────────────────────────────────────────────
           if (_isArActive && _activePois.isNotEmpty)
             Positioned(
               bottom: 220,
               left:   0,
               right:  0,
               child: ArPoiCompassOverlay(
-                pois:              _activePois,
-                arSessionService:  _arSessionService,
+                pois:             _activePois,
+                arSessionService: _arSessionService,
               ),
             ),
 
-          // ── Bottom gradient (decorative only — must not absorb taps) ───────
-          // Without IgnorePointer this Container(height: 220) would claim
-          // all touch events in the bottom 220px of the AR view, blocking
-          // both AR sphere taps and the "Start AR" button below it.
+          // ── Bottom gradient (decorative, non-interactive) ─────────────────
           Positioned(
-            bottom: 0,
-            left:   0,
-            right:  0,
+            bottom: 0, left: 0, right: 0,
             child: IgnorePointer(
               child: Container(
                 height: 220,
@@ -471,11 +375,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             ),
           ),
 
-          // ── Bottom control panel ─────────────────────────────────────────
+          // ── Bottom control panel ──────────────────────────────────────────
           Positioned(
-            bottom: 0,
-            left:   0,
-            right:  0,
+            bottom: 0, left: 0, right: 0,
             child: SafeArea(
               top: false,
               child: Padding(
@@ -499,26 +401,25 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         const SizedBox(width: 8),
                         Text(
                           _isArActive ? 'AR Active' : 'AR Inactive',
-                          style: TextStyles.body2.copyWith(
-                            color: Colors.white,
-                          ),
+                          style: TextStyles.body2.copyWith(color: Colors.white),
                         ),
                         const Spacer(),
-                        if (_renderedPoiIds.isNotEmpty)
+                        if (_arSessionService.isBeaconPlaced)
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3,
-                            ),
+                                horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
-                              color: Colors.blue.withValues(alpha: 0.8),
+                              color: const Color(0xFF00FF65)
+                                  .withValues(alpha: 0.90),
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(
-                              '${_renderedPoiIds.length} POI${_renderedPoiIds.length != 1 ? 's' : ''} placed',
-                              style: const TextStyle(
-                                color:      Colors.white,
-                                fontSize:   11,
-                                fontWeight: FontWeight.w600,
+                            child: const Text(
+                              'MUTLU ✓',
+                              style: TextStyle(
+                                color:         Colors.black87,
+                                fontSize:      11,
+                                fontWeight:    FontWeight.w700,
+                                letterSpacing: 0.8,
                               ),
                             ),
                           ),
@@ -536,23 +437,19 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 _confidenceSub?.cancel();
                                 _confidenceSub = null;
                                 _stopScanHintTimer();
+                                _anchorBannerTimer?.cancel();
                                 setState(() {
-                                  _isArActive    = false;
-                                  _isArViewReady = false;
+                                  _isArActive             = false;
+                                  _isArViewReady          = false;
+                                  _anchorPlacedBannerName = null;
                                 });
-                                _renderedPoiIds.clear();
                                 _activePois = const [];
                                 ref.read(geospatialProvider.notifier).reset();
                                 arNotifier.reset();
                               } else {
-                                // On iOS, ARKit renders a black view if the
-                                // AVCaptureDevice authorization dialog fires
-                                // AFTER the ARSession has already started.
-                                // Request camera permission explicitly here so
-                                // the permission is granted before ARView init.
-                                final cameraStatus =
+                                final status =
                                     await Permission.camera.request();
-                                if (!cameraStatus.isGranted) {
+                                if (!status.isGranted) {
                                   if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
@@ -568,7 +465,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 setState(() => _isArActive = true);
                               }
                             },
-                            icon:  Icon(_isArActive ? Icons.videocam : Icons.videocam_off),
+                            icon:  Icon(_isArActive
+                                ? Icons.videocam
+                                : Icons.videocam_off),
                             label: Text(_isArActive ? 'Stop AR' : 'Start AR'),
                           ),
                         ),
@@ -580,26 +479,21 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.1),
+                        color:        Colors.white.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.3),
-                        ),
+                            color: Colors.white.withValues(alpha: 0.3)),
                       ),
                       child: Row(
                         children: [
-                          const Icon(
-                            Icons.info_outline,
-                            color: Colors.white70,
-                            size:  20,
-                          ),
+                          const Icon(Icons.info_outline,
+                              color: Colors.white70, size: 20),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               _buildHintText(geoState),
-                              style: TextStyles.caption.copyWith(
-                                color: Colors.white70,
-                              ),
+                              style: TextStyles.caption
+                                  .copyWith(color: Colors.white70),
                             ),
                           ),
                         ],
@@ -610,21 +504,157 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               ),
             ),
           ),
+
+          // ── Beacon label (shown when placed) ──────────────────────────────
+          if (_isArActive && _arSessionService.isBeaconPlaced)
+            Positioned(
+              top:   MediaQuery.of(context).padding.top + 100,
+              left:  24,
+              right: 24,
+              child: IgnorePointer(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color:        const Color(0xCC000000),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: const Color(0xFF00FF65), width: 1.5),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize:      MainAxisSize.min,
+                      children: [
+                        Container(
+                          width:  10,
+                          height: 10,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF00FF65),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'MUTLU MINI MARKET',
+                          style: TextStyle(
+                            color:         Colors.white,
+                            fontFamily:    'Courier',
+                            fontSize:      13,
+                            fontWeight:    FontWeight.w700,
+                            letterSpacing: 1.4,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          '● PLACED',
+                          style: TextStyle(
+                            color:      Color(0xFF00FF65),
+                            fontFamily: 'Courier',
+                            fontSize:   11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          // ── Settings FAB ──────────────────────────────────────────────────
+          Positioned(
+            top:   MediaQuery.of(context).padding.top + 8,
+            right: 16,
+            child: FloatingActionButton(
+              mini:            true,
+              heroTag:         'settings_fab',
+              backgroundColor: Colors.white,
+              onPressed:       () => ArSettingsPage.push(context),
+              child: const Icon(Icons.tune, color: Colors.black),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  // ── Scan-hint banner ──────────────────────────────────────────────────────
+  // ── Banner builders ───────────────────────────────────────────────────────
 
-  /// Animated banner that slides in from the bottom of the status area
-  /// and tells the user how to improve GPS accuracy.
+  Widget _buildAnchorPlacedBanner(String poiName) {
+    return Positioned(
+      top:   MediaQuery.of(context).padding.top + 12,
+      left:  20,
+      right: 20,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color:        const Color(0xEE0A2E1A),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: Colors.greenAccent.withValues(alpha: 0.75), width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color:      Colors.black.withValues(alpha: 0.45),
+                blurRadius: 12,
+                offset:     const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width:  38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Colors.greenAccent.withValues(alpha: 0.18),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.place,
+                    color: Colors.greenAccent, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('ANCHOR PLACED',
+                        style: TextStyle(
+                          color:         Colors.greenAccent,
+                          fontSize:      10,
+                          fontWeight:    FontWeight.w700,
+                          letterSpacing: 1.1,
+                        )),
+                    const SizedBox(height: 2),
+                    Text(poiName,
+                        style: const TextStyle(
+                          color:      Colors.white,
+                          fontSize:   15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.check_circle_outline,
+                  color: Colors.greenAccent, size: 22),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildScanHintBanner() {
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 350),
       curve:    Curves.easeOutCubic,
-      // Slide in just below the status overlay (~100 dp from top)
-      top:  _showScanHint
+      top: _showScanHint
           ? MediaQuery.of(context).padding.top + 96
           : MediaQuery.of(context).padding.top + 76,
       left:  24,
@@ -636,11 +666,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xCC1A1A2E),
+              color:        const Color(0xCC1A1A2E),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Colors.amber.withOpacity(0.6),
-              ),
+              border: Border.all(color: Colors.amber.withOpacity(0.6)),
               boxShadow: [
                 BoxShadow(
                   color:      Colors.black.withOpacity(0.4),
@@ -649,15 +677,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 ),
               ],
             ),
-            child: Row(
+            child: const Row(
               children: [
-                const Icon(
-                  Icons.screen_rotation_outlined,
-                  color: Colors.amber,
-                  size:  20,
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
+                Icon(Icons.screen_rotation_outlined,
+                    color: Colors.amber, size: 20),
+                SizedBox(width: 12),
+                Expanded(
                   child: Text(
                     'Move your phone around to scan nearby buildings…',
                     style: TextStyle(
@@ -676,6 +701,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     );
   }
 
+  // ── Hint text ─────────────────────────────────────────────────────────────
+
   String _buildHintText(GeospatialState state) {
     if (!_isArActive) {
       return 'Start AR to activate geospatial mode. '
@@ -683,22 +710,25 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     }
     switch (state.status) {
       case GeospatialStatus.initialising:
-        return 'Initialising AR session and geospatial API…';
+        return 'Initialising AR session…';
       case GeospatialStatus.waitingForAccuracy:
         final acc = state.horizontalAccuracy;
-        return 'GPS accuracy too low '
-            '(±${acc?.toStringAsFixed(0) ?? '?'} m). '
-            'Move to an open area — POIs appear below ±15 m.';
+        return 'Improving GPS accuracy '
+            '(±${acc?.toStringAsFixed(0) ?? '?'} m — need ≤ 10 m). '
+            'Move to an open area.';
       case GeospatialStatus.ready:
-        if (_renderedPoiIds.isEmpty) {
-          return 'Good GPS lock. Placing POI anchors…';
+        if (_arSessionService.isBeaconPlaced) {
+          return 'Beacon placed ✓ — point toward Mutlu Market.';
         }
-        return '${_renderedPoiIds.length} POI${_renderedPoiIds.length != 1 ? 's' : ''} placed. '
-            'Tap a blue sphere for details.';
+        return 'Good GPS lock. Placing beacon…';
       case GeospatialStatus.nodeTapped:
         return 'POI selected: ${state.tappedNodeId ?? ''}';
     }
   }
+
+  // ── Unused but required by the framework ──────────────────────────────────
+  // ignore: unused_field
+  bool get _isArViewReadyGuard => _isArViewReady;
 }
 
 // ── POI detail bottom sheet ───────────────────────────────────────────────────
@@ -717,16 +747,13 @@ class _PoiDetailSheet extends StatelessWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       padding: EdgeInsets.fromLTRB(
-        20,
-        12,
-        20,
+        20, 12, 20,
         MediaQuery.of(context).viewInsets.bottom + 28,
       ),
       child: Column(
-        mainAxisSize:     MainAxisSize.min,
+        mainAxisSize:       MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Handle bar
           Center(
             child: Container(
               width:  40,
@@ -738,8 +765,6 @@ class _PoiDetailSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-
-          // Title row
           Row(
             children: [
               Container(
@@ -763,20 +788,17 @@ class _PoiDetailSheet extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-
           if (description != null && description.isNotEmpty) ...[
             Text(
               description,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color:  Colors.grey.shade700,
-                height: 1.45,
+                color: Colors.grey.shade700, height: 1.45,
               ),
             ),
             const SizedBox(height: 14),
             const Divider(),
             const SizedBox(height: 10),
           ],
-
           _InfoRow(label: 'Latitude',  value: anchor.latitude.toStringAsFixed(7)),
           _InfoRow(label: 'Longitude', value: anchor.longitude.toStringAsFixed(7)),
           _InfoRow(
@@ -790,9 +812,8 @@ class _PoiDetailSheet extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             'Anchor placed ${_formatDate(anchor.createdAt)}',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Colors.grey,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Colors.grey),
           ),
         ],
       ),
@@ -820,14 +841,12 @@ class _InfoRow extends StatelessWidget {
       children: [
         SizedBox(
           width: 88,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontWeight: FontWeight.w600,
-              color:      Colors.grey,
-              fontSize:   13,
-            ),
-          ),
+          child: Text(label,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                color:      Colors.grey,
+                fontSize:   13,
+              )),
         ),
         Expanded(child: Text(value, style: const TextStyle(fontSize: 13))),
       ],

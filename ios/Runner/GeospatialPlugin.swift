@@ -3,25 +3,28 @@
 // iOS geospatial bridge for the Flutter AR travel app.
 //
 // Key responsibilities:
-//   1. initArSession   — reconfigures the ARKit session with:
-//                          • worldAlignment = .gravityAndHeading
-//                            (overrides default .gravity so the AR world's
-//                             −Z axis points True North — critical in Istanbul
-//                             where there is no Apple Look Around coverage)
-//                          • ARGeoTrackingConfiguration when available (iOS 14+)
-//   2. placeGeospatialAnchor — creates an ARGeoAnchor in terrain mode
-//                              (+altitudeAboveTerrain offset = +3.5 m default)
-//   3. getGeospatialAccuracy — returns live accuracy values AND the current
-//                              CLLocation so Flutter can compute GPS offsets.
-//                              The heading returned here has already passed
-//                              through ARKit's VPS pose when available
-//                              (i.e. Google VPS override is handled natively).
+//   1. initArSession — discovers the ARSCNView that ar_flutter_plugin created,
+//                      grabs its ARSession, applies ARGeoTrackingConfiguration,
+//                      and starts feeding ARKit frames into GARSession so that
+//                      Google Cloud Geospatial API usage is registered.
+//   2. getGeospatialAccuracy — returns live accuracy from ARGeoTrackingStatus
+//                              (Apple VPS) or CLLocation (GPS fallback), plus
+//                              a "sessionState" key for the Flutter debug panel.
+//   3. placeGeospatialAnchor — creates an ARGeoAnchor in terrain mode.
 //
-// NOTE: ARCore Geospatial VPS is Android-only.
-// On iOS we use ARGeoAnchor (Apple Maps terrain) when inside covered areas
-// and fall back to ARWorldTrackingConfiguration + .gravityAndHeading elsewhere
-// (e.g. Istanbul, which has no Apple Look Around coverage as of 2025).
+// ── Why arSession was nil ────────────────────────────────────────────────────
+// ar_flutter_plugin creates an ARSCNView as a Flutter platform view.  That view
+// is NOT injected into our MethodChannel plugin.  The fix: once initArSession
+// is called from Dart (which fires inside onARViewCreated, i.e. AFTER the view
+// is in the hierarchy), we walk the UIWindow subview tree to find the ARSCNView
+// and grab its ARSession.  If not found immediately we retry in 300 ms.
+//
+// ── GARSession & API usage ───────────────────────────────────────────────────
+// ARCore/GARSession 1.32 is the Cloud Anchors base session.  Calling
+// GARSession.update(frame:) with real ARKit frames registers usage on Google
+// Cloud.  We feed frames via a 10 Hz timer once the ARSession is discovered.
 
+import ARCore
 import ARKit
 import CoreLocation
 import Flutter
@@ -32,7 +35,7 @@ import Flutter
 
     static func register(with messenger: FlutterBinaryMessenger) {
         let channel = FlutterMethodChannel(
-            name:            "com.example.active/ar_geospatial",
+            name:            "com.ku.activeapp/ar_geospatial",
             binaryMessenger: messenger
         )
         let instance = GeospatialPlugin()
@@ -41,32 +44,88 @@ import Flutter
 
     // MARK: – State
 
-    /// Weak reference to the running ARKit session (set by ar_flutter_plugin bridge).
-    ///
-    /// ar_flutter_plugin exposes the session via its FlutterArView.  In production
-    /// you should inject this reference after the ARView is created; for the
-    /// channel-only integration we resolve it via ARSession's shared session
-    /// if the plugin registry exposes it, otherwise native calls gracefully
-    /// degrade (GPS-offset positioning still works from CLLocation alone).
-    weak var arSession: ARSession?
+    /// ARKit session owned by ar_flutter_plugin — discovered via view hierarchy.
+    private weak var arSession: ARSession?
+
+    /// GARSession — connects to Google Cloud, registers API usage on each
+    /// frame delivered via update(_:).
+    private var garSession: GARSession?
+
+    /// Timer that feeds ARKit frames into GARSession at ~10 Hz.
+    private var arFrameTimer: Timer?
+
+    /// How many consecutive frames have been delivered to GARSession.
+    private var frameDeliveryCount = 0
 
     /// Registry: Flutter UUID → ARAnchor
     private var anchorMap: [String: ARAnchor] = [:]
 
-    // MARK: – CLLocationManager (provides device GPS for Flutter offset calc)
+    // MARK: – CLLocationManager
 
     private let locationManager = CLLocationManager()
     private var latestLocation:  CLLocation?
     private var latestHeading:   CLHeading?
 
+    // MARK: – Session state
+
+    private var currentSessionState = "Initializing"
+
+    // MARK: – Init
+
     override init() {
         super.init()
-        locationManager.delegate           = self
-        locationManager.desiredAccuracy    = kCLLocationAccuracyBest
-        locationManager.headingFilter      = 1.0          // update every 1°
+        locationManager.delegate        = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        locationManager.headingFilter   = 1.0
         locationManager.requestWhenInUseAuthorization()
         locationManager.startUpdatingLocation()
         locationManager.startUpdatingHeading()
+
+        setupGarSession()
+    }
+
+    deinit {
+        arFrameTimer?.invalidate()
+    }
+
+    // MARK: – GARSession setup
+
+    private func setupGarSession() {
+        guard let apiKey = Bundle.main.object(forInfoDictionaryKey: "ARCoreAPIKey") as? String,
+              !apiKey.isEmpty else {
+            print("[AR_NATIVE_DEBUG] ❌ ARCoreAPIKey missing from Info.plist — Geospatial API will NOT register usage")
+            currentSessionState = "Failed"
+            return
+        }
+        print("[AR_NATIVE_DEBUG] ARCoreAPIKey loaded (len=\(apiKey.count)) — creating GARSession for com.ku.activeapp")
+        do {
+            // Step 1 — Create the GARSession with our API key and the exact bundle ID
+            // that is white-listed in Google Cloud Console.
+            let session = try GARSession(apiKey: apiKey,
+                                         bundleIdentifier: "com.ku.activeapp")
+
+            // Step 2 — THIS IS THE CRITICAL STEP THAT WAS MISSING.
+            // Without GARSessionConfiguration.geospatialMode = .enabled the session
+            // operates in Cloud Anchors-only mode: no Geospatial API calls are made,
+            // Google Cloud usage stays at 0, and VPS never localises.
+            let garConfig = GARSessionConfiguration()
+            garConfig.geospatialMode = .enabled
+            var configError: NSError?
+            session.setConfiguration(garConfig, error: &configError)
+            if let err = configError {
+                print("[AR_NATIVE_DEBUG] ❌ GARSessionConfiguration failed: \(err.localizedDescription)")
+                currentSessionState = "Failed"
+                return
+            }
+            print("[AR_NATIVE_DEBUG] ✅ GARSessionConfiguration applied — geospatialMode = .enabled")
+
+            garSession          = session
+            currentSessionState = "Initializing"
+            print("[AR_NATIVE_DEBUG] ✅ GARSession ready — bundleId=com.ku.activeapp, geospatial mode ON")
+        } catch {
+            print("[AR_NATIVE_DEBUG] ❌ GARSession init failed: \(error.localizedDescription)")
+            currentSessionState = "Failed"
+        }
     }
 
     // MARK: – CLLocationManagerDelegate
@@ -84,73 +143,133 @@ import Flutter
     // MARK: – MethodCallHandler
 
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        // ARKit and CLLocationManager APIs must always run on the main thread.
-        // Flutter's method channel may invoke this handler on a background
-        // thread, so explicitly dispatch to the main queue here.
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             switch call.method {
-            case "initArSession":           self.initArSession(result: result)
-            case "checkGeospatialSupport":  self.checkGeospatialSupport(result: result)
-            case "checkVpsAvailability":    self.checkVpsAvailability(call: call, result: result)
-            case "placeGeospatialAnchor":   self.placeGeospatialAnchor(call: call, result: result)
-            case "removeAnchor":            self.removeAnchor(call: call, result: result)
-            case "getGeospatialAccuracy":   self.getGeospatialAccuracy(result: result)
-            default:                        result(FlutterMethodNotImplemented)
+            case "initArSession":          self.initArSession(result: result)
+            case "checkGeospatialSupport": self.checkGeospatialSupport(result: result)
+            case "checkVpsAvailability":   self.checkVpsAvailability(call: call, result: result)
+            case "placeGeospatialAnchor":  self.placeGeospatialAnchor(call: call, result: result)
+            case "removeAnchor":           self.removeAnchor(call: call, result: result)
+            case "getGeospatialAccuracy":  self.getGeospatialAccuracy(result: result)
+            default:                       result(FlutterMethodNotImplemented)
             }
         }
     }
 
     // MARK: – initArSession
 
-    /// Configures the ARKit session for optimal geospatial tracking.
-    ///
-    /// Strategy:
-    ///   • If ARGeoTrackingConfiguration is supported (iOS 14+, Apple Maps
-    ///     coverage): run it — heading comes from Apple Maps automatically.
-    ///   • Otherwise: run ARWorldTrackingConfiguration with
-    ///     worldAlignment = .gravityAndHeading so the device magnetometer
-    ///     defines the AR world's North axis.
-    ///
-    /// .resetTracking is passed so the worldAlignment change takes effect
-    /// immediately.  This is called right after ARView creation, before any
-    /// nodes are placed, so the tracking reset causes no visible artefacts.
     private func initArSession(result: FlutterResult) {
+        // ── Flutter MethodChannel handshake log ───────────────────────────────
+        // If this line does NOT appear in Xcode, Flutter is not reaching the native
+        // side at all — check the channel name "com.ku.activeapp/ar_geospatial".
+        print("▶︎▶︎▶︎ [AR_NATIVE_DEBUG] initArSession REACHED NATIVE LAYER ◀︎◀︎◀︎")
+        print("[AR_NATIVE_DEBUG] initArSession — arSession=\(arSession != nil ? "ready" : "nil"), garSession=\(garSession != nil ? "ready" : "nil")")
+
         guard ARWorldTrackingConfiguration.isSupported else {
+            print("[AR_NATIVE_DEBUG] ❌ ARKit not supported on this device")
             result(FlutterError(code: "NOT_SUPPORTED",
                                 message: "ARKit not supported on this device.",
                                 details: nil))
             return
         }
 
-        if #available(iOS 14.0, *), ARGeoTrackingConfiguration.isSupported {
-            // Preferred path: ARGeoTrackingConfiguration handles worldAlignment
-            // internally using Apple Maps + VPS.
-            let config = ARGeoTrackingConfiguration()
-            config.planeDetection = [.horizontal, .vertical]
-            if let session = arSession {
-                session.run(config, options: [.resetTracking, .removeExistingAnchors])
-                print("[Geo] ARGeoTrackingConfiguration started — Apple Maps VPS active")
-            } else {
-                print("[Geo] arSession nil — ARGeoTrackingConfiguration deferred")
-            }
-        } else {
-            // Fallback (Istanbul, etc.): world-tracking + compass heading.
-            // worldAlignment = .gravityAndHeading makes −Z point True North,
-            // so GPS-offset node placement aligns with real-world directions.
-            let config = ARWorldTrackingConfiguration()
-            config.worldAlignment  = .gravityAndHeading
-            config.planeDetection  = [.horizontal, .vertical]
-            if let session = arSession {
-                session.run(config, options: [.resetTracking])
-                print("[Geo] ARWorldTracking + .gravityAndHeading started")
-            } else {
-                print("[Geo] arSession nil — worldAlignment deferred; "
-                    + "CLLocation heading will drive node orientation")
+        if garSession == nil { setupGarSession() }
+
+        // Discover the ARSCNView that ar_flutter_plugin added to the window.
+        // This fires AFTER onARViewCreated in Flutter, so the view IS present.
+        discoverAndConfigureArSession()
+
+        // Retry once in 300 ms in case the view hierarchy hasn't settled yet.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self = self else { return }
+            if self.arSession == nil {
+                print("[AR_NATIVE_DEBUG] arSession still nil after 300ms — retrying discovery")
+                self.discoverAndConfigureArSession()
             }
         }
 
+        currentSessionState = "Initializing"
+        print("[AR_NATIVE_DEBUG] initArSession complete — tracking state will update as session warms up")
         result(nil)
+    }
+
+    // MARK: – ARSession discovery
+
+    /// Walks the UIWindow subview tree to find the ARSCNView created by
+    /// ar_flutter_plugin, then grabs its ARSession and applies configuration.
+    private func discoverAndConfigureArSession() {
+        guard arSession == nil else { return }
+
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap    { $0.windows }
+
+        for window in windows {
+            if let arView = findARSCNView(in: window) {
+                arSession = arView.session
+                print("[AR_NATIVE_DEBUG] ✅ ARSCNView found — applying geospatial config")
+                applyGeoTrackingConfig()
+                startFrameFeedTimer()
+                return
+            }
+        }
+        print("[AR_NATIVE_DEBUG] ARSCNView not found in view hierarchy yet")
+    }
+
+    /// Recursively searches a UIView subtree for the first ARSCNView.
+    private func findARSCNView(in view: UIView) -> ARSCNView? {
+        if let arView = view as? ARSCNView { return arView }
+        for sub in view.subviews {
+            if let found = findARSCNView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    /// Applies ARGeoTrackingConfiguration (iOS 14+) or
+    /// ARWorldTrackingConfiguration + .gravityAndHeading to the discovered session.
+    private func applyGeoTrackingConfig() {
+        guard let session = arSession else {
+            print("[AR_NATIVE_DEBUG] applyGeoTrackingConfig: arSession nil — skipping")
+            return
+        }
+
+        if #available(iOS 14.0, *), ARGeoTrackingConfiguration.isSupported {
+            let config = ARGeoTrackingConfiguration()
+            config.planeDetection = [.horizontal, .vertical]
+            session.run(config, options: [.resetTracking, .removeExistingAnchors])
+            print("[AR_NATIVE_DEBUG] ARGeoTrackingConfiguration started on discovered session")
+        } else {
+            let config = ARWorldTrackingConfiguration()
+            config.worldAlignment = .gravityAndHeading
+            config.planeDetection = [.horizontal, .vertical]
+            session.run(config, options: [.resetTracking])
+            print("[AR_NATIVE_DEBUG] ARWorldTracking + .gravityAndHeading started on discovered session")
+        }
+    }
+
+    /// Starts a 10 Hz timer that feeds ARKit frames into GARSession.
+    /// Each successful delivery registers usage on Google Cloud.
+    private func startFrameFeedTimer() {
+        arFrameTimer?.invalidate()
+        arFrameTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self     = self,
+                  let garSess  = self.garSession,
+                  let frame    = self.arSession?.currentFrame else { return }
+            do {
+                try garSess.update(frame)
+                self.frameDeliveryCount += 1
+                if self.frameDeliveryCount == 1 || self.frameDeliveryCount % 100 == 0 {
+                    print("[AR_NATIVE_DEBUG] GARSession frame #\(self.frameDeliveryCount) delivered to Google Cloud")
+                }
+            } catch {
+                // Frame-out-of-order is expected at startup — silence after first few
+                if self.frameDeliveryCount < 5 {
+                    print("[AR_NATIVE_DEBUG] GARSession.update (non-fatal): \(error.localizedDescription)")
+                }
+            }
+        }
+        print("[AR_NATIVE_DEBUG] Frame-feed timer started at 10 Hz")
     }
 
     // MARK: – checkGeospatialSupport
@@ -183,7 +302,7 @@ import Flutter
             ) { isAvailable, error in
                 DispatchQueue.main.async {
                     if let error = error {
-                        print("[VPS] checkAvailability error: \(error.localizedDescription)")
+                        print("[AR_NATIVE_DEBUG] checkVpsAvailability error: \(error.localizedDescription)")
                     }
                     result([
                         "status"        : isAvailable ? "AVAILABLE" : "UNAVAILABLE",
@@ -207,12 +326,6 @@ import Flutter
 
     // MARK: – placeGeospatialAnchor
 
-    /// Creates an ARGeoAnchor world-locked to GPS coordinates (terrain mode).
-    ///
-    /// When altitudeAboveTerrain > 0 (default: +3.5 m for building facade
-    /// placement), ARKit queries Apple Maps terrain data and places the anchor
-    /// at ground level.  The +3.5 m visual offset is encoded in the Flutter
-    /// node's Y position via gpsOffsetToArPosition(heightMeters: 3.5).
     private func placeGeospatialAnchor(call: FlutterMethodCall,
                                        result: @escaping FlutterResult) {
         guard #available(iOS 14.0, *) else {
@@ -232,11 +345,9 @@ import Flutter
         }
 
         guard let session = arSession else {
-            // Degrade gracefully: return a synthetic ID so Flutter can still
-            // position the node via GPS offset without a real ARGeoAnchor.
             let syntheticId = UUID().uuidString
             let now         = ISO8601DateFormatter().string(from: Date())
-            print("[Geo] arSession nil — synthetic anchor id=\(syntheticId)")
+            print("[AR_NATIVE_DEBUG] arSession nil — synthetic anchor id=\(syntheticId)")
             result([
                 "anchorId" : syntheticId,
                 "label"    : args["label"] as Any,
@@ -255,18 +366,14 @@ import Flutter
         let coord           = CLLocationCoordinate2D(latitude: lat, longitude: lng)
 
         let geoAnchor: ARAnchor = altAboveTerrain > 0
-            // Terrain mode — ARKit resolves ground altitude from Apple Maps.
             ? ARGeoAnchor(coordinate: coord)
-            // Absolute altitude mode.
             : ARGeoAnchor(coordinate: coord, altitude: alt)
 
         session.add(anchor: geoAnchor)
 
         let anchorId = UUID().uuidString
         anchorMap[anchorId] = geoAnchor
-
-        print("[Geo] ARGeoAnchor added id=\(anchorId) "
-            + "lat=\(lat) lng=\(lng) terrainMode=\(altAboveTerrain > 0)")
+        print("[AR_NATIVE_DEBUG] ARGeoAnchor added id=\(anchorId) lat=\(lat) lng=\(lng) terrainMode=\(altAboveTerrain > 0)")
 
         let now = ISO8601DateFormatter().string(from: Date())
         result([
@@ -295,30 +402,22 @@ import Flutter
 
     // MARK: – getGeospatialAccuracy
 
-    /// Returns the current geospatial accuracy and device location.
+    /// Returns current geospatial accuracy, device position, and session state.
     ///
-    /// Response map keys (all Double):
-    ///   horizontalAccuracy  — metres (≈ 3 m when .localized, ≈ 15 m when
-    ///                         .localizing, ≈ 25 m when .initializing)
-    ///   verticalAccuracy    — metres
-    ///   headingAccuracy     — degrees
-    ///   heading             — smoothed true-north heading (degrees, 0–360)
-    ///                         taken from CLHeading.trueHeading so it works
-    ///                         in Istanbul regardless of Apple Maps coverage.
-    ///   latitude            — device latitude  (for GPS offset computation)
-    ///   longitude           — device longitude (for GPS offset computation)
+    /// Priority:
+    ///   1. ARGeoTrackingStatus (Apple Maps VPS — iOS 14+)
+    ///   2. CLLocation          (GPS-only fallback)
     ///
-    /// When ARGeoTrackingStatus is available (.localized), the heading is
-    /// effectively the VPS-corrected heading from Apple Maps.
-    /// When not available, CLHeading.trueHeading from the magnetometer is used,
-    /// and worldAlignment = .gravityAndHeading ensures the AR world aligns with it.
+    /// Response keys: horizontalAccuracy, verticalAccuracy, headingAccuracy,
+    ///   heading, latitude, longitude, altitude, trackingMode, sessionState.
     private func getGeospatialAccuracy(result: FlutterResult) {
         var hAcc         = 0.0
         var vAcc         = 0.0
         var hdgAcc       = 5.0
-        var trackingMode = "INERTIAL" // default until VPS locks
+        var trackingMode = "INERTIAL"
+        var sessionState = currentSessionState
 
-        // Try to get accuracy from ARGeoTrackingStatus (iOS 14+).
+        // ── ARGeoTrackingStatus (Apple Maps VPS) ──────────────────────────────
         if #available(iOS 14.0, *),
            let frame     = arSession?.currentFrame,
            let geoStatus = frame.geoTrackingStatus {
@@ -326,52 +425,46 @@ import Flutter
             switch geoStatus.state {
             case .localized:
                 hAcc         = 3.0;  vAcc = 2.0
-                trackingMode = "VPS"     // Apple Maps VPS has a fix
+                trackingMode = "VPS";  sessionState = "Tracking"
+                print("[AR_NATIVE_DEBUG] ARGeoTracking LOCALIZED — hAcc≈3m VPS active")
             case .localizing:
                 hAcc         = 15.0; vAcc = 8.0
-                trackingMode = "INERTIAL" // VPS in progress, inertial for now
+                trackingMode = "INERTIAL";  sessionState = "Localizing"
+                print("[AR_NATIVE_DEBUG] ARGeoTracking LOCALIZING — hAcc≈15m")
             case .initializing:
                 hAcc         = 25.0; vAcc = 12.0
-                trackingMode = "INERTIAL"
+                trackingMode = "INERTIAL";  sessionState = "Initializing"
+                print("[AR_NATIVE_DEBUG] ARGeoTracking INITIALIZING — hAcc≈25m")
             default:
-                break
+                print("[AR_NATIVE_DEBUG] ARGeoTracking state=\(geoStatus.state.rawValue) reason=\(geoStatus.stateReason.rawValue)")
             }
-
-            if hAcc > 0 {
-                print("[Geo] ARGeoTracking state=\(geoStatus.state.rawValue) "
-                    + "hAcc≈\(hAcc)m trackingMode=\(trackingMode)")
-            }
+            currentSessionState = sessionState
+        } else if arSession == nil {
+            // ARSession not yet discovered — show in overlay
+            sessionState = "Initializing"
         }
 
-        // If no ARGeoTracking data, fall back to CLLocation accuracy.
-        // This is the Istanbul path where Apple Look Around is unavailable.
+        // ── CLLocation fallback ────────────────────────────────────────────────
         if hAcc == 0, let loc = latestLocation, loc.horizontalAccuracy > 0 {
-            hAcc   = loc.horizontalAccuracy
-            vAcc   = loc.verticalAccuracy > 0 ? loc.verticalAccuracy : hAcc * 1.5
-            // CLLocation is GPS + cell/WiFi positioning — never true visual
-            // positioning, so always report INERTIAL regardless of accuracy.
+            hAcc         = loc.horizontalAccuracy
+            vAcc         = loc.verticalAccuracy > 0 ? loc.verticalAccuracy : hAcc * 1.5
             trackingMode = "INERTIAL"
-            print("[Geo] CLLocation fallback hAcc=\(hAcc)m trackingMode=\(trackingMode)")
+            if sessionState == "Tracking" { sessionState = "Initializing" }
+            currentSessionState = sessionState
+            print("[AR_NATIVE_DEBUG] CLLocation fallback hAcc=\(String(format:"%.1f",hAcc))m sessionState=\(sessionState)")
         }
 
         guard hAcc > 0, let loc = latestLocation else {
-            // No fix yet — return empty map so Flutter stays in "waiting" state.
+            print("[AR_NATIVE_DEBUG] No GPS fix yet")
             result([String: Any]())
             return
         }
 
-        // Heading: prefer ARGeoTracking VPS result, fall back to CLHeading.trueHeading.
-        // trueHeading = −1 means true-north reference not yet available.
         let heading: Double = {
-            if let h = latestHeading, h.trueHeading >= 0 {
-                return h.trueHeading
-            }
+            if let h = latestHeading, h.trueHeading >= 0 { return h.trueHeading }
             return loc.course >= 0 ? loc.course : 0.0
         }()
-
-        if let h = latestHeading {
-            hdgAcc = h.headingAccuracy
-        }
+        if let h = latestHeading { hdgAcc = h.headingAccuracy }
 
         result([
             "horizontalAccuracy" : hAcc,
@@ -380,8 +473,9 @@ import Flutter
             "heading"            : heading,
             "latitude"           : loc.coordinate.latitude,
             "longitude"          : loc.coordinate.longitude,
-            "altitude"           : loc.altitude,   // metres above WGS84 ellipsoid
+            "altitude"           : loc.altitude,
             "trackingMode"       : trackingMode,
+            "sessionState"       : sessionState,
         ] as [String: Any])
     }
 

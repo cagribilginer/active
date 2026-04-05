@@ -133,11 +133,10 @@ class _ArDebugTestPageState extends State<ArDebugTestPage> {
   }
 
   Future<void> _placeIosSphere() async {
-    final uri = await ArSphereGenerator.generateAndSave();
-    // iOS's makeNodeFromFileSystemGltf applies an internal 0.01 scale to
-    // compensate for mm-based models; our GLB uses metres (radius=0.10 m),
-    // so we counter-compensate: 0.20 m target ÷ (0.10 m × 0.01) = 200.
-    const iosScale = 200.0;
+    // Use the production beacon GLB — scale 0.3 gives a 0.45 m radius
+    // cylinder 3 m ahead, large enough to see and tap during debug tests.
+    final uri = await ArBeaconGenerator.generateAndSave();
+    const iosScale = 0.3;
     final node = ARNode(
       type: NodeType.fileSystemAppFolderGLTF2,
       uri: uri,

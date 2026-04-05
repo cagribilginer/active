@@ -31,6 +31,13 @@ target 'Runner' do
   use_frameworks!
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+
+  # ARCore/Geospatial subspec — required for GARSessionConfiguration.geospatialMode
+  # and the Geospatial (VPS/Earth) API.  ar_flutter_plugin only pulls in
+  # ARCore/CloudAnchors; without this explicit dep the geospatialMode property
+  # does not exist and the build fails with "no member 'geospatialMode'".
+  # Minimum version that ships the Geospatial API is 1.33.0.
+  pod 'ARCore/Geospatial', '>= 1.33.0'
   target 'RunnerTests' do
     inherit! :search_paths
   end
@@ -41,6 +48,12 @@ post_install do |installer|
     flutter_additional_ios_build_settings(target)
 
     target.build_configurations.each do |config|
+      # Force every pod to honour the project-level minimum deployment target.
+      # Without this, pods that ship their own xcconfig (e.g. SwiftJWT/CryptorRSA)
+      # can override the platform setting and cause "compiling for iOS 11.0 but
+      # module requires iOS 14.5" errors at build time.
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
+
       config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= [
         '$(inherited)',
         'PERMISSION_CAMERA=1',

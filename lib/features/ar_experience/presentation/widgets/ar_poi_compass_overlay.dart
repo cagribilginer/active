@@ -5,7 +5,7 @@
 //
 // Layout: horizontal row of cards, one per POI, placed just above the
 // bottom control panel. Each card shows:
-//   ↖  Test Anchor A   15 m  LEFT  ↑ Look UP
+//   ↖  Mutlu Mini Market   15 m  LEFT  ↑ Look UP
 //
 // The arrow icon rotates to match the relative bearing.
 // The vertical hint ("Look UP" / "Look DOWN") is derived from the node's
@@ -32,7 +32,7 @@ class ArPoiCompassOverlay extends StatefulWidget {
 }
 
 class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
-  StreamSubscription<ArDebugData>? _sub;
+  StreamSubscription<ArLocationUpdate>? _sub;
   double? _heading;
   double? _deviceLat;
   double? _deviceLng;
@@ -41,23 +41,24 @@ class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
   @override
   void initState() {
     super.initState();
-    // Seed from latest snapshot immediately.
-    final snap = widget.arSessionService.latestDebugData;
-    if (snap != null) _applySnapshot(snap);
+    final snap = widget.arSessionService.latestLocation;
+    if (snap != null) _applyUpdate(snap);
     _nodePositions = widget.arSessionService.activeNodePositions;
 
-    _sub = widget.arSessionService.debugDataStream.listen((snap) {
-      if (mounted) setState(() {
-        _applySnapshot(snap);
-        _nodePositions = widget.arSessionService.activeNodePositions;
-      });
+    _sub = widget.arSessionService.locationStream.listen((update) {
+      if (mounted) {
+        setState(() {
+          _applyUpdate(update);
+          _nodePositions = widget.arSessionService.activeNodePositions;
+        });
+      }
     });
   }
 
-  void _applySnapshot(ArDebugData d) {
-    _heading   = d.smoothedHeading;
-    _deviceLat = d.geospatialLatitude;
-    _deviceLng = d.geospatialLongitude;
+  void _applyUpdate(ArLocationUpdate u) {
+    _heading   = u.smoothedHeading;
+    _deviceLat = u.latitude;
+    _deviceLng = u.longitude;
   }
 
   @override
@@ -68,7 +69,6 @@ class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    // Need at least heading + device position to compute directions.
     final heading = _heading;
     final devLat  = _deviceLat;
     final devLng  = _deviceLng;
@@ -122,12 +122,8 @@ class _PoiDirectionCard extends StatelessWidget {
   final double relativeBearing;
 
   /// AR world-space Y of the placed node (null = not yet placed).
-  /// Used to show "Look UP" / "Look DOWN" vertical hint.
   final double? nodeY;
 
-  /// Returns ("Look UP", upIcon) or ("Look DOWN", downIcon) when the placed
-  /// node's Y coordinate is outside the ±0.5 m "eye-level" band.
-  /// Returns null when the node is at eye level or not yet placed.
   (String, IconData)? get _verticalHint {
     final y = nodeY;
     if (y == null) return null;
@@ -153,7 +149,6 @@ class _PoiDirectionCard extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Rotated arrow icon
           Transform.rotate(
             angle: relativeBearing * 3.14159265 / 180.0,
             child: Icon(Icons.navigation, color: color, size: 22),
@@ -177,8 +172,8 @@ class _PoiDirectionCard extends StatelessWidget {
                 Text(
                   '$distText  •  $label',
                   style: TextStyle(
-                    color:    color,
-                    fontSize: 11,
+                    color:      color,
+                    fontSize:   11,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -186,11 +181,7 @@ class _PoiDirectionCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Row(
                     children: [
-                      Icon(
-                        _verticalHint!.$2,
-                        color:    Colors.cyanAccent,
-                        size:     12,
-                      ),
+                      Icon(_verticalHint!.$2, color: Colors.cyanAccent, size: 12),
                       const SizedBox(width: 3),
                       Text(
                         _verticalHint!.$1,
@@ -211,25 +202,15 @@ class _PoiDirectionCard extends StatelessWidget {
     );
   }
 
-  /// Maps a relative bearing to a human-readable direction label + icon + colour.
   (String, IconData, Color) _directionInfo(double rel) {
     final abs = rel.abs();
-    if (abs < 22.5) {
-      return ('AHEAD',        Icons.arrow_upward,    Colors.greenAccent);
-    } else if (rel > 0 && rel < 67.5) {
-      return ('SLIGHT RIGHT', Icons.arrow_upward,    Colors.lightGreen);
-    } else if (rel > 0 && rel < 112.5) {
-      return ('RIGHT',        Icons.arrow_forward,   Colors.amber);
-    } else if (rel > 0 && rel < 157.5) {
-      return ('BEHIND-RIGHT', Icons.arrow_downward,  Colors.orange);
-    } else if (rel < 0 && rel > -67.5) {
-      return ('SLIGHT LEFT',  Icons.arrow_upward,    Colors.lightGreen);
-    } else if (rel < 0 && rel > -112.5) {
-      return ('LEFT',         Icons.arrow_back,      Colors.amber);
-    } else if (rel < 0 && rel > -157.5) {
-      return ('BEHIND-LEFT',  Icons.arrow_downward,  Colors.orange);
-    } else {
-      return ('BEHIND',       Icons.arrow_downward,  Colors.redAccent);
-    }
+    if (abs < 22.5)              return ('AHEAD',        Icons.arrow_upward,   Colors.greenAccent);
+    if (rel > 0 && rel < 67.5)   return ('SLIGHT RIGHT', Icons.arrow_upward,   Colors.lightGreen);
+    if (rel > 0 && rel < 112.5)  return ('RIGHT',        Icons.arrow_forward,  Colors.amber);
+    if (rel > 0 && rel < 157.5)  return ('BEHIND-RIGHT', Icons.arrow_downward, Colors.orange);
+    if (rel < 0 && rel > -67.5)  return ('SLIGHT LEFT',  Icons.arrow_upward,   Colors.lightGreen);
+    if (rel < 0 && rel > -112.5) return ('LEFT',         Icons.arrow_back,     Colors.amber);
+    if (rel < 0 && rel > -157.5) return ('BEHIND-LEFT',  Icons.arrow_downward, Colors.orange);
+    return ('BEHIND', Icons.arrow_downward, Colors.redAccent);
   }
 }

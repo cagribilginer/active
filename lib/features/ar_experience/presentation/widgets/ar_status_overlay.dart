@@ -131,10 +131,9 @@ class _ConfidenceBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (confidence) {
-      GeospatialConfidence.high   => Colors.green,
-      GeospatialConfidence.medium => Colors.lightGreen,
-      GeospatialConfidence.low    => Colors.orange,
-      GeospatialConfidence.none   => Colors.grey,
+      GeospatialConfidence.ready => Colors.green,
+      GeospatialConfidence.low   => Colors.orange,
+      GeospatialConfidence.none  => Colors.grey,
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

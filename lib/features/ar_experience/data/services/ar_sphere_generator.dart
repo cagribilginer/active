@@ -1,9 +1,9 @@
 // lib/features/ar_experience/data/services/ar_sphere_generator.dart
 //
-// Procedurally generates a blue UV-sphere as a valid GLB 2.0 binary at runtime.
-// No external asset file required — the mesh is built entirely in Dart and
-// written to the platform's app-folder directory so ar_flutter_plugin can
-// load it with NodeType.fileSystemAppFolderGLTF2.
+// Procedurally generates the Neon Beacon cylinder as a valid GLB 2.0 binary
+// at runtime.  No external asset file required — the mesh is built in Dart
+// and written to the platform app-folder so ar_flutter_plugin can load it
+// with NodeType.fileSystemAppFolderGLTF2.
 //
 // GLB structure (little-endian):
 //   Header 12 bytes │ JSON chunk (8 + N bytes) │ BIN chunk (8 + M bytes)
@@ -18,145 +18,119 @@ import 'package:flutter/foundation.dart';
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-/// The filename used by [ArSphereGenerator]; also the relative URI passed to
-/// ARNode so ar_flutter_plugin can locate the file.
-const String kSphereGlbFilename = 'ar_blue_sphere.glb';
+/// Filename written by [ArBeaconGenerator]; passed directly to [ARNode.uri].
+const String kBeaconGlbFilename = 'ar_neon_beacon.glb';
 
-/// Generates a procedural blue sphere GLB and exposes helpers for
-/// ar_flutter_plugin integration.
-class ArSphereGenerator {
-  ArSphereGenerator._();
+// ── Neon Beacon ───────────────────────────────────────────────────────────────
+//
+// Vertical open-barrel cylinder (no end-caps) acting as a 10 m landmark pillar.
+//
+// Model-space dimensions (scale 1.0 = real metres):
+//   Radius     : 1.5 m
+//   Half-height: 5.0 m  →  total height 10 m  (from −5 m to +5 m)
+//
+// The pillar is centred at the AR world Y = 0 (camera eye level).
+// At ±5 m it spans ground level to well above a single-storey shop, making
+// it unmissable at 5–30 m range regardless of altitude drift.
+//
+// Material: Electric Cyan, BLEND α = 0.85, doubleSided, max emissive.
 
-  // ── Sphere geometry parameters ─────────────────────────────────────────────
-  static const int    _rings    = 12;    // latitude  divisions (higher = smoother)
-  static const int    _segments = 24;    // longitude divisions
-  static const double _defaultRadius = 0.10; // metres
+/// Generates the vertical Neon Beacon GLB and writes it to disk.
+///
+/// Returns [kBeaconGlbFilename] — the relative URI passed to [ARNode.uri].
+class ArBeaconGenerator {
+  ArBeaconGenerator._();
 
-  // ── Blue PBR material colour ───────────────────────────────────────────────
-  // Maximum-emissive white-blue: cuts through bright daylight and rain.
-  // baseColor is near-white so PBR shading adds a blue tint.
-  // emissiveFactor drives the HDR glow — values > 1 are legal in glTF 2.0
-  // when the KHR_materials_emissive_strength extension is used, but the
-  // 0-1 clamped [0.8, 0.9, 1.0] already saturates most mobile renderers.
-  static const List<double> _baseColor     = [0.20, 0.50, 1.00, 1.0];
-  static const List<double> _emissiveColor = [0.80, 0.90, 1.00]; // near-white blue
-  static const double _metallic  = 0.0;   // remove metallic so emission dominates
-  static const double _roughness = 0.0;   // mirror-smooth = max specular highlight
+  static const int    _segments = 32;   // facets around the circumference
+  static const double _radius   = 1.5;  // metres
+  static const double _halfH    = 5.0;  // metres  (total height = 10 m)
 
-  // ── Entry point ────────────────────────────────────────────────────────────
+  // Electric Cyan — maximum contrast against urban grey / brown / blue sky
+  static const List<double> _base     = [0.0, 0.95, 1.0, 0.85];
+  static const List<double> _emissive = [0.0, 1.0,  1.0];
+  static const double _metallic  = 0.0;
+  static const double _roughness = 0.05;
 
-  /// Writes a blue sphere GLB to the platform app-folder used by
-  /// ar_flutter_plugin's [NodeType.fileSystemAppFolderGLTF2] loader.
-  ///
-  /// Returns the **relative filename** (`ar_blue_sphere.glb`) which is what
-  /// you pass to [ARNode.uri].  The absolute path is also available via
-  /// [getAbsolutePath] if needed.
-  ///
-  /// [radius] is in metres (default 0.10 m = 10 cm).
-  static Future<String> generateAndSave({double radius = _defaultRadius}) async {
-    final bytes = _buildGlb(radius: radius);
+  /// Writes the beacon GLB to the platform app-folder and returns the
+  /// relative filename.  Subsequent calls within the same session reuse the
+  /// cached file if it already exists on disk.
+  static Future<String> generateAndSave() async {
+    final bytes = _buildGlb();
     final dir   = await _appFolderDir();
-    final file  = File('${dir.path}/$kSphereGlbFilename');
+    final file  = File('${dir.path}/$kBeaconGlbFilename');
     await file.writeAsBytes(bytes, flush: true);
-    debugPrint('[AR] Sphere GLB: alphaMode=OPAQUE emissive=[0.80,0.90,1.00] roughness=0.0 (MAX GLOW)');
-    debugPrint('[ArSphereGenerator] Sphere GLB written → ${file.path}');
-    return kSphereGlbFilename; // relative URI for ARNode
+    debugPrint('[ArBeaconGenerator] GLB written → ${file.path}  '
+        '(${(bytes.length / 1024).toStringAsFixed(1)} KB)');
+    return kBeaconGlbFilename;
   }
 
-  /// Returns the absolute path of the generated sphere file (if it exists).
-  static Future<String> getAbsolutePath() async {
-    final dir = await _appFolderDir();
-    return '${dir.path}/$kSphereGlbFilename';
-  }
+  // ── Platform directory ────────────────────────────────────────────────────
 
-  // ── Platform directory ─────────────────────────────────────────────────────
-
-  /// ar_flutter_plugin resolves fileSystemAppFolderGLTF2 URIs against:
-  ///   Android → context.getExternalFilesDir(null)
-  ///   iOS     → FileManager documents directory
   static Future<Directory> _appFolderDir() async {
     if (Platform.isAndroid) {
       final dir = await getExternalStorageDirectory();
       if (dir != null) return dir;
-      return getApplicationDocumentsDirectory();
     }
     return getApplicationDocumentsDirectory();
   }
 
-  // ── GLB builder ────────────────────────────────────────────────────────────
+  // ── GLB builder ───────────────────────────────────────────────────────────
 
-  static Uint8List _buildGlb({required double radius}) {
-    // ── 1. Generate UV-sphere geometry ─────────────────────────────────────
+  static Uint8List _buildGlb() {
+    // ── 1. Barrel geometry ─────────────────────────────────────────────────
     //
-    // Vertex layout: (rings+1) × (segments+1) vertices so each ring seam
-    // has independent UV values (avoids the texture-wrap discontinuity).
-    //
-    // Polar angles: φ ∈ [0, π]  (top → bottom)
-    // Azimuth:      θ ∈ [0, 2π] (around Y-axis)
+    // Two rings (bottom y = −_halfH, top y = +_halfH), each with _segments+1
+    // vertices so the UV seam closes cleanly.  Normals are radially outward.
+    const int seg = _segments;
+    final vertexCount = 2 * (seg + 1);
 
-    final positions = Float32List((_rings + 1) * (_segments + 1) * 3);
-    final normals   = Float32List((_rings + 1) * (_segments + 1) * 3);
-    final uvCoords  = Float32List((_rings + 1) * (_segments + 1) * 2);
+    final positions = Float32List(vertexCount * 3);
+    final normals   = Float32List(vertexCount * 3);
+    final uvCoords  = Float32List(vertexCount * 2);
 
-    int vIdx = 0, uIdx = 0;
-    for (int r = 0; r <= _rings; r++) {
-      final phi    = math.pi * r / _rings;
-      final sinPhi = math.sin(phi);
-      final cosPhi = math.cos(phi);
+    int vi = 0, ui = 0;
+    for (int ring = 0; ring <= 1; ring++) {
+      final y = ring == 0 ? -_halfH : _halfH;
+      final v = ring.toDouble();
+      for (int s = 0; s <= seg; s++) {
+        final theta = 2.0 * math.pi * s / seg;
+        final cosT  = math.cos(theta);
+        final sinT  = math.sin(theta);
 
-      for (int s = 0; s <= _segments; s++) {
-        final theta    = 2.0 * math.pi * s / _segments;
-        final sinTheta = math.sin(theta);
-        final cosTheta = math.cos(theta);
+        positions[vi    ] = _radius * cosT;
+        positions[vi + 1] = y;
+        positions[vi + 2] = _radius * sinT;
 
-        // Normal = unit-sphere surface point
-        final nx = sinPhi * cosTheta;
-        final ny = cosPhi;
-        final nz = sinPhi * sinTheta;
+        normals[vi    ] = cosT;
+        normals[vi + 1] = 0.0;
+        normals[vi + 2] = sinT;
 
-        positions[vIdx    ] = nx * radius;
-        positions[vIdx + 1] = ny * radius;
-        positions[vIdx + 2] = nz * radius;
+        uvCoords[ui    ] = s / seg;
+        uvCoords[ui + 1] = v;
 
-        normals[vIdx    ] = nx;
-        normals[vIdx + 1] = ny;
-        normals[vIdx + 2] = nz;
-
-        uvCoords[uIdx    ] = s / _segments;
-        uvCoords[uIdx + 1] = r / _rings;
-
-        vIdx += 3;
-        uIdx += 2;
+        vi += 3;
+        ui += 2;
       }
     }
 
-    // ── 2. Generate triangle indices (CCW winding) ─────────────────────────
-    final indexCount = _rings * _segments * 6;
+    // ── 2. Triangle indices (CCW winding viewed from outside) ──────────────
+    final indexCount = seg * 6;
     final indices    = Uint16List(indexCount);
-
-    int iIdx = 0;
-    for (int r = 0; r < _rings; r++) {
-      for (int s = 0; s < _segments; s++) {
-        final a = r       * (_segments + 1) + s;
-        final b = (r + 1) * (_segments + 1) + s;
-        final c = b + 1;
-        final d = a + 1;
-        // Triangle 1
-        indices[iIdx++] = a;
-        indices[iIdx++] = b;
-        indices[iIdx++] = c;
-        // Triangle 2
-        indices[iIdx++] = a;
-        indices[iIdx++] = c;
-        indices[iIdx++] = d;
-      }
+    int ii = 0;
+    for (int s = 0; s < seg; s++) {
+      final b0 = s;
+      final b1 = s + 1;
+      final t0 = (seg + 1) + s;
+      final t1 = (seg + 1) + s + 1;
+      indices[ii++] = b0; indices[ii++] = t0; indices[ii++] = b1;
+      indices[ii++] = b1; indices[ii++] = t0; indices[ii++] = t1;
     }
 
-    // ── 3. Pack buffers (all must be 4-byte aligned) ───────────────────────
-    final posBytes  = _padTo4Bytes(positions.buffer.asUint8List());
-    final normBytes = _padTo4Bytes(normals.buffer.asUint8List());
-    final uvBytes   = _padTo4Bytes(uvCoords.buffer.asUint8List());
-    final idxBytes  = _padTo4Bytes(indices.buffer.asUint8List());
+    // ── 3. Pack binary buffer ──────────────────────────────────────────────
+    final posBytes  = _pad4(positions.buffer.asUint8List());
+    final normBytes = _pad4(normals.buffer.asUint8List());
+    final uvBytes   = _pad4(uvCoords.buffer.asUint8List());
+    final idxBytes  = _pad4(indices.buffer.asUint8List());
 
     final binData = Uint8List(
         posBytes.length + normBytes.length + uvBytes.length + idxBytes.length);
@@ -166,148 +140,99 @@ class ArSphereGenerator {
     binData.setRange(off, off += uvBytes.length,   uvBytes);
     binData.setRange(off, off += idxBytes.length,  idxBytes);
 
-    // ── 4. Build glTF JSON descriptor ──────────────────────────────────────
-    final vertexCount = (_rings + 1) * (_segments + 1);
-
+    // ── 4. glTF JSON descriptor ────────────────────────────────────────────
     final jsonMap = <String, dynamic>{
-      'asset'   : {'version': '2.0', 'generator': 'ArSphereGenerator'},
-      'scene'   : 0,
-      'scenes'  : [{'nodes': [0]}],
-      'nodes'   : [{'mesh': 0, 'name': 'POISphere'}],
-      'meshes'  : [
+      'asset'  : {'version': '2.0', 'generator': 'ArBeaconGenerator'},
+      'scene'  : 0,
+      'scenes' : [{'nodes': [0]}],
+      'nodes'  : [{'mesh': 0, 'name': 'NeonBeacon'}],
+      'meshes' : [
         {
-          'name': 'Sphere',
+          'name': 'BeaconCylinder',
           'primitives': [
             {
               'attributes': {
-                'POSITION'   : 0,
-                'NORMAL'     : 1,
-                'TEXCOORD_0' : 2,
+                'POSITION'  : 0,
+                'NORMAL'    : 1,
+                'TEXCOORD_0': 2,
               },
               'indices' : 3,
               'material': 0,
-              'mode'    : 4, // TRIANGLES
+              'mode'    : 4,
             }
           ],
         }
       ],
       'materials': [
         {
-          'name': 'BlueMaterial',
+          'name': 'BeaconMaterial',
           'pbrMetallicRoughness': {
-            'baseColorFactor': _baseColor,
+            'baseColorFactor': _base,
             'metallicFactor' : _metallic,
             'roughnessFactor': _roughness,
           },
-          'alphaMode': 'OPAQUE',
-          'emissiveFactor': _emissiveColor,
-          'doubleSided': false,
+          'alphaMode'    : 'BLEND',
+          'emissiveFactor': _emissive,
+          'doubleSided'  : true,
         }
       ],
       'accessors': [
-        // 0 — POSITION
         {
-          'bufferView'    : 0,
-          'byteOffset'    : 0,
-          'componentType' : 5126, // FLOAT
-          'count'         : vertexCount,
-          'type'          : 'VEC3',
-          'min'           : [-radius, -radius, -radius],
-          'max'           : [ radius,  radius,  radius],
+          'bufferView': 0, 'byteOffset': 0,
+          'componentType': 5126, 'count': vertexCount, 'type': 'VEC3',
+          'min': [-_radius, -_halfH, -_radius],
+          'max': [ _radius,  _halfH,  _radius],
         },
-        // 1 — NORMAL
         {
-          'bufferView'    : 1,
-          'byteOffset'    : 0,
-          'componentType' : 5126,
-          'count'         : vertexCount,
-          'type'          : 'VEC3',
+          'bufferView': 1, 'byteOffset': 0,
+          'componentType': 5126, 'count': vertexCount, 'type': 'VEC3',
         },
-        // 2 — TEXCOORD_0
         {
-          'bufferView'    : 2,
-          'byteOffset'    : 0,
-          'componentType' : 5126,
-          'count'         : vertexCount,
-          'type'          : 'VEC2',
+          'bufferView': 2, 'byteOffset': 0,
+          'componentType': 5126, 'count': vertexCount, 'type': 'VEC2',
         },
-        // 3 — INDICES
         {
-          'bufferView'    : 3,
-          'byteOffset'    : 0,
-          'componentType' : 5123, // UNSIGNED_SHORT
-          'count'         : indexCount,
-          'type'          : 'SCALAR',
+          'bufferView': 3, 'byteOffset': 0,
+          'componentType': 5123, 'count': indexCount, 'type': 'SCALAR',
         },
       ],
       'bufferViews': [
-        // 0 — positions
-        {
-          'buffer'     : 0,
-          'byteOffset' : 0,
-          'byteLength' : posBytes.length,
-          'target'     : 34962, // ARRAY_BUFFER
-        },
-        // 1 — normals
-        {
-          'buffer'     : 0,
-          'byteOffset' : posBytes.length,
-          'byteLength' : normBytes.length,
-          'target'     : 34962,
-        },
-        // 2 — UVs
-        {
-          'buffer'     : 0,
-          'byteOffset' : posBytes.length + normBytes.length,
-          'byteLength' : uvBytes.length,
-          'target'     : 34962,
-        },
-        // 3 — indices
-        {
-          'buffer'     : 0,
-          'byteOffset' : posBytes.length + normBytes.length + uvBytes.length,
-          'byteLength' : idxBytes.length,
-          'target'     : 34963, // ELEMENT_ARRAY_BUFFER
-        },
+        {'buffer': 0, 'byteOffset': 0,                                                   'byteLength': posBytes.length,  'target': 34962},
+        {'buffer': 0, 'byteOffset': posBytes.length,                                     'byteLength': normBytes.length, 'target': 34962},
+        {'buffer': 0, 'byteOffset': posBytes.length + normBytes.length,                  'byteLength': uvBytes.length,   'target': 34962},
+        {'buffer': 0, 'byteOffset': posBytes.length + normBytes.length + uvBytes.length, 'byteLength': idxBytes.length,  'target': 34963},
       ],
       'buffers': [
         {'byteLength': binData.length},
       ],
     };
 
-    // Encode JSON; pad with ASCII spaces (0x20) to 4-byte boundary
-    final jsonBytes    = utf8.encode(jsonEncode(jsonMap));
-    final jsonChunk    = _padTo4Bytes(Uint8List.fromList(jsonBytes), padByte: 0x20);
+    final jsonBytes = utf8.encode(jsonEncode(jsonMap));
+    final jsonChunk = _pad4(Uint8List.fromList(jsonBytes), padByte: 0x20);
 
-    // ── 5. Assemble final GLB binary ───────────────────────────────────────
-    //   12 (header) + 8 (JSON chunk header) + jsonChunk
-    //              + 8 (BIN  chunk header) + binData
+    // ── 5. Assemble GLB binary ─────────────────────────────────────────────
     final totalLen = 12 + 8 + jsonChunk.length + 8 + binData.length;
-    final glb      = ByteData(totalLen);
+    final glb = ByteData(totalLen);
     int p = 0;
 
-    // Header
-    glb.setUint32(p, 0x46546C67, Endian.little); p += 4; // magic "glTF"
-    glb.setUint32(p, 2,          Endian.little); p += 4; // version 2
-    glb.setUint32(p, totalLen,   Endian.little); p += 4; // total file length
+    glb.setUint32(p, 0x46546C67, Endian.little); p += 4;
+    glb.setUint32(p, 2,          Endian.little); p += 4;
+    glb.setUint32(p, totalLen,   Endian.little); p += 4;
 
-    // JSON chunk
     glb.setUint32(p, jsonChunk.length, Endian.little); p += 4;
-    glb.setUint32(p, 0x4E4F534A,       Endian.little); p += 4; // "JSON"
+    glb.setUint32(p, 0x4E4F534A,       Endian.little); p += 4;
     for (final b in jsonChunk) { glb.setUint8(p++, b); }
 
-    // BIN chunk
     glb.setUint32(p, binData.length, Endian.little); p += 4;
-    glb.setUint32(p, 0x004E4942,     Endian.little); p += 4; // "BIN\0"
+    glb.setUint32(p, 0x004E4942,     Endian.little); p += 4;
     for (final b in binData) { glb.setUint8(p++, b); }
 
     return glb.buffer.asUint8List();
   }
 
-  // ── Helpers ────────────────────────────────────────────────────────────────
+  // ── Helper ────────────────────────────────────────────────────────────────
 
-  /// Pads [bytes] with [padByte] (default 0x00) until length is a multiple of 4.
-  static Uint8List _padTo4Bytes(Uint8List bytes, {int padByte = 0x00}) {
+  static Uint8List _pad4(Uint8List bytes, {int padByte = 0x00}) {
     final rem = bytes.length % 4;
     if (rem == 0) return bytes;
     final padding = 4 - rem;
