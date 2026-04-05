@@ -1,0 +1,58 @@
+class PlaceModel {
+  const PlaceModel({
+    required this.placeId,
+    required this.name,
+    required this.lat,
+    required this.lng,
+    required this.rating,
+    required this.userRatingsTotal,
+    required this.openNow,
+    this.distanceKm,
+  });
+
+  final String placeId;
+  final String name;
+  final double lat;
+  final double lng;
+  final double rating;
+  final int userRatingsTotal;
+  final bool openNow;
+
+  /// Distance from the user's location, populated after fetching.
+  final double? distanceKm;
+
+  PlaceModel withDistance(double km) => PlaceModel(
+        placeId: placeId,
+        name: name,
+        lat: lat,
+        lng: lng,
+        rating: rating,
+        userRatingsTotal: userRatingsTotal,
+        openNow: openNow,
+        distanceKm: km,
+      );
+
+  factory PlaceModel.fromJson(Map<String, dynamic> json) {
+    final geometry = json['geometry'] as Map<String, dynamic>?;
+    final location = geometry?['location'] as Map<String, dynamic>?;
+    final openingHours = json['opening_hours'] as Map<String, dynamic>?;
+
+    return PlaceModel(
+      placeId: json['place_id'] as String? ?? '',
+      name: json['name'] as String? ?? 'Unknown',
+      lat: (location?['lat'] as num?)?.toDouble() ?? 0.0,
+      lng: (location?['lng'] as num?)?.toDouble() ?? 0.0,
+      rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
+      userRatingsTotal: (json['user_ratings_total'] as num?)?.toInt() ?? 0,
+      openNow: openingHours?['open_now'] as bool? ?? false,
+    );
+  }
+
+  @override
+  String toString() {
+    final dist =
+        distanceKm != null ? '${distanceKm!.toStringAsFixed(2)} km' : '?';
+    final status = openNow ? 'OPEN' : 'CLOSED';
+    return '$name | ⭐ $rating ($userRatingsTotal) | $status | $dist';
+  }
+}

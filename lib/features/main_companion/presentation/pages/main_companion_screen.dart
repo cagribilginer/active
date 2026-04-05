@@ -18,6 +18,8 @@ import 'package:active/features/main_companion/presentation/pages/main_companion
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
+import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
+import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
@@ -155,6 +157,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _requestCameraAndStartAr();
   }
 
+  Future<void> _openNearbyPlaces() async {
+    // Kick off the fetch, then open the sheet — the sheet reacts to provider state.
+    ref.read(nearbyPlacesProvider.notifier).fetchNearby();
+    if (!mounted) return;
+    await NearbyPlacesSheet.show(context);
+  }
+
   Future<void> _handleSend(String text) async {
     if (text.trim().isEmpty) return;
 
@@ -230,6 +239,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     heroTag: 'open_map',
                     onPressed: _openMapPage,
                     child: const Icon(Icons.map_outlined),
+                  ),
+                  const SizedBox(height: 12),
+                  FloatingActionButton.small(
+                    heroTag: 'nearby_places',
+                    onPressed: _openNearbyPlaces,
+                    child: const Icon(Icons.place_outlined),
                   ),
                   const SizedBox(height: 12),
                   FloatingActionButton(
