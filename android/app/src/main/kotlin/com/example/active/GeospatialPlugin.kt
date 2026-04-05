@@ -58,6 +58,7 @@ class GeospatialPlugin(
             "placeGeospatialAnchor"   -> placeGeospatialAnchor(call, result)
             "removeAnchor"            -> removeAnchor(call, result)
             "getGeospatialAccuracy"   -> getGeospatialAccuracy(result)
+            "getAnchorPose"           -> getAnchorPose(call, result)
             else                      -> result.notImplemented()
         }
     }
@@ -219,15 +220,18 @@ class GeospatialPlugin(
                 return
             }
 
-            val q        = headingToEusQuaternion(heading)
-            val anchorId = UUID.randomUUID().toString()
+            val q          = headingToEusQuaternion(heading)
+            val anchorId   = UUID.randomUUID().toString()
+            // useTerrain: true forces resolveAnchorOnTerrainAsync even when
+            // altitudeAboveTerrain == 0.0 (snaps to pavement exactly).
+            val useTerrain = call.argument<Boolean>("useTerrain") ?: false
 
-            if (altAboveTerrain > 0.0) {
+            if (altAboveTerrain > 0.0 || useTerrain) {
                 // ── Terrain-relative anchor ───────────────────────────────────
                 // resolveAnchorOnTerrainAsync places the anchor at
-                // (altAboveTerrain) metres above the terrain surface, so a value
-                // of 1.5 produces eye-level placement regardless of absolute altitude.
-                Log.d(TAG, "[Geo] Terrain anchor: lat=$lat lng=$lng altAboveTerrain=$altAboveTerrain m")
+                // (altAboveTerrain) metres above the terrain surface.
+                // altAboveTerrain == 0.0 + useTerrain == true snaps to pavement.
+                Log.d(TAG, "[Geo] Terrain anchor: lat=$lat lng=$lng altAboveTerrain=$altAboveTerrain useTerrain=$useTerrain")
 
                 earth.resolveAnchorOnTerrainAsync(
                     lat, lng, altAboveTerrain,
@@ -367,6 +371,47 @@ class GeospatialPlugin(
         )
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    /**
+     * Returns the anchor's current position in ARCore world space.
+     *
+     * Flutter calls this every poll cycle to "dynamically parent" the GLB node
+     * to the terrain anchor — as VPS refines the device position, the anchor's
+     * local-space coordinates shift and the Dart side repositions the ARNode.
+     *
+     * Returns: { trackingState, x, y, z }
+     *   - trackingState: "TRACKING" | "PAUSED" | "STOPPED"
+     *   - x, y, z: anchor.pose.translation (null when not TRACKING)
+     */
+    private fun getAnchorPose(call: MethodCall, result: MethodChannel.Result) {
+        val anchorId = call.argument<String>("anchorId") ?: run {
+            result.error("BAD_ARGS", "anchorId is required", null)
+            return
+        }
+        val anchor = anchorMap[anchorId] ?: run {
+            result.error("NOT_FOUND", "Anchor $anchorId not found", null)
+            return
+        }
+        val state = anchor.trackingState
+        if (state != TrackingState.TRACKING) {
+            Log.d(TAG, "[Geo] getAnchorPose id=$anchorId state=$state (not yet TRACKING)")
+            result.success(mapOf(
+                "trackingState" to state.name,
+                "x" to null, "y" to null, "z" to null,
+            ))
+            return
+        }
+        val t = anchor.pose.translation   // FloatArray [x, y, z]
+        Log.d(TAG, "[Geo] getAnchorPose id=$anchorId x=${t[0]} y=${t[1]} z=${t[2]}")
+        result.success(mapOf(
+            "trackingState" to TrackingState.TRACKING.name,
+            "x" to t[0].toDouble(),
+            "y" to t[1].toDouble(),
+            "z" to t[2].toDouble(),
+        ))
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     fun destroy() {
         anchorMap.values.forEach { it.detach() }
         anchorMap.clear()

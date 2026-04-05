@@ -47,6 +47,10 @@ import Flutter
     /// ARKit session owned by ar_flutter_plugin — discovered via view hierarchy.
     private weak var arSession: ARSession?
 
+    /// The ARSCNView that owns [arSession] — kept so we can configure camera
+    /// properties (zFar, depthTest guard) after the session starts.
+    private weak var arSCNView: ARSCNView?
+
     /// GARSession — connects to Google Cloud, registers API usage on each
     /// frame delivered via update(_:).
     private var garSession: GARSession?
@@ -152,6 +156,7 @@ import Flutter
             case "placeGeospatialAnchor":  self.placeGeospatialAnchor(call: call, result: result)
             case "removeAnchor":           self.removeAnchor(call: call, result: result)
             case "getGeospatialAccuracy":  self.getGeospatialAccuracy(result: result)
+            case "getAnchorPose":          self.getAnchorPose(call: call, result: result)
             default:                       result(FlutterMethodNotImplemented)
             }
         }
@@ -207,10 +212,12 @@ import Flutter
 
         for window in windows {
             if let arView = findARSCNView(in: window) {
-                arSession = arView.session
+                arSession  = arView.session
+                arSCNView  = arView
                 print("[AR_NATIVE_DEBUG] ✅ ARSCNView found — applying geospatial config")
                 applyGeoTrackingConfig()
                 startFrameFeedTimer()
+                applyCameraDepthGuard()
                 return
             }
         }
@@ -246,6 +253,30 @@ import Flutter
             session.run(config, options: [.resetTracking])
             print("[AR_NATIVE_DEBUG] ARWorldTracking + .gravityAndHeading started on discovered session")
         }
+    }
+
+    /// Sets the SceneKit camera's far-clipping plane to 1000 m so distant
+    /// anchors are never culled, and logs the result for the demo.
+    ///
+    /// ARKit resets `pointOfView` during session reconfiguration, so we retry
+    /// after 500 ms to ensure the camera node is present.
+    private func applyCameraDepthGuard() {
+        // First attempt — camera may not be set up yet at this point.
+        setCameraZFar()
+        // Retry after ARKit has had time to configure the camera node.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.setCameraZFar()
+        }
+    }
+
+    private func setCameraZFar() {
+        guard let cam = arSCNView?.pointOfView?.camera else {
+            print("[AR_NATIVE_DEBUG] setCameraZFar: pointOfView not ready yet")
+            return
+        }
+        cam.zFar = 1000.0          // depthTest guard: beacon visible up to 1 km
+        cam.zNear = 0.01           // 1 cm near plane — avoids z-fighting at close range
+        print("[AR_NATIVE_DEBUG] Camera depth guard: zNear=0.01 m  zFar=1000.0 m")
     }
 
     /// Starts a 10 Hz timer that feeds ARKit frames into GARSession.
@@ -363,9 +394,12 @@ import Flutter
         let alt             = args["altitude"]             as? Double ?? 0.0
         let label           = args["label"]                as? String
         let heading         = args["heading"]              as? Double ?? 0.0
+        // useTerrain: true forces terrain-relative anchor (ARGeoAnchor without
+        // explicit altitude) even when altitudeAboveTerrain == 0.0.
+        let useTerrain      = args["useTerrain"]           as? Bool ?? false
         let coord           = CLLocationCoordinate2D(latitude: lat, longitude: lng)
 
-        let geoAnchor: ARAnchor = altAboveTerrain > 0
+        let geoAnchor: ARAnchor = (altAboveTerrain > 0 || useTerrain)
             ? ARGeoAnchor(coordinate: coord)
             : ARGeoAnchor(coordinate: coord, altitude: alt)
 
@@ -476,6 +510,36 @@ import Flutter
             "altitude"           : loc.altitude,
             "trackingMode"       : trackingMode,
             "sessionState"       : sessionState,
+        ] as [String: Any])
+    }
+
+    // MARK: – getAnchorPose
+
+    /// Returns the anchor's current AR world-space position so Flutter can
+    /// "dynamically parent" the GLB node to the terrain anchor.
+    ///
+    /// `ARAnchor.transform.columns.3` gives the world-space translation once
+    /// ARKit has resolved the geo-anchor's position.  Before resolution the
+    /// transform is identity (all zeros in translation) — we detect that and
+    /// return trackingState = "PAUSED".
+    private func getAnchorPose(call: FlutterMethodCall, result: FlutterResult) {
+        guard let args     = call.arguments as? [String: Any],
+              let anchorId = args["anchorId"] as? String,
+              let anchor   = anchorMap[anchorId]
+        else {
+            result(FlutterError(code: "NOT_FOUND",
+                                message: "Anchor not found.",
+                                details: nil))
+            return
+        }
+        let t       = anchor.transform.columns.3
+        let isReady = (t.x != 0 || t.y != 0 || t.z != 0)
+        print("[AR_NATIVE_DEBUG] getAnchorPose id=\(anchorId) isReady=\(isReady) x=\(t.x) y=\(t.y) z=\(t.z)")
+        result([
+            "trackingState" : isReady ? "TRACKING" : "PAUSED",
+            "x" : isReady ? Double(t.x) : NSNull(),
+            "y" : isReady ? Double(t.y) : NSNull(),
+            "z" : isReady ? Double(t.z) : NSNull(),
         ] as [String: Any])
     }
 

@@ -95,9 +95,9 @@ class ArSessionService {
   static const MethodChannel _channel = MethodChannel(kArGeospatialChannel);
 
   // ── Target POI ────────────────────────────────────────────────────────────
-  static const double _kMutluLat      = 41.08467;
-  static const double _kMutluLng      = 29.00239;
-  static const double _kMutluAltitude = 125.0;
+  static const double _kMutluLat = 41.084629417946054;
+  static const double _kMutluLng = 29.002422718427887;
+  // Note: WGS84 altitude is not used — terrain anchor snaps to ground level.
 
   /// Node name and POI ID — must match [PoiData.id] in poi_service.dart so
   /// the compass overlay and anchor banner resolve the display name.
@@ -111,10 +111,32 @@ class ArSessionService {
   bool _isInitialized   = false;
   bool _beaconPlaced    = false;
   bool _placingBeacon   = false;
+  bool _scalingBeacon   = false;
 
   // ── Placed node ───────────────────────────────────────────────────────────
   ARNode?  _beaconNode;
   String?  _cachedBeaconUri;
+
+  // ── Terrain anchor tracking ───────────────────────────────────────────────
+  /// ID of the native terrain anchor currently tracking Mutlu Market.
+  String? _activeAnchorId;
+
+  /// Horizontal accuracy (metres) at the moment the beacon was last placed.
+  /// Used to decide whether re-anchoring would improve precision.
+  double _placementHAcc = double.infinity;
+
+  /// Last known AR world-space position of the active anchor.
+  /// Updated by [_syncBeaconToAnchor] each poll cycle.
+  vector.Vector3? _lastAnchorPosition;
+
+  /// True once the native terrain anchor has reached TRACKING state and the
+  /// beacon has been snapped from GPS-fallback to VPS-locked coordinates.
+  bool _isVpsLocked = false;
+
+  /// Scale applied to the beacon node in the previous rebuild.
+  /// Compared against the freshly computed scale each poll cycle; the node is
+  /// only rebuilt when the change exceeds 5 % to avoid unnecessary flicker.
+  double _lastComputedScale = kMinBeaconScale;
 
   /// AR world-space position of the placed beacon.  Read by the compass overlay
   /// via [activeNodePositions] to compute the vertical look-at hint.
@@ -224,8 +246,14 @@ class ArSessionService {
 
     _objectManager!.onInitialize();
     _objectManager!.onNodeTap = (tappedNames) {
+      debugPrint('[AR] onNodeTap fired: $tappedNames');
       if (tappedNames.isEmpty || _nodeTapController.isClosed) return;
-      _nodeTapController.add(tappedNames.first);
+      // The iOS plugin filters by the [# prefix (UniqueKey format).  We let
+      // ARNode auto-name itself so the filter passes, then remap back to our
+      // stable POI ID here so the rest of the app still receives _kMutluId.
+      final tapped = tappedNames.first;
+      final poiId  = _beaconNode?.name == tapped ? _kMutluId : tapped;
+      _nodeTapController.add(poiId);
     };
 
     _isInitialized = true;
@@ -262,6 +290,12 @@ class ArSessionService {
         _deviceLng = lng;
       }
 
+      // ── Home Test Mode: override with mock position regardless of GPS ─────
+      if (kHomeTestMode) {
+        _deviceLat = kMockDeviceLat;
+        _deviceLng = kMockDeviceLng;
+      }
+
       final rawHdg = (raw['heading'] as num?)?.toDouble();
       if (rawHdg != null) {
         _smoothedHeading = _applyHeadingEma(rawHdg);
@@ -289,9 +323,43 @@ class ArSessionService {
             'hAcc=${hAcc.toStringAsFixed(1)} m');
       }
 
+      // ── Home Test Mode: bypass accuracy gate ─────────────────────────────
+      if (kHomeTestMode && _confidence != GeospatialConfidence.ready) {
+        _confidence = GeospatialConfidence.ready;
+        if (!_confidenceController.isClosed) {
+          _confidenceController.add(_confidence);
+        }
+        debugPrint('[AR] HomeTestMode: confidence forced to ready '
+            '(real hAcc=${hAcc.toStringAsFixed(1)} m)');
+      }
+
       if (_confidence.canPlaceBeacon && !_beaconPlaced && !_placingBeacon) {
         _placeBeacon();
       }
+
+      // ── Post-placement: sync or re-anchor ─────────────────────────────────
+      if (_beaconPlaced && _activeAnchorId != null) {
+        if (hAcc < _placementHAcc - kReanchorImprovementThreshold) {
+          // Accuracy improved significantly — tear down and re-resolve.
+          debugPrint('[AR] Re-anchor: hAcc '
+              '${_placementHAcc.toStringAsFixed(1)} → ${hAcc.toStringAsFixed(1)} m');
+          if (_beaconNode != null) {
+            await _objectManager?.removeNode(_beaconNode!);
+            _beaconNode = null;
+          }
+          _activeNodePositions.remove(_kMutluId);
+          _activeAnchorId     = null;
+          _lastAnchorPosition = null;
+          _beaconPlaced       = false;
+          // Next poll cycle will re-trigger _placeBeacon().
+        } else {
+          _syncBeaconToAnchor();
+        }
+      }
+
+      // ── Constant visual size — update beacon scale every poll cycle ────────
+      // Suppressed in HomeTestMode: scale is locked at 0.5 for visual verification.
+      if (_beaconPlaced && !kHomeTestMode) _updateBeaconScale();
     } catch (e) {
       debugPrint('[AR] accuracy poll (non-fatal): $e');
     }
@@ -317,33 +385,50 @@ class ArSessionService {
 
   // ── Beacon placement ──────────────────────────────────────────────────────
 
-  /// Places the Neon Beacon at Mutlu Market's coordinates.
+  /// Places the Neon Beacon at Mutlu Market using a Terrain Anchor.
   ///
-  /// Called automatically when [confidence] reaches [GeospatialConfidence.ready].
-  /// Runs exactly once per session.
+  /// Flow:
+  ///   1. Calls [kMethodPlaceGeospatialAnchor] with `useTerrain: true` and
+  ///      `altitudeAboveTerrain: 0.0` so ARCore uses [resolveAnchorOnTerrainAsync]
+  ///      — the anchor snaps to the physical pavement, no WGS84 altitude needed.
+  ///   2. Places the ARNode at the GPS-offset position immediately (so the user
+  ///      sees a beacon right away).
+  ///   3. [_syncBeaconToAnchor] corrects the position each poll cycle once the
+  ///      native anchor reaches TrackingState.TRACKING.
   Future<void> _placeBeacon() async {
     if (_beaconPlaced || _placingBeacon || !isReadyForNodePlacement) return;
     if (_deviceLat == null || _deviceLng == null) return;
 
     _placingBeacon = true;
     try {
-      // Register native ARGeoAnchor for hardware-level tracking.
-      // Non-fatal: if the native call fails we still place via GPS offset.
-      try {
-        await _channel.invokeMethod<Map>(kMethodPlaceGeospatialAnchor, {
-          'latitude':             _kMutluLat,
-          'longitude':            _kMutluLng,
-          'altitude':             _kMutluAltitude,
-          'heading':              _smoothedHeading ?? 0.0,
-          'altitudeAboveTerrain': 0.0,
-          'label':                _kMutluId,
-        });
-        debugPrint('[AR] Native ARGeoAnchor registered');
-      } catch (e) {
-        debugPrint('[AR] Native anchor (non-fatal): $e');
+      // ── 1. Terrain anchor — skipped in Home Test Mode ─────────────────────
+      if (!kHomeTestMode) {
+        // useTerrain: true forces resolveAnchorOnTerrainAsync even when
+        // altitudeAboveTerrain == 0.0 (the Kotlin gate is "> 0.0" by default).
+        try {
+          final result = await _channel.invokeMethod<Map>(
+            kMethodPlaceGeospatialAnchor,
+            {
+              'latitude':             _kMutluLat,
+              'longitude':            _kMutluLng,
+              'altitude':             0.0,   // ignored in terrain mode
+              'heading':              _smoothedHeading ?? 0.0,
+              'altitudeAboveTerrain': 2.5,   // clearly above ground — jury demo
+              'useTerrain':           true,  // forces resolveAnchorOnTerrainAsync
+              'label':                _kMutluId,
+            },
+          );
+          _activeAnchorId = result?['anchorId'] as String?;
+          _placementHAcc  = _horizontalAccuracy;
+          debugPrint('[AR] Terrain anchor resolved id=$_activeAnchorId');
+        } catch (e) {
+          debugPrint('[AR] Native anchor (non-fatal): $e');
+        }
+      } else {
+        debugPrint('[AR] HomeTestMode: native anchor skipped — GPS-fallback only');
       }
 
-      // Compute AR world-space offset from device GPS → market GPS.
+      // ── 2. GPS-offset position (immediate; anchor sync corrects later) ─────
       final offset = gpsOffsetToArPosition(
         deviceLat:    _deviceLat!,
         deviceLng:    _deviceLng!,
@@ -356,45 +441,262 @@ class ArSessionService {
       final distance = math.sqrt(dx * dx + dz * dz);
 
       if (distance > 500.0) {
-        debugPrint('[AR] Beacon: market is ${distance.toStringAsFixed(0)} m away '
-            '— outside 500 m safety radius');
+        debugPrint('[AR] Beacon: market ${distance.toStringAsFixed(0)} m — outside 500 m radius');
         return;
       }
 
-      // Centre the pillar at camera eye level (y = 0).
-      // The cylinder spans ±5 m so altitude drift is irrelevant.
-      final beaconUri = await _ensureBeaconGenerated();
-      final position  = vector.Vector3(dx, 0.0, dz);
-      final node = ARNode(
-        type:     NodeType.fileSystemAppFolderGLTF2,
-        uri:      beaconUri,
-        name:     _kMutluId,
-        scale:    vector.Vector3.all(1.0),
-        position: position,
+      // ── HomeTestMode: verify math gives ≈5.0 m; fall back if off ─────────
+      vector.Vector3 position;
+      if (kHomeTestMode) {
+        const kExpectedDist = 5.0;
+        if ((distance - kExpectedDist).abs() < 0.5) {
+          position = vector.Vector3(dx, 0.0, dz);
+          debugPrint('[AR] HomeTestMode ✓ GPS math  '
+              'dist=${distance.toStringAsFixed(3)} m  '
+              'pos=(${dx.toStringAsFixed(3)}, 0.0, ${dz.toStringAsFixed(3)})');
+        } else {
+          position = vector.Vector3(0.0, 1.2, -5.0);
+          debugPrint('[AR] HomeTestMode ⚠ GPS math mismatch  '
+              'dist=${distance.toStringAsFixed(3)} m (expected ≈$kExpectedDist) '
+              '— using fallback pos=(0, 1.2, -5.0)');
+        }
+      } else {
+        position = vector.Vector3(dx, 0.0, dz);
+      }
+      _lastAnchorPosition = position;
+
+      // ── 3. Determine position + scale for this placement ─────────────────
+      // Home Test Mode: lock to 2 m dead-ahead with a large fixed scale so
+      // we can verify rendering immediately without GPS or VPS.
+      final nodePosition = kHomeTestMode ? vector.Vector3(0.0, 0.0, -1.0) : position;
+      final nodeScale    = kHomeTestMode
+          ? 5.0
+          : math.max(distance * kConstantScaleFactor, kMinBeaconScale);
+      _lastComputedScale = nodeScale;
+
+      // ── 4. Primary: static bundled asset ──────────────────────────────────
+      // NodeType.localGLTF2 loads from the Flutter asset folder (pubspec.yaml).
+      // NOTE: ARNode has no depthTest field — depth behaviour is configured at
+      // the native layer (GeospatialPlugin.swift setCameraZFar: zNear=0.01,
+      // zFar=1000.0).
+      //
+      // TODO: swap 'assets/models/pin.glb' → 'assets/models/beacon.glb'
+      //       once you have dropped the final model into assets/models/.
+      final assetNode = ARNode(
+        type:     NodeType.localGLTF2,
+        uri:      'assets/models/pin.glb', // ← swap to beacon.glb when ready
+        // name intentionally omitted — auto-generates a [#…] key so the iOS
+        // plugin's [# prefix filter in handleTap() recognises this node.
+        scale:    vector.Vector3.all(nodeScale),
+        position: nodePosition,
       );
 
-      if (await _objectManager!.addNode(node) == true) {
-        _beaconNode = node;
-        _activeNodePositions[_kMutluId] = position;
+      final placed = await _objectManager!.addNode(assetNode) == true;
+      if (placed) {
+        _beaconNode = assetNode;
+        debugPrint('[AR] ✓ Static asset beacon placed  '
+            'pos=${nodePosition}  scale=$nodeScale');
+      } else {
+        // ── 5. Fallback: procedural GLB ──────────────────────────────────────
+        // ArCoreSphere (arcore_flutter_plugin) cannot be used here — this
+        // service drives an ar_flutter_plugin ARView session which has no
+        // ArCoreController.  The procedural GLB from ArBeaconGenerator is the
+        // equivalent "guaranteed-visible" fallback.
+        debugPrint('[AR] ⚠ Static asset rejected — trying procedural GLB fallback');
+        final fallbackUri = await ArBeaconGenerator.generateAndSave();
+        final fallbackNode = ARNode(
+          type:     NodeType.fileSystemAppFolderGLTF2,
+          uri:      fallbackUri,
+          // name intentionally omitted — see assetNode comment above.
+          scale:    vector.Vector3.all(nodeScale),
+          position: nodePosition,
+        );
+        if (await _objectManager!.addNode(fallbackNode) == true) {
+          _beaconNode = fallbackNode;
+          debugPrint('[AR] ✓ Procedural GLB fallback placed  '
+              'pos=${nodePosition}  scale=$nodeScale');
+        } else {
+          debugPrint('[AR] ✗ Both asset and fallback rejected — nothing visible');
+        }
+      }
+
+      if (_beaconNode != null) {
+        _activeNodePositions[_kMutluId] = nodePosition;
         _beaconPlaced = true;
         _emitAnchorUpdate();
         if (!_firstAnchorController.isClosed) {
           _firstAnchorController.add(_kMutluId);
         }
-        debugPrint('[AR] ✓ Beacon placed  '
+        debugPrint('[AR] Beacon placed  '
             'dist=${distance.toStringAsFixed(1)} m  '
             'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m');
-      } else {
-        debugPrint('[AR] Beacon rejected by objectManager');
+        debugPrint('[AR] Mode: GPS-fallback  '
+            '(lat=$_kMutluLat, lng=$_kMutluLng)');
       }
     } finally {
       _placingBeacon = false;
     }
   }
 
+  // ── Anchor pose sync ──────────────────────────────────────────────────────
+
+  /// Polls the native anchor's current AR world-space pose and repositions the
+  /// beacon node if it has moved more than 0.5 m since last sync.
+  ///
+  /// Hybrid positioning strategy:
+  ///   - While VPS has not locked (NOT_FOUND / non-TRACKING), the node stays at
+  ///     its GPS-offset position.  The node is NEVER removed on failure.
+  ///   - Once the anchor reaches TRACKING, the node snaps to the VPS-refined
+  ///     position ("The Snap") and [_isVpsLocked] is set to true.
+  Future<void> _syncBeaconToAnchor() async {
+    final id = _activeAnchorId;
+    if (id == null || _objectManager == null || _beaconNode == null) return;
+    try {
+      final Map? raw;
+      try {
+        raw = await _channel.invokeMethod<Map>(
+          kMethodGetAnchorPose,
+          {'anchorId': id},
+        );
+      } on PlatformException catch (e) {
+        // NOT_FOUND or anchor still being resolved by VPS — keep the node at
+        // its current GPS-fallback position and wait for the next poll cycle.
+        if (!_isVpsLocked) {
+          debugPrint('[AR] Mode: GPS-fallback  '
+              '(anchor pending: ${e.code}: ${e.message})');
+        }
+        return;
+      }
+      if (raw == null) return;
+
+      // Anchor present but ARCore hasn't resolved it to a world pose yet.
+      // Keep beacon at GPS-fallback position — do NOT remove the node.
+      if (raw['trackingState'] != 'TRACKING') {
+        if (!_isVpsLocked) {
+          debugPrint('[AR] Mode: GPS-fallback  '
+              '(trackingState=${raw['trackingState']})');
+        }
+        return;
+      }
+
+      final x = (raw['x'] as num?)?.toDouble();
+      final y = (raw['y'] as num?)?.toDouble();
+      final z = (raw['z'] as num?)?.toDouble();
+      if (x == null || y == null || z == null) return;
+
+      final newPos = vector.Vector3(x, y, z);
+      final prev   = _lastAnchorPosition;
+
+      // Skip rebuild if anchor hasn't moved meaningfully.
+      if (prev != null && (newPos - prev).length < 0.5) {
+        // VPS is locked and stable — log mode only on first lock.
+        if (!_isVpsLocked) {
+          _isVpsLocked = true;
+          debugPrint('[AR] Mode: VPS-Locked  '
+              'pos=(${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)}, ${z.toStringAsFixed(2)})');
+        }
+        return;
+      }
+
+      debugPrint('[AR] Anchor sync  '
+          'Δ=${prev == null ? "?" : (newPos - prev).length.toStringAsFixed(2)} m  '
+          'pos=(${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)}, ${z.toStringAsFixed(2)})');
+
+      // ── The Snap: remove GPS-fallback node, re-add at VPS anchor position ──
+      await _objectManager!.removeNode(_beaconNode!);
+      _beaconNode = null;
+      _activeNodePositions.remove(_kMutluId);
+
+      final beaconUri = await _ensureBeaconGenerated();
+      final node = ARNode(
+        type:     NodeType.fileSystemAppFolderGLTF2,
+        uri:      beaconUri,
+        // name intentionally omitted — see _placeBeacon assetNode comment.
+        scale:    vector.Vector3.all(_lastComputedScale),
+        position: newPos,
+      );
+
+      if (await _objectManager!.addNode(node) == true) {
+        _beaconNode = node;
+        _lastAnchorPosition = newPos;
+        _activeNodePositions[_kMutluId] = newPos;
+
+        if (!_isVpsLocked) {
+          _isVpsLocked = true;
+          debugPrint('[AR] Mode: VPS-Locked  '
+              '(snapped from GPS-fallback, '
+              'Δ=${prev == null ? "?" : (newPos - prev).length.toStringAsFixed(2)} m)');
+        }
+      }
+    } catch (e) {
+      debugPrint('[AR] _syncBeaconToAnchor (non-fatal): $e');
+    }
+  }
+
   Future<String> _ensureBeaconGenerated() async {
     _cachedBeaconUri ??= await ArBeaconGenerator.generateAndSave();
     return _cachedBeaconUri!;
+  }
+
+  // ── Constant visual size ──────────────────────────────────────────────────
+
+  /// Recomputes the beacon scale each poll cycle so the pillar maintains a
+  /// constant apparent size as the user walks toward or away from the POI.
+  ///
+  /// Formula: `scale = max(distance × kConstantScaleFactor, kMinBeaconScale)`
+  ///
+  /// The node is only rebuilt when the scale has changed by more than 5 % since
+  /// the last rebuild — this prevents unnecessary flicker at steady distances.
+  Future<void> _updateBeaconScale() async {
+    if (_scalingBeacon || _beaconNode == null || _objectManager == null) return;
+    if (_deviceLat == null || _deviceLng == null) return;
+
+    // GPS distance from device to POI.
+    final offset = gpsOffsetToArPosition(
+      deviceLat:    _deviceLat!,
+      deviceLng:    _deviceLng!,
+      poiLat:       _kMutluLat,
+      poiLng:       _kMutluLng,
+      heightMeters: 0.0,
+    );
+    final distance = math.sqrt(offset['x']! * offset['x']! + offset['z']! * offset['z']!);
+    final newScale = math.max(distance * kConstantScaleFactor, kMinBeaconScale);
+
+    // Skip rebuild if scale hasn't changed meaningfully (< 5 % delta).
+    final delta = (newScale - _lastComputedScale).abs();
+    if (delta < _lastComputedScale * 0.05) return;
+
+    _scalingBeacon = true;
+    debugPrint('[AR] Scale update  '
+        'dist=${distance.toStringAsFixed(1)} m  '
+        'scale ${_lastComputedScale.toStringAsFixed(3)} → ${newScale.toStringAsFixed(3)}');
+    _lastComputedScale = newScale;
+
+    try {
+      final currentPos = _lastAnchorPosition ?? _activeNodePositions[_kMutluId];
+      if (currentPos == null) return;
+
+      await _objectManager!.removeNode(_beaconNode!);
+      _beaconNode = null;
+
+      final beaconUri = await _ensureBeaconGenerated();
+      final node = ARNode(
+        type:     NodeType.fileSystemAppFolderGLTF2,
+        uri:      beaconUri,
+        // name intentionally omitted — see _placeBeacon assetNode comment.
+        scale:    vector.Vector3.all(newScale),
+        position: currentPos,
+      );
+
+      if (await _objectManager!.addNode(node) == true) {
+        _beaconNode = node;
+        _activeNodePositions[_kMutluId] = currentPos;
+      }
+    } catch (e) {
+      debugPrint('[AR] _updateBeaconScale (non-fatal): $e');
+    } finally {
+      _scalingBeacon = false;
+    }
   }
 
   // ── Anchor update emission ────────────────────────────────────────────────
@@ -435,12 +737,18 @@ class ArSessionService {
     _sessionManager  = null;
     _objectManager   = null;
     _anchorManager   = null;
-    _isInitialized   = false;
-    _trackingState   = 'notAvailable';
-    _confidence      = GeospatialConfidence.none;
-    _beaconPlaced    = false;
-    _placingBeacon   = false;
-    _cachedBeaconUri = null;
+    _isInitialized      = false;
+    _trackingState      = 'notAvailable';
+    _confidence         = GeospatialConfidence.none;
+    _beaconPlaced       = false;
+    _placingBeacon      = false;
+    _scalingBeacon      = false;
+    _cachedBeaconUri    = null;
+    _activeAnchorId     = null;
+    _placementHAcc      = double.infinity;
+    _lastAnchorPosition = null;
+    _lastComputedScale  = kMinBeaconScale;
+    _isVpsLocked        = false;
 
     debugPrint('[AR] Session paused — camera released');
   }

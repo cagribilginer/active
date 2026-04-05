@@ -43,7 +43,7 @@ class ArBeaconGenerator {
 
   static const int    _segments = 32;   // facets around the circumference
   static const double _radius   = 1.5;  // metres
-  static const double _halfH    = 5.0;  // metres  (total height = 10 m)
+  static const double _halfH    = 10.0; // metres  (total height = 20 m; scale 5× = 100 m visual)
 
   // Electric Cyan — maximum contrast against urban grey / brown / blue sky
   static const List<double> _base     = [0.0, 0.95, 1.0, 0.85];

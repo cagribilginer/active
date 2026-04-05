@@ -12,7 +12,9 @@ import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
@@ -37,10 +39,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   final TextEditingController _inputController = TextEditingController();
   Timer? _autoSendTimer;
+  StreamSubscription<String>? _nodeTapSub;
 
   bool _isArActive = false;
   bool _isArViewReady = false;
   bool _permissionDenied = false;
+
+  // ── POI info card state ───────────────────────────────────────────────────
+  bool          _showPoiCard    = false;
+  bool          _loadingDetails = false;
+  PlaceDetails? _poiDetails;
 
   @override
   void initState() {
@@ -51,19 +59,59 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestCameraAndStartAr();
     });
+
+    // Listen for AR node taps and show the POI info card.
+    _nodeTapSub = _arSessionService.nodeTaps.listen(_onArNodeTapped);
   }
 
   @override
   void dispose() {
+    _nodeTapSub?.cancel();
     _voiceNotifier.reset();
     GetIt.instance<TtsService>().stop().ignore();
     _autoSendTimer?.cancel();
     _inputController.dispose();
 
+    PlaceDetailsService.clearCache();
     _arSessionService.dispose();
     ref.read(arExperienceNotifierProvider.notifier).reset();
 
     super.dispose();
+  }
+
+  // ── AR node tap → fetch + show card ──────────────────────���───────────────
+
+  Future<void> _onArNodeTapped(String nodeName) async {
+    debugPrint('[AR] Screen Tapped at: $nodeName');
+    // Only handle the Mutlu Market beacon.
+    if (nodeName != 'poi_mutlu_mini_market') return;
+    if (!mounted) return;
+
+    setState(() {
+      _showPoiCard    = true;
+      _loadingDetails = true;
+      _poiDetails     = null;
+    });
+
+    final details = await PlaceDetailsService.fetch(
+      query: 'Mutlu Mini Market',
+      lat  : 41.0846294,
+      lng  : 29.0024227,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _poiDetails     = details;
+      _loadingDetails = false;
+    });
+  }
+
+  void _closePoiCard() {
+    setState(() {
+      _showPoiCard    = false;
+      _poiDetails     = null;
+      _loadingDetails = false;
+    });
   }
 
   Future<void> _requestCameraAndStartAr() async {
@@ -277,6 +325,34 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 child: CircularProgressIndicator(),
               ),
             ),
+
+          // ── POI Info Card — slides up when a beacon is tapped ─────────────
+          // Positioned must be a DIRECT Stack child so its ParentData is valid.
+          // IgnorePointer prevents the invisible card from eating AR taps while
+          // it is hidden (AnimatedSlide uses FractionalTranslation which keeps
+          // the hit-test box live even at opacity 0).
+          Positioned(
+            left:   0,
+            right:  0,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !_showPoiCard,
+              child: AnimatedSlide(
+                offset:   _showPoiCard ? Offset.zero : const Offset(0, 1),
+                duration: const Duration(milliseconds: 280),
+                curve:    Curves.easeOutCubic,
+                child: AnimatedOpacity(
+                  opacity:  _showPoiCard ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: ArPoiInfoCard(
+                    details  : _poiDetails,
+                    isLoading: _loadingDetails,
+                    onClose  : _closePoiCard,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

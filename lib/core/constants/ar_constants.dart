@@ -20,3 +20,47 @@ const double kPlacementHAccThreshold = 10.0;
 
 /// How often to poll the native layer for geospatial accuracy data.
 const Duration kAccuracyPollInterval = Duration(seconds: 2);
+
+/// Method name for querying an anchor's current AR world-space pose.
+const String kMethodGetAnchorPose = 'getAnchorPose';
+
+/// Re-resolve the terrain anchor when horizontal accuracy improves by at
+/// least this many metres since the last placement.
+const double kReanchorImprovementThreshold = 5.0;
+
+/// Constant visual-size factor.
+///
+/// The beacon's scale is set to `distance × kConstantScaleFactor` every poll
+/// cycle so that the pillar occupies roughly the same solid angle on screen
+/// regardless of how far the user is from the market.
+///
+/// At kConstantScaleFactor = 0.02:
+///   10 m  → scale 0.20  (20 m visual height)
+///   50 m  → scale 1.00  (100 m visual height)
+///  500 m  → scale 10.0  (1 000 m visual height)
+const double kConstantScaleFactor = 0.02;
+
+/// Minimum beacon scale — prevents the pillar from becoming invisibly small
+/// when the user is standing directly on top of the POI.
+const double kMinBeaconScale = 0.1;
+
+// ── Home Test Mode ────────────────────────────────────────────────────────────
+/// Flip to [false] before shipping to production.
+///
+/// When [true]:
+///   • Real GPS is replaced with [kMockDeviceLat]/[kMockDeviceLng].
+///   • The accuracy gate is bypassed (confidence forced to [ready]).
+///   • The native terrain anchor call is skipped (no VPS needed at home).
+///   • [_placeBeacon] verifies the GPS-offset math gives ≈5.0 m and falls
+///     back to [Vector3(0, 1.2, -5.0)] if the result is unexpected.
+const bool kHomeTestMode = true; // ← FLIP THIS FOR PRODUCTION
+
+/// Mock device position: exactly 5 m due-south of Mutlu Market.
+///
+/// Math check (equirectangular approximation):
+///   northMeters = (41.084629417946054 − 41.084584417946054) × 111 000
+///               = 0.000045 × 111 000 = 4.995 m  ≈ 5.0 m
+///   eastMeters  = 0  (same longitude)
+///   AR position = Vector3(0, 0, −4.995) → heading 0° (True North) ✓
+const double kMockDeviceLat = 41.084584417946054;
+const double kMockDeviceLng = 29.002422718427887;
