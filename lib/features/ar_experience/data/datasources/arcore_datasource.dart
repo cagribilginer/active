@@ -29,11 +29,8 @@ class ArCoreDatasource implements ArDatasource {
     // Filter placed anchors by distance (simplified Euclidean check)
     // In production, use Haversine formula for accurate geo-distance
     return _placedAnchors.where((anchor) {
-      final dlat = (anchor['latitude'] as double) - latitude;
-      final dlon = (anchor['longitude'] as double) - longitude;
-      // Rough meter conversion: 1 degree ≈ 111,320 meters
-      final distMeters =
-          _haversineDistance(latitude, longitude, anchor['latitude'], anchor['longitude']);
+      final distMeters = _haversineDistance(
+          latitude, longitude, anchor['latitude'] as double, anchor['longitude'] as double);
       return distMeters <= radiusMeters;
     }).toList();
   }
@@ -45,34 +42,11 @@ class ArCoreDatasource implements ArDatasource {
     double? altitude,
     required Map<String, dynamic> anchorData,
   }) async {
-    final anchorId = await _sessionService.placeGeoAnchor(
-      latitude: latitude,
-      longitude: longitude,
-      altitude: altitude ?? 0.0,
-      name: anchorData['poiId'] as String? ??
-          'anchor_${DateTime.now().millisecondsSinceEpoch}',
-      modelUri: anchorData['modelUrl'] as String?,
+    // Anchor placement is managed internally by ArSessionService.
+    throw UnimplementedError(
+      'Direct anchor placement via ArCoreDatasource is no longer supported. '
+      'Use ArSessionService directly.',
     );
-
-    if (anchorId == null) {
-      throw Exception('Failed to place AR anchor: AR session not initialized');
-    }
-
-    final anchorRecord = {
-      'id': anchorId,
-      'latitude': latitude,
-      'longitude': longitude,
-      'altitude': altitude ?? 0.0,
-      'name': anchorData['poiName'] ?? 'AR Anchor',
-      'type': anchorData['type'] ?? 'poi',
-      'metadata': anchorData['metadata'],
-      'createdAt': DateTime.now().toIso8601String(),
-    };
-
-    _placedAnchors.add(anchorRecord);
-    _anchorsStreamController.add(List.from(_placedAnchors));
-
-    return anchorId;
   }
 
   @override
@@ -98,12 +72,11 @@ class ArCoreDatasource implements ArDatasource {
 
   @override
   Future<bool> deleteArAnchor(String anchorId) async {
-    final removed = await _sessionService.removeAnchor(anchorId);
-    if (removed) {
-      _placedAnchors.removeWhere((a) => a['id'] == anchorId);
-      _anchorsStreamController.add(List.from(_placedAnchors));
-    }
-    return removed;
+    // Anchor removal is managed internally by ArSessionService.
+    throw UnimplementedError(
+      'Direct anchor removal via ArCoreDatasource is no longer supported. '
+      'Use ArSessionService directly.',
+    );
   }
 
   @override

@@ -5,15 +5,12 @@
 //
 // Layout: horizontal row of cards, one per POI, placed just above the
 // bottom control panel. Each card shows:
-//   ↖  Mutlu Mini Market   15 m  LEFT  ↑ Look UP
+//   ↖  Mutlu Mini Market   15 m  LEFT
 //
 // The arrow icon rotates to match the relative bearing.
-// The vertical hint ("Look UP" / "Look DOWN") is derived from the node's
-// AR world-space Y position cached in ArSessionService.activeNodePositions.
 
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:vector_math/vector_math_64.dart' show Vector3;
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 
@@ -36,22 +33,15 @@ class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
   double? _heading;
   double? _deviceLat;
   double? _deviceLng;
-  Map<String, Vector3> _nodePositions = {};
 
   @override
   void initState() {
     super.initState();
     final snap = widget.arSessionService.latestLocation;
     if (snap != null) _applyUpdate(snap);
-    _nodePositions = widget.arSessionService.activeNodePositions;
 
     _sub = widget.arSessionService.locationStream.listen((update) {
-      if (mounted) {
-        setState(() {
-          _applyUpdate(update);
-          _nodePositions = widget.arSessionService.activeNodePositions;
-        });
-      }
+      if (mounted) setState(() => _applyUpdate(update));
     });
   }
 
@@ -78,15 +68,13 @@ class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
     }
 
     final cards = widget.pois.map((poi) {
-      final dist    = haversineDistance(devLat, devLng, poi.latitude, poi.longitude);
-      final bear    = compassBearing(devLat, devLng, poi.latitude, poi.longitude);
-      final rel     = relativeBearing(heading, bear);
-      final nodePos = _nodePositions[poi.id];
+      final dist = haversineDistance(devLat, devLng, poi.latitude, poi.longitude);
+      final bear = compassBearing(devLat, devLng, poi.latitude, poi.longitude);
+      final rel  = relativeBearing(heading, bear);
       return _PoiDirectionCard(
         poi:             poi,
         distanceMeters:  dist,
         relativeBearing: rel,
-        nodeY:           nodePos?.y,
       );
     }).toList();
 
@@ -111,7 +99,6 @@ class _PoiDirectionCard extends StatelessWidget {
     required this.poi,
     required this.distanceMeters,
     required this.relativeBearing,
-    this.nodeY,
   });
 
   final PoiData poi;
@@ -121,20 +108,9 @@ class _PoiDirectionCard extends StatelessWidget {
   ///   > 0 → RIGHT, < 0 → LEFT, ~0 → AHEAD, ±~180 → BEHIND
   final double relativeBearing;
 
-  /// AR world-space Y of the placed node (null = not yet placed).
-  final double? nodeY;
-
-  (String, IconData)? get _verticalHint {
-    final y = nodeY;
-    if (y == null) return null;
-    if (y >  0.5) return ('Look UP',   Icons.keyboard_arrow_up);
-    if (y < -0.5) return ('Look DOWN', Icons.keyboard_arrow_down);
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final (label, icon, color) = _directionInfo(relativeBearing);
+    final (label, _, color) = _directionInfo(relativeBearing);
     final distText = distanceMeters < 1000
         ? '${distanceMeters.toStringAsFixed(0)} m'
         : '${(distanceMeters / 1000).toStringAsFixed(1)} km';
@@ -177,23 +153,6 @@ class _PoiDirectionCard extends StatelessWidget {
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-                if (_verticalHint != null) ...[
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Icon(_verticalHint!.$2, color: Colors.cyanAccent, size: 12),
-                      const SizedBox(width: 3),
-                      Text(
-                        _verticalHint!.$1,
-                        style: const TextStyle(
-                          color:      Colors.cyanAccent,
-                          fontSize:   10,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
               ],
             ),
           ),

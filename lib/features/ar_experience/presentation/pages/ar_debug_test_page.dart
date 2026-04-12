@@ -1,24 +1,17 @@
-import 'dart:io';
-import 'package:ar_flutter_plugin/ar_flutter_plugin.dart';
-import 'package:ar_flutter_plugin/datatypes/config_planedetection.dart';
-import 'package:ar_flutter_plugin/datatypes/node_types.dart';
-import 'package:ar_flutter_plugin/managers/ar_anchor_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_location_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_object_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_session_manager.dart';
-import 'package:ar_flutter_plugin/models/ar_node.dart';
-import 'package:arcore_flutter_plugin/arcore_flutter_plugin.dart';
-import 'package:flutter/material.dart';
-import 'package:vector_math/vector_math_64.dart' as vector;
-import 'package:active/features/ar_experience/data/services/ar_sphere_generator.dart';
-import 'package:active/core/constants/ar_constants.dart';
+import 'dart:async';
 
-/// Cross-platform AR interaction test.
+import 'package:flutter/material.dart';
+import 'package:get_it/get_it.dart';
+
+import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
+
+/// Debug page for the new ARGeospatialView / ARGeospatialController bridge.
 ///
-/// Android → arcore_flutter_plugin  (ArCoreSphere, native primitive)
-/// iOS     → ar_flutter_plugin      (ARView + procedural GLB sphere)
-///
-/// Red sphere at (0, 0, -3).  Tap → green flash + POI sheet.
+/// Shows the native ARKit scene via [ARGeospatialView], delegates all session
+/// and anchor logic to [ArSessionService], and pops up a sheet when a beacon
+/// is tapped.
 class ArDebugTestPage extends StatefulWidget {
   const ArDebugTestPage({super.key});
 
@@ -31,166 +24,57 @@ class ArDebugTestPage extends StatefulWidget {
 }
 
 class _ArDebugTestPageState extends State<ArDebugTestPage> {
-  // ── Android (arcore_flutter_plugin) ───────────────────────────────────────
-  ArCoreController? _arcoreController;
-  ArCoreSphere? _sphere; // keep ref so we can swap color via ValueNotifier
+  late final ArSessionService _arSessionService;
+  StreamSubscription<String>? _nodeTapSub;
 
-  // ── iOS (ar_flutter_plugin) ───────────────────────────────────────────────
-  ARObjectManager? _arObjectManager;
-
-  // iOS tap handler (IosARView.swift) walks up the scene graph looking for a
-  // node whose name starts with "[#" — the prefix Flutter's UniqueKey uses.
-  // Custom names without this prefix are silently ignored on iOS.
-  static const _nodeName = '[#debug_sphere_01]';
+  @override
+  void initState() {
+    super.initState();
+    _arSessionService = GetIt.instance<ArSessionService>();
+    _nodeTapSub = _arSessionService.nodeTaps.listen(_onNodeTapped);
+  }
 
   @override
   void dispose() {
-    _arcoreController?.dispose();
+    _nodeTapSub?.cancel();
     super.dispose();
   }
 
-  // =========================================================================
-  // Android path
-  // =========================================================================
-
-  void _onArCoreViewCreated(ArCoreController controller) {
-    _arcoreController = controller;
-    controller.onNodeTap = _onArCoreNodeTap; // Function(String)
-    _placeAndroidSphere(Colors.red);
-    print('✅ [AR DEBUG] ArCoreView ready — sphere at (0, 0, -3)');
+  Future<void> _onARGeospatialViewCreated(ARGeospatialController controller) async {
+    debugPrint('✅ [AR DEBUG] ARGeospatialView ready — handing off to ArSessionService');
+    await _arSessionService.onControllerReady(controller);
   }
 
-  void _placeAndroidSphere(Color color) {
-    _sphere = ArCoreSphere(
-      materials: [ArCoreMaterial(color: color, reflectance: 1.0)],
-      radius: 0.5,
-    );
-    final node = ArCoreNode(
-      name: _nodeName,
-      shape: _sphere,
-      position: vector.Vector3(0.0, 0.0, -3.0),
-    );
-    _arcoreController?.addArCoreNode(node);
-    print('🔵 [AR DEBUG] addArCoreNode — name=$_nodeName color=$color');
+  void _onNodeTapped(String nodeId) {
+    debugPrint('👆 [AR DEBUG] nodeTap — "$nodeId"');
+    _showPoiSheet(nodeId);
   }
 
-  void _onArCoreNodeTap(String tappedName) {
-    print('👆 [AR DEBUG] onNodeTap — "$tappedName"');
-    if (tappedName != _nodeName) return;
-    print('✅ [AR DEBUG] Hit confirmed: $_nodeName');
-    _flashAndroid();
-    _showPoiSheet();
-  }
-
-  void _flashAndroid() {
-    // Swap color via ValueNotifier → triggers native updateMaterials.
-    _sphere?.materials.value = [
-      ArCoreMaterial(color: Colors.green, reflectance: 1.0)
-    ];
-    print('🎨 [AR DEBUG] → green');
-    Future.delayed(const Duration(seconds: 1), () {
-      if (mounted) {
-        _sphere?.materials.value = [
-          ArCoreMaterial(color: Colors.red, reflectance: 1.0)
-        ];
-        print('🎨 [AR DEBUG] → red');
-      }
-    });
-  }
-
-  // =========================================================================
-  // iOS path
-  // =========================================================================
-
-  void _onARViewCreated(
-    ARSessionManager sessionManager,
-    ARObjectManager objectManager,
-    ARAnchorManager anchorManager,
-    ARLocationManager locationManager,
-  ) {
-    _arObjectManager = objectManager;
-
-    sessionManager.onInitialize(
-      showFeaturePoints: false,
-      showPlanes: false,
-      showWorldOrigin: false,
-      handleTaps: true,
-      handlePans: false,
-      handleRotation: false,
-    );
-    objectManager.onInitialize();
-
-    objectManager.onNodeTap = (List<String> names) {
-      print('👆 [AR DEBUG iOS] onNodeTap — $names');
-      if (names.contains(_nodeName)) {
-        print('✅ [AR DEBUG iOS] Hit confirmed: $_nodeName');
-        _showPoiSheet();
-      }
-    };
-
-    _placeIosSphere();
-    print('✅ [AR DEBUG iOS] ARView ready');
-  }
-
-  Future<void> _placeIosSphere() async {
-    // Use the production beacon GLB — scale 0.3 gives a 0.45 m radius
-    // cylinder 3 m ahead, large enough to see and tap during debug tests.
-    final uri = await ArBeaconGenerator.generateAndSave();
-    const iosScale = 0.3;
-    final node = ARNode(
-      type: NodeType.fileSystemAppFolderGLTF2,
-      uri: uri,
-      name: _nodeName,
-      scale: vector.Vector3.all(iosScale),
-      position: vector.Vector3(0.0, 0.0, -3.0),
-    );
-    final result = await _arObjectManager?.addNode(node);
-    print('🔵 [AR DEBUG iOS] addNode result: $result — name=$_nodeName');
-  }
-
-  // =========================================================================
-  // Shared
-  // =========================================================================
-
-  void _showPoiSheet() {
+  void _showPoiSheet(String nodeId) {
     if (!mounted) return;
     showModalBottomSheet<void>(
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (_) => const _DebugPoiSheet(),
+      builder: (_) => _DebugPoiSheet(nodeId: nodeId),
     );
   }
-
-  // =========================================================================
-  // Build
-  // =========================================================================
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('AR Debug Test')),
-      body: Platform.isAndroid ? _buildAndroid() : _buildIos(),
+      body: ARGeospatialView(onViewCreated: _onARGeospatialViewCreated),
     );
   }
-
-  Widget _buildAndroid() => ArCoreView(
-        onArCoreViewCreated: _onArCoreViewCreated,
-        enableTapRecognizer: true,
-        enablePlaneRenderer: false,
-      );
-
-  Widget _buildIos() => ARView(
-        onARViewCreated: _onARViewCreated,
-        planeDetectionConfig: PlaneDetectionConfig.none,
-      );
 }
 
 // ── POI detail sheet ──────────────────────────────────────────────────────────
 
 class _DebugPoiSheet extends StatelessWidget {
-  const _DebugPoiSheet();
+  const _DebugPoiSheet({required this.nodeId});
+  final String nodeId;
 
   @override
   Widget build(BuildContext context) {
@@ -223,16 +107,14 @@ class _DebugPoiSheet extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               const Text(
-                'Debug POI: Test Marker',
+                'Debug POI: Beacon Tapped',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          const _InfoRow(label: 'Distance', value: '3 m'),
-          const _InfoRow(label: 'Node',     value: 'debug_sphere_01'),
-          const _InfoRow(label: 'Position', value: '(0, 0, −3)'),
-          const _InfoRow(label: 'Tap test', value: '✅ onNodeTap confirmed'),
+          _InfoRow(label: 'Node ID', value: nodeId),
+          const _InfoRow(label: 'Tap test', value: '✅ nodeTaps stream confirmed'),
         ],
       ),
     );

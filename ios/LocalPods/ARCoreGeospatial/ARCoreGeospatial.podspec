@@ -33,21 +33,17 @@ Pod::Spec.new do |s|
     UIKit
   ]
 
-  # ── Firebase / 'Redefinition of module' note ─────────────────────────────
-  # Cloud Anchors are deliberately excluded from these XCFrameworks, so
-  # Firebase is NOT required as a pod dependency here.
-  # ARCoreBase and ARCoreGARSession bundle their Firebase-adjacent symbols
-  # (nanopb, GTMSessionFetcher, etc.) statically inside the XCFrameworks,
-  # which is why there is no pod 'FirebaseCore' line below.
-  #
-  # If you ever re-enable Cloud Anchors you will need:
-  #
-  #   firebase_ver = defined?($FirebaseSDKVersion) ? $FirebaseSDKVersion.to_s : '~> 11.0'
-  #   s.dependency 'FirebaseCore',         firebase_ver
-  #   s.dependency 'FirebaseRemoteConfig', firebase_ver
-  #
-  # and in your Podfile (before flutter_ios_podfile_setup):
-  #   $FirebaseSDKVersion = '11.x.x'   # pin to the version your Flutter plugins use
+  # ── Firebase dependencies ─────────────────────────────────────────────────
+  # ARCoreBase and ARCoreGARSession have UNDEFINED external references to
+  # FIRApp / FIROptions / FIRRemoteConfig (FirebaseCore + FirebaseRemoteConfig),
+  # GDTCORTransport (GoogleDataTransport) and nanopb pb_* symbols.
+  # These must be linked or the build fails with "Undefined symbol".
+  # Verified with: nm ARCoreGARSession | grep " U _"
+  firebase_ver = defined?($FirebaseSDKVersion) ? $FirebaseSDKVersion.to_s : '~> 11.0'
+  s.dependency 'FirebaseCore',         firebase_ver
+  s.dependency 'FirebaseRemoteConfig', firebase_ver
+  s.dependency 'GoogleDataTransport'
+  s.dependency 'nanopb'
 
   # ── Build settings ───────────────────────────────────────────────────────
   s.pod_target_xcconfig = {

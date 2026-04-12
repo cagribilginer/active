@@ -24,7 +24,8 @@
 // GARSession.update(frame:) with real ARKit frames registers usage on Google
 // Cloud.  We feed frames via a 10 Hz timer once the ARSession is discovered.
 
-import ARCore
+import ARCoreGARSession
+import ARCoreGeospatial
 import ARKit
 import CoreLocation
 import Flutter

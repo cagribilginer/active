@@ -1,4 +1,5 @@
-import ARCore
+import ARCoreGARSession
+import ARCoreGeospatial
 import ARKit
 import CoreLocation
 import Flutter
@@ -147,7 +148,7 @@ class ARPlatformView: NSObject,
   private func initSession(result: FlutterResult) {
     let config: ARConfiguration
 
-    if ARGeoTrackingConfiguration.isSupported {
+    if #available(iOS 14.0, *), ARGeoTrackingConfiguration.isSupported {
       // VPS-backed geo-tracking — requires iPhone 12+ and cellular/internet.
       let geo = ARGeoTrackingConfiguration()
       geo.planeDetection = [.horizontal, .vertical]
@@ -186,15 +187,26 @@ class ARPlatformView: NSObject,
     let altitude = args["altitude"] as? Double
     let coord    = CLLocationCoordinate2D(latitude: lat, longitude: lng)
 
-    let anchor: ARAnchor = altitude.map {
-      ARGeoAnchor(coordinate: coord, altitude: $0)
-    } ?? ARGeoAnchor(coordinate: coord)   // terrain-relative when altitude omitted
+    guard #available(iOS 14.0, *) else {
+      result(FlutterError(code: "IOS_VERSION",
+                          message: "ARGeoAnchor requires iOS 14+",
+                          details: nil))
+      return
+    }
+
+    let anchor: ARGeoAnchor
+    if let alt = altitude {
+      anchor = ARGeoAnchor(coordinate: coord, altitude: alt)
+    } else {
+      anchor = ARGeoAnchor(coordinate: coord)   // terrain-relative
+    }
 
     arSCNView.session.add(anchor: anchor)
 
     let anchorId = UUID().uuidString
     anchorMap[anchorId] = anchor
-    print("[ARPlatformView] ✅ placeAnchor id=\(anchorId) lat=\(lat) lng=\(lng) alt=\(altitude.map(String.init) ?? "terrain")")
+    let altDesc = altitude.map { String($0) } ?? "terrain"
+    print("[ARPlatformView] ✅ placeAnchor id=\(anchorId) lat=\(lat) lng=\(lng) alt=\(altDesc)")
     result(["anchorId": anchorId])
   }
 
@@ -242,7 +254,9 @@ class ARPlatformView: NSObject,
   // MARK: - ARSCNViewDelegate — sphere rendering
 
   func renderer(_ renderer: SCNSceneRenderer, nodeFor anchor: ARAnchor) -> SCNNode? {
-    guard anchor is ARGeoAnchor else { return nil }
+    if #available(iOS 14.0, *) {
+      guard anchor is ARGeoAnchor else { return nil }
+    }
     return makeSphereNode()
   }
 
@@ -302,7 +316,8 @@ class ARPlatformView: NSObject,
     var sessionState = "Initializing"
 
     // ── ARGeoTrackingStatus (Apple Maps VPS) ──────────────────────────────
-    if let frame     = arSCNView.session.currentFrame,
+    if #available(iOS 14.0, *),
+       let frame     = arSCNView.session.currentFrame,
        let geoStatus = frame.geoTrackingStatus {
       switch geoStatus.state {
       case .localized:

@@ -1,17 +1,13 @@
 import 'dart:async';
 
-import 'package:ar_flutter_plugin/ar_flutter_plugin.dart';
-import 'package:ar_flutter_plugin/datatypes/config_planedetection.dart';
-import 'package:ar_flutter_plugin/managers/ar_anchor_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_location_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_object_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_session_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
@@ -136,19 +132,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     });
   }
 
-  void _onARViewCreated(
-    ARSessionManager sessionManager,
-    ARObjectManager objectManager,
-    ARAnchorManager anchorManager,
-    ARLocationManager locationManager,
-  ) {
-    _arSessionService.onArViewCreated(
-      sessionManager,
-      objectManager,
-      anchorManager,
-      locationManager,
-    );
-
+  Future<void> _onARGeospatialViewCreated(ARGeospatialController controller) async {
+    await _arSessionService.onControllerReady(controller);
     if (!mounted) return;
     setState(() => _isArViewReady = true);
   }
@@ -249,10 +234,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         fit: StackFit.expand,
         children: [
           if (_isArActive)
-            ARView(
-              onARViewCreated: _onARViewCreated,
-              planeDetectionConfig: PlaneDetectionConfig.horizontalAndVertical,
-            )
+            ARGeospatialView(onViewCreated: _onARGeospatialViewCreated)
           else
             _PermissionStateView(
               permissionDenied: _permissionDenied,
