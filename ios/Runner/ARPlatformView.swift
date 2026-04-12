@@ -1,76 +1,374 @@
+import ARCore
 import ARKit
+import CoreLocation
 import Flutter
 import SceneKit
 import UIKit
 
-/// A Flutter platform view that hosts an ARSCNView.
+/// Flutter platform view that hosts an ARSCNView and owns the full
+/// ARKit + GARSession (Geospatial) lifecycle.
 ///
-/// Lifecycle is intentionally minimal at this stage — ARKit session
-/// configuration and anchor management are handled by GeospatialPlugin via
-/// `ARPlatformViewFactory.activeView`.  The view simply owns the ARSCNView
-/// so Flutter can embed it via UiKitView.
-class ARPlatformView: NSObject, FlutterPlatformView {
+/// Responsibilities:
+///   • Owns ARSCNView — no view-hierarchy walking required.
+///   • Initialises GARSession with geospatialMode = .enabled at construction.
+///   • Feeds ARKit frames to GARSession at 10 Hz once the session starts.
+///   • Exposes a MethodChannel ("com.ku.activeapp/ar_geospatial") so Flutter
+///     can call initSession, placeAnchor, and removeAnchor.
+///   • Renders each placed anchor as a billboard sphere via ARSCNViewDelegate.
+class ARPlatformView: NSObject,
+                      FlutterPlatformView,
+                      ARSessionDelegate,
+                      ARSCNViewDelegate,
+                      CLLocationManagerDelegate {
+
+  // MARK: - UI
 
   private let arSCNView: ARSCNView
 
-  init(frame: CGRect, viewId: Int64, args: Any?) {
+  // MARK: - GARSession
+
+  private var garSession: GARSession?
+  private var arFrameTimer: Timer?
+  private var frameCount = 0
+
+  // MARK: - Anchors
+
+  /// Maps Flutter-issued UUID strings to the live ARAnchor in the session.
+  private var anchorMap: [String: ARAnchor] = [:]
+
+  // MARK: - Channel
+
+  private var methodChannel: FlutterMethodChannel?
+
+  // MARK: - Location
+
+  private let locationManager = CLLocationManager()
+  private var latestLocation: CLLocation?
+  private var latestHeading:  CLHeading?
+
+  // MARK: - Init
+
+  init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
     arSCNView = ARSCNView(frame: frame)
     super.init()
-    setupView()
+
+    setupARSCNView()
+    setupLocationManager()
+    setupGARSession()
+    setupMethodChannel(messenger: messenger)
+  }
+
+  deinit {
+    arFrameTimer?.invalidate()
+    methodChannel?.setMethodCallHandler(nil)
+    arSCNView.session.pause()
   }
 
   // MARK: - FlutterPlatformView
 
-  func view() -> UIView {
-    return arSCNView
-  }
+  func view() -> UIView { arSCNView }
 
-  // MARK: - ARKit session access
+  // MARK: - Setup helpers
 
-  /// The underlying ARKit session.  GeospatialPlugin uses this to feed frames
-  /// to GARSession and to add/remove anchors.
-  var session: ARSession {
-    return arSCNView.session
-  }
-
-  /// The underlying ARSCNView.  GeospatialPlugin reads this to configure the
-  /// camera depth range and to observe anchor transforms.
-  var scnView: ARSCNView {
-    return arSCNView
-  }
-
-  // MARK: - Session control
-
-  /// Starts an ARWorldTrackingConfiguration with gravity-and-heading alignment
-  /// and horizontal + vertical plane detection.  GeospatialPlugin may later
-  /// upgrade this to ARGeoTrackingConfiguration if VPS is available.
-  func startSession() {
-    guard ARWorldTrackingConfiguration.isSupported else {
-      print("[ARPlatformView] ARWorldTracking not supported on this device")
-      return
-    }
-    let config = ARWorldTrackingConfiguration()
-    config.worldAlignment = .gravityAndHeading
-    config.planeDetection = [.horizontal, .vertical]
-    arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
-    print("[ARPlatformView] ARWorldTrackingConfiguration started")
-  }
-
-  func pauseSession() {
-    arSCNView.session.pause()
-    print("[ARPlatformView] ARKit session paused")
-  }
-
-  // MARK: - Private
-
-  private func setupView() {
+  private func setupARSCNView() {
+    arSCNView.delegate = self
+    arSCNView.session.delegate = self
     arSCNView.automaticallyUpdatesLighting = true
     arSCNView.autoenablesDefaultLighting = true
+    // Depth range: 1 cm near (no z-fighting) / 1 km far (distant anchors visible).
+    // ARKit resets pointOfView on session start, so we also re-apply in
+    // session(_:cameraDidChangeTrackingState:).
+    applyDepthRange()
+  }
 
-    // Camera depth range: 1 cm near (avoids z-fighting) / 1 km far (renders
-    // distant Geospatial anchors).  These mirror the values previously set
-    // inside GeospatialPlugin after discovering the ar_flutter_plugin view.
+  private func setupLocationManager() {
+    locationManager.delegate = self
+    locationManager.desiredAccuracy = kCLLocationAccuracyBest
+    locationManager.headingFilter = 1.0
+    locationManager.requestWhenInUseAuthorization()
+    locationManager.startUpdatingLocation()
+    locationManager.startUpdatingHeading()
+  }
+
+  private func setupGARSession() {
+    guard
+      let apiKey = Bundle.main.object(forInfoDictionaryKey: "ARCoreAPIKey") as? String,
+      !apiKey.isEmpty
+    else {
+      print("[ARPlatformView] ❌ ARCoreAPIKey missing from Info.plist — GARSession not started")
+      return
+    }
+
+    do {
+      let session = try GARSession(apiKey: apiKey, bundleIdentifier: "com.ku.activeapp")
+
+      let config = GARSessionConfiguration()
+      config.geospatialMode = .enabled          // critical — without this no VPS calls are made
+      var configError: NSError?
+      session.setConfiguration(config, error: &configError)
+
+      if let err = configError {
+        print("[ARPlatformView] ❌ GARSessionConfiguration failed: \(err.localizedDescription)")
+        return
+      }
+
+      garSession = session
+      print("[ARPlatformView] ✅ GARSession ready — geospatialMode = .enabled")
+    } catch {
+      print("[ARPlatformView] ❌ GARSession init failed: \(error.localizedDescription)")
+    }
+  }
+
+  private func setupMethodChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "com.ku.activeapp/ar_geospatial",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      DispatchQueue.main.async { self?.handle(call, result: result) }
+    }
+    methodChannel = channel
+  }
+
+  // MARK: - MethodChannel dispatch
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "initSession":           initSession(result: result)
+    case "placeAnchor":           placeAnchor(call: call, result: result)
+    case "removeAnchor":          removeAnchor(call: call, result: result)
+    case "getGeospatialAccuracy": getGeospatialAccuracy(result: result)
+    default:                      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  // MARK: - initSession
+
+  private func initSession(result: FlutterResult) {
+    let config: ARConfiguration
+
+    if ARGeoTrackingConfiguration.isSupported {
+      // VPS-backed geo-tracking — requires iPhone 12+ and cellular/internet.
+      let geo = ARGeoTrackingConfiguration()
+      geo.planeDetection = [.horizontal, .vertical]
+      config = geo
+      print("[ARPlatformView] Starting ARGeoTrackingConfiguration (VPS)")
+    } else {
+      // Gravity + compass fallback — all devices.
+      let world = ARWorldTrackingConfiguration()
+      world.worldAlignment = .gravityAndHeading
+      world.planeDetection = [.horizontal, .vertical]
+      config = world
+      print("[ARPlatformView] Starting ARWorldTrackingConfiguration (gravity+heading fallback)")
+    }
+
+    arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
+    startFrameFeedTimer()
+    result(nil)
+  }
+
+  // MARK: - placeAnchor
+
+  /// Places an ARGeoAnchor at the given WGS-84 coordinate and renders it as
+  /// a billboard sphere.  Returns {"anchorId": String} to Flutter.
+  private func placeAnchor(call: FlutterMethodCall, result: FlutterResult) {
+    guard
+      let args = call.arguments as? [String: Any],
+      let lat  = args["latitude"]  as? Double,
+      let lng  = args["longitude"] as? Double
+    else {
+      result(FlutterError(code: "BAD_ARGS",
+                          message: "latitude and longitude are required",
+                          details: nil))
+      return
+    }
+
+    let altitude = args["altitude"] as? Double
+    let coord    = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+
+    let anchor: ARAnchor = altitude.map {
+      ARGeoAnchor(coordinate: coord, altitude: $0)
+    } ?? ARGeoAnchor(coordinate: coord)   // terrain-relative when altitude omitted
+
+    arSCNView.session.add(anchor: anchor)
+
+    let anchorId = UUID().uuidString
+    anchorMap[anchorId] = anchor
+    print("[ARPlatformView] ✅ placeAnchor id=\(anchorId) lat=\(lat) lng=\(lng) alt=\(altitude.map(String.init) ?? "terrain")")
+    result(["anchorId": anchorId])
+  }
+
+  // MARK: - removeAnchor
+
+  private func removeAnchor(call: FlutterMethodCall, result: FlutterResult) {
+    guard
+      let args     = call.arguments as? [String: Any],
+      let anchorId = args["anchorId"] as? String,
+      let anchor   = anchorMap.removeValue(forKey: anchorId)
+    else {
+      result(FlutterError(code: "NOT_FOUND", message: "Anchor not found", details: nil))
+      return
+    }
+    arSCNView.session.remove(anchor: anchor)
+    print("[ARPlatformView] Removed anchor id=\(anchorId)")
+    result(nil)
+  }
+
+  // MARK: - GARSession frame feed
+
+  private func startFrameFeedTimer() {
+    arFrameTimer?.invalidate()
+    arFrameTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+      guard
+        let self,
+        let garSess = self.garSession,
+        let frame   = self.arSCNView.session.currentFrame
+      else { return }
+      do {
+        try garSess.update(frame)
+        self.frameCount += 1
+        if self.frameCount == 1 || self.frameCount % 100 == 0 {
+          print("[ARPlatformView] GARSession frame #\(self.frameCount) delivered")
+        }
+      } catch {
+        if self.frameCount < 5 {
+          print("[ARPlatformView] GARSession.update (non-fatal): \(error.localizedDescription)")
+        }
+      }
+    }
+    print("[ARPlatformView] Frame-feed timer started at 10 Hz")
+  }
+
+  // MARK: - ARSCNViewDelegate — sphere rendering
+
+  func renderer(_ renderer: SCNSceneRenderer, nodeFor anchor: ARAnchor) -> SCNNode? {
+    guard anchor is ARGeoAnchor else { return nil }
+    return makeSphereNode()
+  }
+
+  /// A glowing blue sphere with a billboard constraint so it always faces the
+  /// camera, giving the appearance of a 2-D pin in world space.
+  private func makeSphereNode() -> SCNNode {
+    let sphere = SCNSphere(radius: 0.3)
+    let mat = SCNMaterial()
+    mat.diffuse.contents  = UIColor.systemBlue.withAlphaComponent(0.85)
+    mat.emission.contents = UIColor.systemBlue.withAlphaComponent(0.3)
+    mat.lightingModel     = .phong
+    sphere.materials      = [mat]
+
+    let node = SCNNode(geometry: sphere)
+
+    // Billboard on Y-axis: node rotates to face camera but stays upright.
+    let bb = SCNBillboardConstraint()
+    bb.freeAxes = .Y
+    node.constraints = [bb]
+
+    return node
+  }
+
+  // MARK: - ARSessionDelegate
+
+  func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+    // Re-apply depth range each time ARKit rebuilds the camera node.
+    applyDepthRange()
+    print("[ARPlatformView] Tracking state: \(camera.trackingState)")
+  }
+
+  func session(_ session: ARSession, didFailWithError error: Error) {
+    print("[ARPlatformView] ❌ ARSession failed: \(error.localizedDescription)")
+  }
+
+  func sessionWasInterrupted(_ session: ARSession) {
+    print("[ARPlatformView] ARSession interrupted")
+    arFrameTimer?.invalidate()
+  }
+
+  func sessionInterruptionEnded(_ session: ARSession) {
+    print("[ARPlatformView] ARSession interruption ended — restarting")
+    initSession(result: { _ in })
+  }
+
+  // MARK: - getGeospatialAccuracy
+
+  /// Mirrors the GeospatialPlugin.getGeospatialAccuracy response shape so the
+  /// Dart service can parse it without any changes.
+  ///
+  /// Priority: ARGeoTrackingStatus (VPS) → CLLocation (GPS fallback).
+  private func getGeospatialAccuracy(result: FlutterResult) {
+    var hAcc         = 0.0
+    var vAcc         = 0.0
+    var hdgAcc       = 5.0
+    var trackingMode = "INERTIAL"
+    var sessionState = "Initializing"
+
+    // ── ARGeoTrackingStatus (Apple Maps VPS) ──────────────────────────────
+    if let frame     = arSCNView.session.currentFrame,
+       let geoStatus = frame.geoTrackingStatus {
+      switch geoStatus.state {
+      case .localized:
+        hAcc = 3.0;  vAcc = 2.0
+        trackingMode = "VPS";  sessionState = "Tracking"
+      case .localizing:
+        hAcc = 15.0; vAcc = 8.0
+        sessionState = "Localizing"
+      case .initializing:
+        hAcc = 25.0; vAcc = 12.0
+      default:
+        break
+      }
+    }
+
+    // ── GPS fallback ──────────────────────────────────────────────────────
+    guard let loc = latestLocation else {
+      result([String: Any]())
+      return
+    }
+
+    if hAcc == 0, loc.horizontalAccuracy > 0 {
+      hAcc = loc.horizontalAccuracy
+      vAcc = loc.verticalAccuracy > 0 ? loc.verticalAccuracy : hAcc * 1.5
+    }
+
+    guard hAcc > 0 else {
+      result([String: Any]())
+      return
+    }
+
+    let heading: Double = {
+      if let h = latestHeading, h.trueHeading >= 0 { return h.trueHeading }
+      return loc.course >= 0 ? loc.course : 0.0
+    }()
+    if let h = latestHeading { hdgAcc = h.headingAccuracy }
+
+    result([
+      "horizontalAccuracy" : hAcc,
+      "verticalAccuracy"   : vAcc,
+      "headingAccuracy"    : hdgAcc,
+      "heading"            : heading,
+      "latitude"           : loc.coordinate.latitude,
+      "longitude"          : loc.coordinate.longitude,
+      "altitude"           : loc.altitude,
+      "trackingMode"       : trackingMode,
+      "sessionState"       : sessionState,
+    ] as [String: Any])
+  }
+
+  // MARK: - CLLocationManagerDelegate
+
+  func locationManager(_ manager: CLLocationManager,
+                        didUpdateLocations locations: [CLLocation]) {
+    latestLocation = locations.last
+  }
+
+  func locationManager(_ manager: CLLocationManager,
+                        didUpdateHeading newHeading: CLHeading) {
+    latestHeading = newHeading
+  }
+
+  // MARK: - Helpers
+
+  private func applyDepthRange() {
     arSCNView.pointOfView?.camera?.zNear = 0.01
-    arSCNView.pointOfView?.camera?.zFar = 1_000.0
+    arSCNView.pointOfView?.camera?.zFar  = 1_000.0
   }
 }

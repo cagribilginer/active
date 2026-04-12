@@ -2,15 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:ar_flutter_plugin/ar_flutter_plugin.dart';
-import 'package:ar_flutter_plugin/datatypes/config_planedetection.dart';
-import 'package:ar_flutter_plugin/managers/ar_anchor_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_location_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_object_manager.dart';
-import 'package:ar_flutter_plugin/managers/ar_session_manager.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
+import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
@@ -18,6 +13,7 @@ import 'package:active/features/ar_experience/presentation/controllers/ar_experi
 import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_debug_test_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compass_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
@@ -159,14 +155,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   // ── AR view lifecycle ─────────────────────────────────────────────────────
 
-  void _onARViewCreated(
-    ARSessionManager  sessionManager,
-    ARObjectManager   objectManager,
-    ARAnchorManager   anchorManager,
-    ARLocationManager locationManager,
-  ) {
-    _arSessionService.onArViewCreated(
-        sessionManager, objectManager, anchorManager, locationManager);
+  /// Called by [ARGeospatialView] once the native UiKitView is embedded and
+  /// the MethodChannel is live.  Replaces the old four-manager callback.
+  void _onARViewCreated(ARGeospatialController controller) {
+    _arSessionService.onControllerReady(controller);
 
     setState(() => _isArViewReady = true);
     ref.read(geospatialProvider.notifier).onSessionInitialising();
@@ -274,10 +266,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               fit: StackFit.expand,
               children: [
                 if (_isArActive)
-                  ARView(
-                    onARViewCreated: _onARViewCreated,
-                    planeDetectionConfig:
-                        PlaneDetectionConfig.horizontalAndVertical,
+                  ARGeospatialView(
+                    onViewCreated: _onARViewCreated,
                   )
                 else
                   Container(

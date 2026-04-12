@@ -32,11 +32,10 @@ target 'Runner' do
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 
-  # ARCore/Geospatial subspec — required for GARSessionConfiguration.geospatialMode
-  # and the Geospatial (VPS/Earth) API. Without this explicit dependency the
-  # geospatialMode property does not exist and the build fails with
-  # "no member 'geospatialMode'". Minimum version with Geospatial API is 1.33.0.
-  pod 'ARCore/Geospatial', '>= 1.33.0'
+  # Local vendored pod — three pre-built XCFrameworks placed under
+  # ios/LocalPods/ARCoreGeospatial/Frameworks/ (Cloud Anchors excluded).
+  # See ARCoreGeospatial.podspec for details on the Firebase non-dependency.
+  pod 'ARCoreGeospatial', :path => 'LocalPods/ARCoreGeospatial'
   target 'RunnerTests' do
     inherit! :search_paths
   end
