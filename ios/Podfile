@@ -33,10 +33,9 @@ target 'Runner' do
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
 
   # ARCore/Geospatial subspec — required for GARSessionConfiguration.geospatialMode
-  # and the Geospatial (VPS/Earth) API.  ar_flutter_plugin only pulls in
-  # ARCore/CloudAnchors; without this explicit dep the geospatialMode property
-  # does not exist and the build fails with "no member 'geospatialMode'".
-  # Minimum version that ships the Geospatial API is 1.33.0.
+  # and the Geospatial (VPS/Earth) API. Without this explicit dependency the
+  # geospatialMode property does not exist and the build fails with
+  # "no member 'geospatialMode'". Minimum version with Geospatial API is 1.33.0.
   pod 'ARCore/Geospatial', '>= 1.33.0'
   target 'RunnerTests' do
     inherit! :search_paths

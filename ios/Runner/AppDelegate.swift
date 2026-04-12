@@ -58,6 +58,17 @@ import UIKit
 
     GeneratedPluginRegistrant.register(with: self)
 
+    // ── AR platform view ─────────────────────────────────────────────────
+    // ARPlatformViewFactory vends ARSCNView instances embedded via UiKitView
+    // in Flutter.  The view type identifier must match the Dart side:
+    //   UiKitView(viewType: "com.ku.activeapp/ar_view")
+    let arRegistrar = self.registrar(forPlugin: "ARPlatformViewPlugin")!
+    arRegistrar.register(
+      ARPlatformViewFactory(messenger: arRegistrar.messenger()),
+      withId: "com.ku.activeapp/ar_view"
+    )
+    print("[AppDelegate] ✅ ARPlatformViewFactory registered for com.ku.activeapp/ar_view")
+
     // ── Geospatial platform-channel plugin ───────────────────────────────
     // Registered via the registrar API so it works regardless of whether
     // the root FlutterViewController is ready at this point.
