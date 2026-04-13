@@ -52,6 +52,14 @@ class ARPlatformView: NSObject,
   /// Cached result from the last `checkVpsAvailability` call.
   private var vpsAvailability: String = "Unknown"
 
+  // MARK: - VPS pre-session check
+
+  /// Timer that monitors earth tracking state after session init.
+  /// If after 10 s the device has not localized, we emit `vpsStatusChanged`.
+  private var vpsCheckTimer: Timer?
+  private var vpsCheckElapsed: Int = 0
+  private static let vpsCheckTimeoutSeconds = 10
+
   // MARK: - Init
 
   init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
@@ -65,9 +73,14 @@ class ARPlatformView: NSObject,
   }
 
   deinit {
-    arFrameTimer?.invalidate()
+    teardownSession()
+    locationManager.stopUpdatingLocation()
+    locationManager.stopUpdatingHeading()
+    locationManager.delegate = nil
     methodChannel?.setMethodCallHandler(nil)
-    arSCNView.session.pause()
+    methodChannel = nil
+    arSCNView.delegate = nil
+    arSCNView.session.delegate = nil
   }
 
   // MARK: - FlutterPlatformView
@@ -91,9 +104,17 @@ class ARPlatformView: NSObject,
     locationManager.delegate = self
     locationManager.desiredAccuracy = kCLLocationAccuracyBest
     locationManager.headingFilter = 1.0
+
+    print("[ARPlatformView][VPS] Requesting location authorization")
     locationManager.requestWhenInUseAuthorization()
-    locationManager.startUpdatingLocation()
-    locationManager.startUpdatingHeading()
+
+    if isLocationAuthorized(currentLocationAuthorizationStatus()) {
+      locationManager.startUpdatingLocation()
+      locationManager.startUpdatingHeading()
+      print("[ARPlatformView][VPS] Location updates started (already authorized)")
+    } else {
+      print("[ARPlatformView][VPS] Waiting for location authorization before VPS checks")
+    }
   }
 
   private func setupGARSession() {
@@ -153,6 +174,9 @@ class ARPlatformView: NSObject,
   // MARK: - initSession
 
   private func initSession(result: FlutterResult) {
+    // Ensure any previous run is fully stopped before re-starting.
+    teardownSession()
+
     let config: ARConfiguration
 
     if #available(iOS 14.0, *), ARGeoTrackingConfiguration.isSupported {
@@ -172,7 +196,110 @@ class ARPlatformView: NSObject,
 
     arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     startFrameFeedTimer()
+    startVpsPreSessionCheck()
     result(nil)
+  }
+
+  // MARK: - VPS pre-session availability monitor
+
+  /// Starts a 1 Hz timer that:
+  ///   1. Queries `garSession.checkVPSAvailability(at:)` at the current coordinate.
+  ///   2. Inspects `garFrame.earth.trackingState` for localization progress.
+  ///
+  /// If after `vpsCheckTimeoutSeconds` the device is still not tracking
+  /// (earth trackingState != .tracking or VPS returned unavailable), the method
+  /// sends a `vpsStatusChanged` event to Flutter so the UI can block access.
+  private func startVpsPreSessionCheck() {
+    vpsCheckTimer?.invalidate()
+    vpsCheckElapsed = 0
+
+    vpsCheckTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+      guard let self else { timer.invalidate(); return }
+
+      self.vpsCheckElapsed += 1
+
+      let authStatus = self.currentLocationAuthorizationStatus()
+      if !self.isLocationAuthorized(authStatus) {
+        print("[ARPlatformView][VPS] Waiting for location authorization (status=\(self.describe(authStatus)))")
+        return
+      }
+
+      // ── 1. Proactive VPS geographic availability query ──────────────
+      if let garSess = self.garSession, let loc = self.latestLocation {
+        print("[ARPlatformView][VPS] checkVPSAvailability called lat=\(loc.coordinate.latitude) lng=\(loc.coordinate.longitude)")
+        garSess.checkVPSAvailability(coordinate: loc.coordinate) { [weak self] availability in
+          guard let self else { return }
+          DispatchQueue.main.async {
+            print("[ARPlatformView][VPS] checkVPSAvailability returned: \(self.describe(availability))")
+            switch availability {
+            case .available:
+              self.vpsAvailability = "Available"
+            case .unavailable:
+              self.vpsAvailability = "Unavailable"
+              // Immediately notify Flutter — VPS is definitively unavailable.
+              self.emitVpsStatus(isAvailable: false, reason: "VPS not available at this location")
+              self.vpsCheckTimer?.invalidate()
+              self.vpsCheckTimer = nil
+            default:
+              self.vpsAvailability = "Unknown"
+            }
+          }
+        }
+      } else if self.garSession == nil {
+        print("[ARPlatformView][VPS] Skipping check — GARSession not ready")
+      } else {
+        print("[ARPlatformView][VPS] Skipping check — latestLocation is nil")
+      }
+
+      // ── 2. Earth tracking state inspection ──────────────────────────
+      var earthTracking = false
+      if let garSess = self.garSession,
+         let frame = self.arSCNView.session.currentFrame {
+        do {
+          let garFrame = try garSess.update(frame)
+            if garFrame.earth?.trackingState == .tracking {
+            earthTracking = true
+          }
+        } catch {
+          // Non-fatal — keep waiting.
+        }
+      }
+
+      // If earth is tracking and VPS is available, we're good — stop checking.
+      if earthTracking && self.vpsAvailability == "Available" {
+        self.emitVpsStatus(isAvailable: true, reason: "VPS localized")
+        timer.invalidate()
+        self.vpsCheckTimer = nil
+        return
+      }
+
+      // ── 3. Timeout — earth never started tracking ───────────────────
+      if self.vpsCheckElapsed >= ARPlatformView.vpsCheckTimeoutSeconds {
+        let reason: String
+        if self.vpsAvailability == "Unavailable" {
+          reason = "VPS not available at this location"
+        } else if !earthTracking {
+          reason = "Localization failed after \(ARPlatformView.vpsCheckTimeoutSeconds)s"
+        } else {
+          reason = "VPS status unknown — location may not be accurate"
+        }
+        self.emitVpsStatus(isAvailable: false, reason: reason)
+        timer.invalidate()
+        self.vpsCheckTimer = nil
+      }
+    }
+
+    print("[ARPlatformView] VPS pre-session check started (timeout: \(ARPlatformView.vpsCheckTimeoutSeconds)s)")
+  }
+
+  /// Sends a `vpsStatusChanged` event to Flutter via the MethodChannel.
+  private func emitVpsStatus(isAvailable: Bool, reason: String) {
+    print("[ARPlatformView][VPS] MethodChannel.invokeMethod(vpsStatusChanged) isAvailable=\(isAvailable) reason=\(reason)")
+    methodChannel?.invokeMethod("vpsStatusChanged", arguments: [
+      "isAvailable": isAvailable,
+      "reason": reason,
+    ])
+    print("[ARPlatformView] vpsStatusChanged → available=\(isAvailable) reason=\(reason)")
   }
 
   // MARK: - placeAnchor
@@ -241,19 +368,31 @@ class ARPlatformView: NSObject,
   private func checkVpsAvailability(result: @escaping FlutterResult) {
     guard let garSess = garSession else {
       vpsAvailability = "Unknown"
+      print("[ARPlatformView][VPS] checkVpsAvailability (Flutter call) skipped — GARSession nil")
+      result(["vpsAvailability": vpsAvailability])
+      return
+    }
+
+    let authStatus = currentLocationAuthorizationStatus()
+    guard isLocationAuthorized(authStatus) else {
+      vpsAvailability = "Unknown"
+      print("[ARPlatformView][VPS] checkVpsAvailability (Flutter call) waiting for auth (status=\(describe(authStatus)))")
       result(["vpsAvailability": vpsAvailability])
       return
     }
 
     guard let loc = latestLocation else {
       vpsAvailability = "Unknown"
+      print("[ARPlatformView][VPS] checkVpsAvailability (Flutter call) skipped — latestLocation nil")
       result(["vpsAvailability": vpsAvailability])
       return
     }
 
+    print("[ARPlatformView][VPS] checkVpsAvailability (Flutter call) at lat=\(loc.coordinate.latitude) lng=\(loc.coordinate.longitude)")
     garSess.checkVPSAvailability(coordinate: loc.coordinate) { [weak self] availability in
       guard let self else { return }
       DispatchQueue.main.async {
+        print("[ARPlatformView][VPS] checkVpsAvailability (Flutter call) returned: \(self.describe(availability))")
         switch availability {
         case .available:
           self.vpsAvailability = "Available"
@@ -307,6 +446,31 @@ class ARPlatformView: NSObject,
       }
     }
     print("[ARPlatformView] Frame-feed timer started at 10 Hz")
+  }
+
+  // MARK: - Session teardown
+
+  /// Fully stops timers and ARKit state so a fresh session can be created.
+  private func teardownSession() {
+    arFrameTimer?.invalidate()
+    arFrameTimer = nil
+    vpsCheckTimer?.invalidate()
+    vpsCheckTimer = nil
+    vpsCheckElapsed = 0
+    frameCount = 0
+
+    if let anchors = arSCNView.session.currentFrame?.anchors {
+      for anchor in anchors {
+        arSCNView.session.remove(anchor: anchor)
+      }
+    }
+    anchorMap.removeAll()
+
+    arSCNView.session.pause()
+    garSession = nil
+    vpsAvailability = "Unknown"
+
+    print("[ARPlatformView] Session teardown complete")
   }
 
   // MARK: - ARSCNViewDelegate — sphere rendering
@@ -453,6 +617,26 @@ class ARPlatformView: NSObject,
 
   // MARK: - CLLocationManagerDelegate
 
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    let status = manager.authorizationStatus
+    print("[ARPlatformView][Location] Authorization changed: \(describe(status))")
+    if isLocationAuthorized(status) {
+      manager.startUpdatingLocation()
+      manager.startUpdatingHeading()
+      print("[ARPlatformView][Location] Authorized — started location + heading updates")
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager,
+                       didChangeAuthorization status: CLAuthorizationStatus) {
+    print("[ARPlatformView][Location] Legacy authorization callback: \(describe(status))")
+    if isLocationAuthorized(status) {
+      manager.startUpdatingLocation()
+      manager.startUpdatingHeading()
+      print("[ARPlatformView][Location] Authorized (legacy callback) — started updates")
+    }
+  }
+
   func locationManager(_ manager: CLLocationManager,
                         didUpdateLocations locations: [CLLocation]) {
     latestLocation = locations.last
@@ -468,5 +652,55 @@ class ARPlatformView: NSObject,
   private func applyDepthRange() {
     arSCNView.pointOfView?.camera?.zNear = 0.01
     arSCNView.pointOfView?.camera?.zFar  = 1_000.0
+  }
+
+  private func currentLocationAuthorizationStatus() -> CLAuthorizationStatus {
+    if #available(iOS 14.0, *) {
+      return locationManager.authorizationStatus
+    }
+    return CLLocationManager.authorizationStatus()
+  }
+
+  private func isLocationAuthorized(_ status: CLAuthorizationStatus) -> Bool {
+    switch status {
+    case .authorizedAlways, .authorizedWhenInUse:
+      return true
+    default:
+      return false
+    }
+  }
+
+  private func describe(_ status: CLAuthorizationStatus) -> String {
+    switch status {
+    case .authorizedAlways:
+      return "authorizedAlways"
+    case .authorizedWhenInUse:
+      return "authorizedWhenInUse"
+    case .denied:
+      return "denied"
+    case .restricted:
+      return "restricted"
+    case .notDetermined:
+      return "notDetermined"
+    @unknown default:
+      return "unknown"
+    }
+  }
+
+  private func describe(_ availability: GARVPSAvailability) -> String {
+    switch availability {
+    case .available:
+      return "available"
+    case .unavailable:
+      return "unavailable"
+    case .errorInternal:
+      return "errorInternal"
+    case .errorNetworkConnection:
+      return "errorNetworkConnection"
+    case .unknown:
+      return "unknown"
+    @unknown default:
+      return "unknown(\(availability.rawValue))"
+    }
   }
 }

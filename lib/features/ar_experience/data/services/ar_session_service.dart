@@ -17,7 +17,6 @@
 //   • Accuracy is polled via getGeospatialAccuracy() on the MethodChannel.
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -35,7 +34,7 @@ enum GeospatialConfidence { none, low, ready }
 extension GeospatialConfidenceX on GeospatialConfidence {
   static GeospatialConfidence fromAccuracy(double hAcc) {
     if (hAcc <= kPlacementHAccThreshold) return GeospatialConfidence.ready;
-    if (hAcc <= 25.0)                    return GeospatialConfidence.low;
+    if (hAcc <= 25.0) return GeospatialConfidence.low;
     return GeospatialConfidence.none;
   }
 
@@ -43,8 +42,8 @@ extension GeospatialConfidenceX on GeospatialConfidence {
 
   String get label => switch (this) {
     GeospatialConfidence.ready => 'Ready',
-    GeospatialConfidence.low   => 'Low',
-    GeospatialConfidence.none  => 'None',
+    GeospatialConfidence.low => 'Low',
+    GeospatialConfidence.none => 'None',
   };
 }
 
@@ -55,15 +54,15 @@ enum VpsAvailability { available, unavailable, unknown }
 
 extension VpsAvailabilityX on VpsAvailability {
   static VpsAvailability fromString(String value) => switch (value) {
-    'Available'   => VpsAvailability.available,
+    'Available' => VpsAvailability.available,
     'Unavailable' => VpsAvailability.unavailable,
-    _             => VpsAvailability.unknown,
+    _ => VpsAvailability.unknown,
   };
 
   String get label => switch (this) {
-    VpsAvailability.available   => 'Available',
+    VpsAvailability.available => 'Available',
     VpsAvailability.unavailable => 'Unavailable',
-    VpsAvailability.unknown     => 'Unknown',
+    VpsAvailability.unknown => 'Unknown',
   };
 }
 
@@ -71,7 +70,7 @@ class ArLocationUpdate {
   final double? latitude;
   final double? longitude;
   final double? smoothedHeading;
-  final double  horizontalAccuracy;
+  final double horizontalAccuracy;
   final GeospatialConfidence confidence;
   final VpsAvailability vpsAvailability;
   final String earthState;
@@ -91,34 +90,33 @@ class ArLocationUpdate {
 
 class ArAnchorInfo {
   final String id;
-  final bool   isActive;
+  final bool isActive;
   const ArAnchorInfo({required this.id, required this.isActive});
 }
 
 // ── Service ────────────────────────────────────────────────────────────────────
 
 class ArSessionService {
-
   // ── Target POI ──────────────────────────────────────────────────────────────
   static const double _kMutluLat = 41.08467562554491;
   static const double _kMutluLng = 29.00239606279868;
-  static const String _kMutluId  = 'poi_mutlu_mini_market';
+  static const String _kMutluId = 'poi_mutlu_mini_market';
 
   // ── Controller (injected when UiKitView is ready) ────────────────────────────
   ARGeospatialController? _controller;
 
   // ── Session state ────────────────────────────────────────────────────────────
-  bool   _isInitialized   = false;
-  bool   _beaconPlaced    = false;
-  bool   _placingBeacon   = false;
-  String _trackingState   = 'notAvailable';
+  bool _isInitialized = false;
+  bool _beaconPlaced = false;
+  bool _placingBeacon = false;
+  String _trackingState = 'notAvailable';
 
   // ── Accuracy state ───────────────────────────────────────────────────────────
-  double  _horizontalAccuracy = double.infinity;
+  double _horizontalAccuracy = double.infinity;
   double? _deviceLat;
   double? _deviceLng;
   double? _smoothedHeading;
-  double  _placementHAcc = double.infinity;
+  double _placementHAcc = double.infinity;
 
   GeospatialConfidence _confidence = GeospatialConfidence.none;
   GeospatialConfidence get confidence => _confidence;
@@ -149,12 +147,18 @@ class ArSessionService {
 
   // ── Streams ──────────────────────────────────────────────────────────────────
 
-  final _confidenceController  = StreamController<GeospatialConfidence>.broadcast();
-  final _nodeTapController     = StreamController<String>.broadcast();
-  final _planeTapController    = StreamController<GeospatialConfidence>.broadcast();
+  final _confidenceController =
+      StreamController<GeospatialConfidence>.broadcast();
+  final _nodeTapController = StreamController<String>.broadcast();
+  final _planeTapController =
+      StreamController<GeospatialConfidence>.broadcast();
   final _firstAnchorController = StreamController<String>.broadcast();
-  final _anchorUpdateController= StreamController<List<ArAnchorInfo>>.broadcast();
-  final _locationController    = StreamController<ArLocationUpdate>.broadcast();
+  final _anchorUpdateController =
+      StreamController<List<ArAnchorInfo>>.broadcast();
+  final _locationController = StreamController<ArLocationUpdate>.broadcast();
+  final _vpsBlockController = StreamController<VpsStatusEvent>.broadcast();
+
+  StreamSubscription<VpsStatusEvent>? _vpsStatusSub;
 
   /// Emits when GPS/VPS confidence changes — used to gate beacon placement.
   Stream<GeospatialConfidence> get confidenceStream =>
@@ -175,10 +179,15 @@ class ArSessionService {
   Stream<String> get firstAnchorPlaced => _firstAnchorController.stream;
 
   /// Emits the anchor list after each placement or removal.
-  Stream<List<ArAnchorInfo>> get anchorUpdates => _anchorUpdateController.stream;
+  Stream<List<ArAnchorInfo>> get anchorUpdates =>
+      _anchorUpdateController.stream;
 
   /// Emits every accuracy-poll cycle — consumed by ArPoiCompassOverlay.
   Stream<ArLocationUpdate> get locationStream => _locationController.stream;
+
+  /// Emits when the native pre-session VPS check resolves.
+  /// If [VpsStatusEvent.isAvailable] is false, the AR experience must be blocked.
+  Stream<VpsStatusEvent> get vpsBlockStream => _vpsBlockController.stream;
 
   ArLocationUpdate? _latestLocation;
 
@@ -195,9 +204,28 @@ class ArSessionService {
   ///
   /// Replaces the old [onArViewCreated(ARSessionManager, ...)] signature.
   Future<void> onControllerReady(ARGeospatialController controller) async {
-    _controller    = controller;
+    _controller = controller;
     _isInitialized = true;
     _trackingState = 'normal';
+
+    // Listen for native VPS pre-session check results.
+    _vpsStatusSub?.cancel();
+    _vpsStatusSub = controller.vpsStatusStream.listen((event) {
+      debugPrint(
+        '[AR] vpsBlockStream → available=${event.isAvailable} '
+        'reason=${event.reason}',
+      );
+
+      // Strict policy: native negative VPS signal takes precedence over
+      // test-mode confidence overrides.
+      if (!event.isAvailable) {
+        _vpsAvailability = VpsAvailability.unavailable;
+      }
+
+      if (!_vpsBlockController.isClosed) {
+        _vpsBlockController.add(event);
+      }
+    });
 
     // Start ARKit session inside the native view.
     await controller.initSession().catchError((dynamic e) {
@@ -241,12 +269,12 @@ class ArSessionService {
       final raw = await _controller!.getGeospatialAccuracy();
       if (raw.isEmpty) return;
 
-      final hAcc = (raw['horizontalAccuracy'] as num?)?.toDouble()
-          ?? double.infinity;
+      final hAcc =
+          (raw['horizontalAccuracy'] as num?)?.toDouble() ?? double.infinity;
       _horizontalAccuracy = hAcc;
 
-      final lat = (raw['latitude']  as num?)?.toDouble();
-      final lng  = (raw['longitude'] as num?)?.toDouble();
+      final lat = (raw['latitude'] as num?)?.toDouble();
+      final lng = (raw['longitude'] as num?)?.toDouble();
       if (lat != null && lng != null) {
         _deviceLat = lat;
         _deviceLng = lng;
@@ -276,13 +304,13 @@ class ArSessionService {
 
       // Broadcast for ArPoiCompassOverlay.
       final update = ArLocationUpdate(
-        latitude:           _deviceLat,
-        longitude:          _deviceLng,
-        smoothedHeading:    _smoothedHeading,
+        latitude: _deviceLat,
+        longitude: _deviceLng,
+        smoothedHeading: _smoothedHeading,
         horizontalAccuracy: _horizontalAccuracy,
-        confidence:         _confidence,
-        vpsAvailability:    _vpsAvailability,
-        earthState:         _earthState,
+        confidence: _confidence,
+        vpsAvailability: _vpsAvailability,
+        earthState: _earthState,
       );
       _latestLocation = update;
       if (!_locationController.isClosed) _locationController.add(update);
@@ -291,17 +319,38 @@ class ArSessionService {
       final newConf = GeospatialConfidenceX.fromAccuracy(hAcc);
       if (newConf != _confidence) {
         _confidence = newConf;
-        if (!_confidenceController.isClosed) _confidenceController.add(_confidence);
-        debugPrint('[AR] Confidence → ${_confidence.label}  '
-            'hAcc=${hAcc.toStringAsFixed(1)} m');
+        if (!_confidenceController.isClosed)
+          _confidenceController.add(_confidence);
+        debugPrint(
+          '[AR] Confidence → ${_confidence.label}  '
+          'hAcc=${hAcc.toStringAsFixed(1)} m',
+        );
+      }
+
+      // Strict VPS block policy: unavailable always overrides accuracy/test mode.
+      if (_vpsAvailability == VpsAvailability.unavailable &&
+          _confidence != GeospatialConfidence.none) {
+        _confidence = GeospatialConfidence.none;
+        if (!_confidenceController.isClosed) {
+          _confidenceController.add(_confidence);
+        }
+        debugPrint(
+          '[AR] VPS unavailable: confidence forced to none '
+          '(strict priority over HomeTestMode)',
+        );
       }
 
       // ── Home Test Mode: bypass accuracy gate ──────────────────────────────
-      if (kHomeTestMode && _confidence != GeospatialConfidence.ready) {
+      if (kHomeTestMode &&
+          _vpsAvailability != VpsAvailability.unavailable &&
+          _confidence != GeospatialConfidence.ready) {
         _confidence = GeospatialConfidence.ready;
-        if (!_confidenceController.isClosed) _confidenceController.add(_confidence);
-        debugPrint('[AR] HomeTestMode: confidence forced to ready '
-            '(real hAcc=${hAcc.toStringAsFixed(1)} m)');
+        if (!_confidenceController.isClosed)
+          _confidenceController.add(_confidence);
+        debugPrint(
+          '[AR] HomeTestMode: confidence forced to ready '
+          '(real hAcc=${hAcc.toStringAsFixed(1)} m)',
+        );
       }
 
       // Gate: place beacon exactly once when accuracy is sufficient.
@@ -310,11 +359,14 @@ class ArSessionService {
       }
 
       // Re-anchor if accuracy improves significantly after placement.
-      if (_beaconPlaced && hAcc < _placementHAcc - kReanchorImprovementThreshold) {
-        debugPrint('[AR] Re-anchor: hAcc improved '
-            '${_placementHAcc.toStringAsFixed(1)} → ${hAcc.toStringAsFixed(1)} m');
-        _beaconPlaced     = false;
-        _placementHAcc    = double.infinity;
+      if (_beaconPlaced &&
+          hAcc < _placementHAcc - kReanchorImprovementThreshold) {
+        debugPrint(
+          '[AR] Re-anchor: hAcc improved '
+          '${_placementHAcc.toStringAsFixed(1)} → ${hAcc.toStringAsFixed(1)} m',
+        );
+        _beaconPlaced = false;
+        _placementHAcc = double.infinity;
         // Next poll cycle will re-trigger _placeBeacon().
       }
     } catch (e) {
@@ -330,7 +382,7 @@ class ArSessionService {
       return rawDeg;
     }
     var delta = rawDeg - _smoothedHeading!;
-    while (delta >  180) delta -= 360;
+    while (delta > 180) delta -= 360;
     while (delta < -180) delta += 360;
     _smoothedHeading = (_smoothedHeading! + _headingAlpha * delta + 360) % 360;
     return _smoothedHeading!;
@@ -344,15 +396,21 @@ class ArSessionService {
   /// No GLB loading, no scale management — all handled in ARPlatformView.swift.
   Future<void> _placeBeacon() async {
     if (_beaconPlaced || _placingBeacon || !isReadyForNodePlacement) return;
-    if (_deviceLat == null || _deviceLng == null)                     return;
-    if (_controller == null)                                           return;
+    if (_deviceLat == null || _deviceLng == null) return;
+    if (_controller == null) return;
 
     // 500 m distance guard — skip POIs in other cities.
     final distance = haversineDistance(
-        _deviceLat!, _deviceLng!, _kMutluLat, _kMutluLng);
+      _deviceLat!,
+      _deviceLng!,
+      _kMutluLat,
+      _kMutluLng,
+    );
     if (!kHomeTestMode && distance > 500.0) {
-      debugPrint('[AR] Beacon skipped — '
-          '${distance.toStringAsFixed(0)} m from target (> 500 m radius)');
+      debugPrint(
+        '[AR] Beacon skipped — '
+        '${distance.toStringAsFixed(0)} m from target (> 500 m radius)',
+      );
       return;
     }
 
@@ -360,17 +418,19 @@ class ArSessionService {
     try {
       // terrain-relative mode: omit altitude so ARKit resolves ground elevation.
       final result = await _controller!.placeAnchor(
-        latitude:  _kMutluLat,
+        latitude: _kMutluLat,
         longitude: _kMutluLng,
-        altitude:  null,        // terrain-relative
+        altitude: null, // terrain-relative
       );
 
-      _beaconPlaced  = true;
+      _beaconPlaced = true;
       _placementHAcc = _horizontalAccuracy;
-      debugPrint('[AR] ✅ Beacon placed  '
-          'dist=${distance.toStringAsFixed(1)} m  '
-          'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m  '
-          'anchor=${result.anchorId}');
+      debugPrint(
+        '[AR] ✅ Beacon placed  '
+        'dist=${distance.toStringAsFixed(1)} m  '
+        'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m  '
+        'anchor=${result.anchorId}',
+      );
 
       _emitAnchorUpdate();
       if (!_firstAnchorController.isClosed) {
@@ -422,7 +482,7 @@ class ArSessionService {
       // RemoveAnchor may throw if the anchor was never placed natively.
       debugPrint('[AR] clearAnchors: removeAnchor (non-fatal): $e');
     }
-    _beaconPlaced  = false;
+    _beaconPlaced = false;
     _placingBeacon = false;
     _placementHAcc = double.infinity;
     _emitAnchorUpdate();
@@ -435,7 +495,7 @@ class ArSessionService {
   /// Use this from the debug HUD to test the full placement flow without
   /// tearing down the camera session.
   Future<void> debugResetPlacementState() async {
-    _beaconPlaced  = false;
+    _beaconPlaced = false;
     _placingBeacon = false;
     _placementHAcc = double.infinity;
     _emitAnchorUpdate();
@@ -452,17 +512,19 @@ class ArSessionService {
   Future<void> pause() async {
     _accuracyPollTimer?.cancel();
     _accuracyPollTimer = null;
+    _vpsStatusSub?.cancel();
+    _vpsStatusSub = null;
     _controller?.dispose();
     _controller = null;
 
-    _isInitialized   = false;
-    _trackingState   = 'notAvailable';
-    _confidence      = GeospatialConfidence.none;
+    _isInitialized = false;
+    _trackingState = 'notAvailable';
+    _confidence = GeospatialConfidence.none;
     _vpsAvailability = VpsAvailability.unknown;
-    _earthState      = 'Disabled';
-    _beaconPlaced    = false;
-    _placingBeacon   = false;
-    _placementHAcc   = double.infinity;
+    _earthState = 'Disabled';
+    _beaconPlaced = false;
+    _placingBeacon = false;
+    _placementHAcc = double.infinity;
 
     debugPrint('[AR] Session paused');
   }
@@ -471,6 +533,7 @@ class ArSessionService {
 
   Future<void> dispose() async {
     _accuracyPollTimer?.cancel();
+    _vpsStatusSub?.cancel();
     _controller?.dispose();
     _isInitialized = false;
 
@@ -480,5 +543,6 @@ class ArSessionService {
     await _firstAnchorController.close();
     await _anchorUpdateController.close();
     await _locationController.close();
+    await _vpsBlockController.close();
   }
 }

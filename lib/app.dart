@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:active/core/theme/app_theme.dart';
+import 'package:active/core/navigation/app_navigator.dart';
 import 'package:active/core/navigation/app_router.dart';
 
 /// Root Application Widget
-/// 
+///
 /// This is the entry point for the A.C.T.I.V.E application.
 /// It sets up:
 /// - Dependency Injection (Service Locator)
@@ -17,6 +18,7 @@ class ActiveApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
+      navigatorKey: appNavigatorKey,
       title: 'A.C.T.I.V.E',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,

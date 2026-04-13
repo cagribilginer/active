@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
+import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
@@ -37,14 +38,17 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   final TextEditingController _inputController = TextEditingController();
   Timer? _autoSendTimer;
   StreamSubscription<String>? _nodeTapSub;
+  StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
 
   bool _isArActive = false;
   bool _isArViewReady = false;
   bool _permissionDenied = false;
+  bool _hasShownVpsBlockingDialogThisSession = false;
+  Key? _arViewInstanceKey;
 
   // ── POI info card state ───────────────────────────────────────────────────
-  bool          _showPoiCard    = false;
-  bool          _loadingDetails = false;
+  bool _showPoiCard = false;
+  bool _loadingDetails = false;
   PlaceDetails? _poiDetails;
 
   @override
@@ -59,11 +63,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
     // Listen for AR node taps and show the POI info card.
     _nodeTapSub = _arSessionService.nodeTaps.listen(_onArNodeTapped);
+    _vpsBlockSub = _arSessionService.vpsBlockStream.listen(_onVpsBlockEvent);
   }
 
   @override
   void dispose() {
     _nodeTapSub?.cancel();
+    _vpsBlockSub?.cancel();
     _voiceNotifier.reset();
     GetIt.instance<TtsService>().stop().ignore();
     _autoSendTimer?.cancel();
@@ -85,28 +91,28 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     if (!mounted) return;
 
     setState(() {
-      _showPoiCard    = true;
+      _showPoiCard = true;
       _loadingDetails = true;
-      _poiDetails     = null;
+      _poiDetails = null;
     });
 
     final details = await PlaceDetailsService.fetch(
       query: 'Mutlu Mini Market',
-      lat  : 41.0846294,
-      lng  : 29.0024227,
+      lat: 41.0846294,
+      lng: 29.0024227,
     );
 
     if (!mounted) return;
     setState(() {
-      _poiDetails     = details;
+      _poiDetails = details;
       _loadingDetails = false;
     });
   }
 
   void _closePoiCard() {
     setState(() {
-      _showPoiCard    = false;
-      _poiDetails     = null;
+      _showPoiCard = false;
+      _poiDetails = null;
       _loadingDetails = false;
     });
   }
@@ -130,10 +136,32 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     setState(() {
       _permissionDenied = false;
       _isArActive = true;
+      _hasShownVpsBlockingDialogThisSession = false;
+      _arViewInstanceKey = UniqueKey();
+      _isArViewReady = false;
     });
   }
 
-  Future<void> _onARGeospatialViewCreated(ARGeospatialController controller) async {
+  Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
+    debugPrint(
+      '[MainCompanionScreen] VPS event: available=${event.isAvailable} '
+      'reason=${event.reason}',
+    );
+
+    if (!mounted || !_isArActive) return;
+    if (event.isAvailable) return;
+    if (_hasShownVpsBlockingDialogThisSession) return;
+
+    _hasShownVpsBlockingDialogThisSession = true;
+    await showVpsUnavailableDialog();
+
+    if (!mounted) return;
+    await _pauseAr();
+  }
+
+  Future<void> _onARGeospatialViewCreated(
+    ARGeospatialController controller,
+  ) async {
     await _arSessionService.onControllerReady(controller);
     if (!mounted) return;
     setState(() => _isArViewReady = true);
@@ -142,9 +170,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Future<void> _openChatPage() async {
     await Navigator.push<void>(
       context,
-      MaterialPageRoute<void>(
-        builder: (_) => const MainCompanionChatPage(),
-      ),
+      MaterialPageRoute<void>(builder: (_) => const MainCompanionChatPage()),
     );
   }
 
@@ -162,16 +188,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     // Google Maps API key never kills the app.
     try {
       await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => const NavigationPage(),
-        ),
+        MaterialPageRoute<void>(builder: (_) => const NavigationPage()),
       );
     } catch (e) {
       debugPrint('[NAV] Map navigation failed: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open map: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not open map: $e')));
       }
     }
 
@@ -184,11 +208,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     setState(() {
       _isArActive = false;
       _isArViewReady = false;
+      _arViewInstanceKey = null;
     });
   }
 
   void _resumeAr() {
     _requestCameraAndStartAr();
+  }
+
+  Future<void> _toggleCameraFeed() async {
+    if (_isArActive) {
+      await _pauseAr();
+      return;
+    }
+    _resumeAr();
   }
 
   Future<void> _openNearbyPlaces() async {
@@ -204,10 +237,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     _inputController.clear();
 
-    await MainCompanionMessageController.sendMessage(
-      ref: ref,
-      text: text,
-    );
+    await MainCompanionMessageController.sendMessage(ref: ref, text: text);
   }
 
   @override
@@ -247,15 +277,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           fit: StackFit.expand,
           children: [
             if (_isArActive)
-              ARGeospatialView(onViewCreated: _onARGeospatialViewCreated)
+              ARGeospatialView(
+                key: _arViewInstanceKey,
+                onViewCreated: _onARGeospatialViewCreated,
+              )
             else
-              _PermissionStateView(
-                permissionDenied: _permissionDenied,
-                onRetryPressed: _requestCameraAndStartAr,
-                onOpenSettingsPressed: () async {
-                  await openAppSettings();
-                },
-              ),
+              _permissionDenied
+                  ? _PermissionStateView(
+                      permissionDenied: _permissionDenied,
+                      onRetryPressed: _requestCameraAndStartAr,
+                      onOpenSettingsPressed: () async {
+                        await openAppSettings();
+                      },
+                    )
+                  : const _CameraOffPlaceholder(),
 
             const Positioned(
               top: 0,
@@ -266,6 +301,24 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 child: Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: StatusBarPill(),
+                ),
+              ),
+            ),
+
+            Positioned(
+              top: 12,
+              right: 16,
+              child: SafeArea(
+                bottom: false,
+                child: FloatingActionButton.small(
+                  heroTag: 'camera_toggle',
+                  onPressed: _toggleCameraFeed,
+                  tooltip: _isArActive ? 'Turn Camera Off' : 'Turn Camera On',
+                  child: Icon(
+                    _isArActive
+                        ? Icons.videocam_rounded
+                        : Icons.videocam_off_rounded,
+                  ),
                 ),
               ),
             ),
@@ -316,9 +369,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             if (_isArActive && !_isArViewReady)
               const ColoredBox(
                 color: Color(0x22000000),
-                child: Center(
-                  child: CircularProgressIndicator(),
-                ),
+                child: Center(child: CircularProgressIndicator()),
               ),
 
             // ── POI Info Card — slides up when a beacon is tapped ───────────
@@ -327,22 +378,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             // taps while hidden (AnimatedSlide keeps the hit-test box live even
             // at opacity 0 via FractionalTranslation).
             Positioned(
-              left:   0,
-              right:  0,
+              left: 0,
+              right: 0,
               bottom: 0,
               child: IgnorePointer(
                 ignoring: !_showPoiCard,
                 child: AnimatedSlide(
-                  offset:   _showPoiCard ? Offset.zero : const Offset(0, 1),
+                  offset: _showPoiCard ? Offset.zero : const Offset(0, 1),
                   duration: const Duration(milliseconds: 280),
-                  curve:    Curves.easeOutCubic,
+                  curve: Curves.easeOutCubic,
                   child: AnimatedOpacity(
-                    opacity:  _showPoiCard ? 1.0 : 0.0,
+                    opacity: _showPoiCard ? 1.0 : 0.0,
                     duration: const Duration(milliseconds: 200),
                     child: ArPoiInfoCard(
-                      details  : _poiDetails,
+                      details: _poiDetails,
                       isLoading: _loadingDetails,
-                      onClose  : _closePoiCard,
+                      onClose: _closePoiCard,
                     ),
                   ),
                 ),
@@ -400,6 +451,44 @@ class _PermissionStateView extends StatelessWidget {
             ),
           ] else
             const CircularProgressIndicator(),
+        ],
+      ),
+    );
+  }
+}
+
+class _CameraOffPlaceholder extends StatelessWidget {
+  const _CameraOffPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0F1014), Color(0xFF050607)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: const [
+          Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 72),
+          SizedBox(height: 14),
+          Text(
+            'Camera is off',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          SizedBox(height: 6),
+          Text(
+            'Use the top-right button to restart AR.',
+            style: TextStyle(color: Colors.white54, fontSize: 13),
+          ),
         ],
       ),
     );

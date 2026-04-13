@@ -18,6 +18,7 @@ import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compass_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
+import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
 
 /// AR Experience Page — Geospatial mode with hAcc-gated beacon placement.
 ///
@@ -35,43 +36,49 @@ class ArExperiencePage extends ConsumerStatefulWidget {
 }
 
 class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
-  bool _isArActive    = false;
-  bool _isArViewReady = false;
+  bool _isArActive = false;
 
   late final ArSessionService _arSessionService;
 
-  StreamSubscription<String>?               _nodeTapSub;
+  StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<GeospatialConfidence>? _confidenceSub;
   StreamSubscription<GeospatialConfidence>? _planeTapSub;
-  StreamSubscription<String>?               _firstAnchorSub;
+  StreamSubscription<String>? _firstAnchorSub;
+  StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
 
   // ── Anchor-placed banner ──────────────────────────────────────────────────
   String? _anchorPlacedBannerName;
-  Timer?  _anchorBannerTimer;
+  Timer? _anchorBannerTimer;
 
   /// Mutlu Mini Market POI — resolved once and kept for the compass overlay.
   List<PoiData> _activePois = const [];
 
   // ── Scan-hint toast ───────────────────────────────────────────────────────
   Timer? _scanHintTimer;
-  bool   _showScanHint  = false;
+  bool _showScanHint = false;
   Timer? _scanHintHideTimer;
 
   // ── VPS warning layer ─────────────────────────────────────────────────
-  bool   _showLocationVerified = false;
+  bool _showLocationVerified = false;
   Timer? _locationVerifiedTimer;
 
   // ── Debug overlay ─────────────────────────────────────────────────────
-  bool _showDebugOverlay     = false;
+  bool _showDebugOverlay = false;
   bool _featurePointsEnabled = false;
+  bool _isVpsBlockingDialogShown = false;
 
   @override
   void initState() {
     super.initState();
     _arSessionService = getIt<ArSessionService>();
-    _nodeTapSub       = _arSessionService.nodeTaps.listen(_onBeaconTapped);
-    _planeTapSub      = _arSessionService.planeTaps.listen(_onPlaneTapWhileCalibrating);
-    _firstAnchorSub   = _arSessionService.firstAnchorPlaced.listen(_onFirstAnchorPlaced);
+    _nodeTapSub = _arSessionService.nodeTaps.listen(_onBeaconTapped);
+    _planeTapSub = _arSessionService.planeTaps.listen(
+      _onPlaneTapWhileCalibrating,
+    );
+    _firstAnchorSub = _arSessionService.firstAnchorPlaced.listen(
+      _onFirstAnchorPlaced,
+    );
+    _vpsBlockSub = _arSessionService.vpsBlockStream.listen(_onVpsBlockEvent);
   }
 
   @override
@@ -80,6 +87,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     _confidenceSub?.cancel();
     _planeTapSub?.cancel();
     _firstAnchorSub?.cancel();
+    _vpsBlockSub?.cancel();
     _scanHintTimer?.cancel();
     _scanHintHideTimer?.cancel();
     _anchorBannerTimer?.cancel();
@@ -92,7 +100,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   void _onBeaconTapped(String nodeId) {
     if (!mounted) return;
-    final pois   = fetchMockPOIs();
+    final pois = fetchMockPOIs();
     final tapped = {for (final p in pois) p.id: p}[nodeId];
     if (tapped == null) return;
 
@@ -102,15 +110,15 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     final anchor = placed.firstWhere(
       (a) => a.poiId == tapped.id || a.id == tapped.id,
       orElse: () => ArAnchorEntity(
-        id:          tapped.id,
-        poiId:       tapped.id,
-        poiName:     tapped.name,
-        latitude:    tapped.latitude,
-        longitude:   tapped.longitude,
-        altitude:    tapped.altitude,
+        id: tapped.id,
+        poiId: tapped.id,
+        poiName: tapped.name,
+        latitude: tapped.latitude,
+        longitude: tapped.longitude,
+        altitude: tapped.altitude,
         description: tapped.description,
-        metadata:    {'altitudeAboveTerrain': tapped.altitudeAboveTerrain},
-        createdAt:   DateTime.now(),
+        metadata: {'altitudeAboveTerrain': tapped.altitudeAboveTerrain},
+        createdAt: DateTime.now(),
       ),
     );
     _showPoiDetail(anchor, tapped);
@@ -121,31 +129,41 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   void _onPlaneTapWhileCalibrating(GeospatialConfidence confidence) {
     if (!mounted) return;
     final message = switch (confidence) {
-      GeospatialConfidence.none => '📡 Acquiring GPS signal… step outside and wait.',
-      GeospatialConfidence.low  => '🔄 Improving accuracy — move the phone slowly.',
-      _                         => '⏳ Almost ready — accuracy improving…',
+      GeospatialConfidence.none =>
+        '📡 Acquiring GPS signal… step outside and wait.',
+      GeospatialConfidence.low =>
+        '🔄 Improving accuracy — move the phone slowly.',
+      _ => '⏳ Almost ready — accuracy improving…',
     };
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
-      ..showSnackBar(SnackBar(
-        content: Text(message,
-            style: const TextStyle(color: Colors.white, fontSize: 13)),
-        backgroundColor: const Color(0xCC1A1A2E),
-        behavior:        SnackBarBehavior.floating,
-        margin:          const EdgeInsets.fromLTRB(16, 0, 16, 80),
-        duration:        const Duration(seconds: 3),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: const TextStyle(color: Colors.white, fontSize: 13),
+          ),
+          backgroundColor: const Color(0xCC1A1A2E),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 80),
+          duration: const Duration(seconds: 3),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
   }
 
   // ── First anchor placed ───────────────────────────────────────────────────
 
   void _onFirstAnchorPlaced(String anchorId) {
     if (!mounted) return;
-    final displayName = _activePois
-        .where((p) => p.id == anchorId)
-        .map((p) => p.name)
-        .firstOrNull ?? 'Beacon';
+    final displayName =
+        _activePois
+            .where((p) => p.id == anchorId)
+            .map((p) => p.name)
+            .firstOrNull ??
+        'Beacon';
 
     _anchorBannerTimer?.cancel();
     setState(() => _anchorPlacedBannerName = displayName);
@@ -154,12 +172,39 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     });
   }
 
+  Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
+    debugPrint(
+      '[ArExperiencePage] VPS event: available=${event.isAvailable} '
+      'reason=${event.reason}',
+    );
+    if (!mounted || !_isArActive) return;
+    if (event.isAvailable) return;
+    if (_isVpsBlockingDialogShown) return;
+
+    _isVpsBlockingDialogShown = true;
+    await showVpsUnavailableDialog();
+
+    if (!mounted) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    _isVpsBlockingDialogShown = false;
+  }
+
+  Future<void> _onTestWarningDialogPressed() async {
+    if (!mounted || _isVpsBlockingDialogShown) return;
+    debugPrint('[ArExperiencePage] Manual VPS warning dialog test triggered');
+    _isVpsBlockingDialogShown = true;
+    await showVpsUnavailableDialog();
+    _isVpsBlockingDialogShown = false;
+  }
+
   void _showPoiDetail(ArAnchorEntity anchor, PoiData? poiData) {
     showModalBottomSheet<void>(
-      context:            context,
-      backgroundColor:    Colors.transparent,
+      context: context,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder:            (_) => _PoiDetailSheet(anchor: anchor, poiData: poiData),
+      builder: (_) => _PoiDetailSheet(anchor: anchor, poiData: poiData),
     );
   }
 
@@ -170,12 +215,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   void _onARViewCreated(ARGeospatialController controller) {
     _arSessionService.onControllerReady(controller);
 
-    setState(() => _isArViewReady = true);
     ref.read(geospatialProvider.notifier).onSessionInitialising();
 
     _confidenceSub?.cancel();
-    _confidenceSub =
-        _arSessionService.confidenceStream.listen(_onConfidenceChanged);
+    _confidenceSub = _arSessionService.confidenceStream.listen(
+      _onConfidenceChanged,
+    );
   }
 
   void _onConfidenceChanged(GeospatialConfidence confidence) {
@@ -184,10 +229,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     final hAcc = _arSessionService.latestLocation?.horizontalAccuracy;
 
     if (confidence.canPlaceBeacon) {
-      ref.read(geospatialProvider.notifier).setConfidenceReady(
-        confidence:         confidence,
-        horizontalAccuracy: hAcc ?? 0.0,
-      );
+      ref
+          .read(geospatialProvider.notifier)
+          .setConfidenceReady(
+            confidence: confidence,
+            horizontalAccuracy: hAcc ?? 0.0,
+          );
       _stopScanHintTimer();
 
       // Case C: show brief "Location Verified" when VPS-localized.
@@ -199,22 +246,31 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             .where((p) => p.id == 'poi_mutlu_mini_market')
             .toList();
         // Sync Riverpod so the compass overlay has entity data.
-        ref.read(geospatialProvider.notifier).setAnchors(
-          _activePois.map((poi) => ArAnchorEntity(
-            id:          poi.id,
-            poiId:       poi.id,
-            poiName:     poi.name,
-            latitude:    poi.latitude,
-            longitude:   poi.longitude,
-            altitude:    poi.altitude,
-            description: poi.description,
-            metadata:    {'altitudeAboveTerrain': poi.altitudeAboveTerrain},
-            createdAt:   DateTime.now(),
-          )).toList(),
-        );
+        ref
+            .read(geospatialProvider.notifier)
+            .setAnchors(
+              _activePois
+                  .map(
+                    (poi) => ArAnchorEntity(
+                      id: poi.id,
+                      poiId: poi.id,
+                      poiName: poi.name,
+                      latitude: poi.latitude,
+                      longitude: poi.longitude,
+                      altitude: poi.altitude,
+                      description: poi.description,
+                      metadata: {
+                        'altitudeAboveTerrain': poi.altitudeAboveTerrain,
+                      },
+                      createdAt: DateTime.now(),
+                    ),
+                  )
+                  .toList(),
+            );
       }
     } else {
-      ref.read(geospatialProvider.notifier)
+      ref
+          .read(geospatialProvider.notifier)
           .setWaitingForAccuracy(hAcc ?? double.infinity);
       _startScanHintTimer();
     }
@@ -278,7 +334,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   Widget build(BuildContext context) {
     ref.watch(arExperienceNotifierProvider);
     final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
-    final geoState   = ref.watch(geospatialProvider);
+    final geoState = ref.watch(geospatialProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -286,7 +342,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
         elevation: 0,
         actions: [
           IconButton(
-            icon:    const Icon(Icons.bug_report_outlined),
+            icon: const Icon(Icons.bug_report_outlined),
             tooltip: 'AR Debug',
             onPressed: () => ArDebugTestPage.push(context),
           ),
@@ -296,18 +352,16 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
         children: [
           // ── AR view ──────────────────────────────────────────────────────
           ArPowerSaverWrapper(
-            enabled:          _isArActive,
+            enabled: _isArActive,
             onPowerSaveStart: () =>
                 _arSessionService.updateTrackingState('paused'),
-            onPowerSaveEnd:   () =>
+            onPowerSaveEnd: () =>
                 _arSessionService.updateTrackingState('normal'),
             child: Stack(
               fit: StackFit.expand,
               children: [
                 if (_isArActive)
-                  ARGeospatialView(
-                    onViewCreated: _onARViewCreated,
-                  )
+                  ARGeospatialView(onViewCreated: _onARViewCreated)
                 else
                   Container(
                     color: Colors.black87,
@@ -315,16 +369,25 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.view_in_ar,
-                              size: 80, color: AppColors.secondary),
+                          Icon(
+                            Icons.view_in_ar,
+                            size: 80,
+                            color: AppColors.secondary,
+                          ),
                           const SizedBox(height: 24),
-                          Text('AR Experience',
-                              style: TextStyles.headline4
-                                  .copyWith(color: Colors.white)),
+                          Text(
+                            'AR Experience',
+                            style: TextStyles.headline4.copyWith(
+                              color: Colors.white,
+                            ),
+                          ),
                           const SizedBox(height: 12),
-                          Text('Tap "Start AR" to activate',
-                              style: TextStyles.body2
-                                  .copyWith(color: Colors.white70)),
+                          Text(
+                            'Tap "Start AR" to activate',
+                            style: TextStyles.body2.copyWith(
+                              color: Colors.white70,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -358,24 +421,31 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               child: IgnorePointer(
                 child: Container(
                   alignment: Alignment.center,
-                  padding:   const EdgeInsets.all(32),
+                  padding: const EdgeInsets.all(32),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.gps_not_fixed,
-                          size: 48, color: Colors.amber),
+                      const Icon(
+                        Icons.gps_not_fixed,
+                        size: 48,
+                        color: Colors.amber,
+                      ),
                       const SizedBox(height: 16),
-                      Text('Acquiring GPS accuracy…',
-                          style: TextStyles.headline4
-                              .copyWith(color: Colors.white),
-                          textAlign: TextAlign.center),
+                      Text(
+                        'Acquiring GPS accuracy…',
+                        style: TextStyles.headline4.copyWith(
+                          color: Colors.white,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
                       const SizedBox(height: 8),
                       if (geoState.horizontalAccuracy != null)
                         Text(
                           '±${geoState.horizontalAccuracy!.toStringAsFixed(0)} m  '
                           '(need ≤ 10 m)',
-                          style: TextStyles.body2
-                              .copyWith(color: Colors.amber.shade300),
+                          style: TextStyles.body2.copyWith(
+                            color: Colors.amber.shade300,
+                          ),
                         ),
                     ],
                   ),
@@ -387,25 +457,31 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           if (_isArActive && _activePois.isNotEmpty)
             Positioned(
               bottom: 220,
-              left:   0,
-              right:  0,
+              left: 0,
+              right: 0,
               child: ArPoiCompassOverlay(
-                pois:             _activePois,
+                pois: _activePois,
                 arSessionService: _arSessionService,
               ),
             ),
 
           // ── Bottom gradient (decorative, non-interactive) ─────────────────
           Positioned(
-            bottom: 0, left: 0, right: 0,
+            bottom: 0,
+            left: 0,
+            right: 0,
             child: IgnorePointer(
               child: Container(
                 height: 220,
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
-                    begin:  Alignment.bottomCenter,
-                    end:    Alignment.topCenter,
-                    colors: [Colors.black87, Colors.black54, Colors.transparent],
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [
+                      Colors.black87,
+                      Colors.black54,
+                      Colors.transparent,
+                    ],
                   ),
                 ),
               ),
@@ -414,7 +490,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
           // ── Bottom control panel ──────────────────────────────────────────
           Positioned(
-            bottom: 0, left: 0, right: 0,
+            bottom: 0,
+            left: 0,
+            right: 0,
             child: SafeArea(
               top: false,
               child: Padding(
@@ -426,7 +504,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                     Row(
                       children: [
                         Container(
-                          width:  12,
+                          width: 12,
                           height: 12,
                           decoration: BoxDecoration(
                             color: _isArActive
@@ -444,18 +522,21 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         if (_arSessionService.isBeaconPlaced)
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF00FF65)
-                                  .withValues(alpha: 0.90),
+                              color: const Color(
+                                0xFF00FF65,
+                              ).withValues(alpha: 0.90),
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: const Text(
                               'MUTLU ✓',
                               style: TextStyle(
-                                color:         Colors.black87,
-                                fontSize:      11,
-                                fontWeight:    FontWeight.w700,
+                                color: Colors.black87,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
                                 letterSpacing: 0.8,
                               ),
                             ),
@@ -477,19 +558,18 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 _anchorBannerTimer?.cancel();
                                 _locationVerifiedTimer?.cancel();
                                 setState(() {
-                                  _isArActive             = false;
-                                  _isArViewReady          = false;
+                                  _isArActive = false;
                                   _anchorPlacedBannerName = null;
-                                  _showLocationVerified   = false;
-                                  _showDebugOverlay       = false;
-                                  _featurePointsEnabled   = false;
+                                  _showLocationVerified = false;
+                                  _showDebugOverlay = false;
+                                  _featurePointsEnabled = false;
                                 });
                                 _activePois = const [];
                                 ref.read(geospatialProvider.notifier).reset();
                                 arNotifier.reset();
                               } else {
-                                final status =
-                                    await Permission.camera.request();
+                                final status = await Permission.camera
+                                    .request();
                                 if (!status.isGranted) {
                                   if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -506,9 +586,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 setState(() => _isArActive = true);
                               }
                             },
-                            icon:  Icon(_isArActive
-                                ? Icons.videocam
-                                : Icons.videocam_off),
+                            icon: Icon(
+                              _isArActive ? Icons.videocam : Icons.videocam_off,
+                            ),
                             label: Text(_isArActive ? 'Stop AR' : 'Start AR'),
                           ),
                         ),
@@ -520,21 +600,26 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color:        Colors.white.withValues(alpha: 0.1),
+                        color: Colors.white.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.3)),
+                          color: Colors.white.withValues(alpha: 0.3),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.info_outline,
-                              color: Colors.white70, size: 20),
+                          const Icon(
+                            Icons.info_outline,
+                            color: Colors.white70,
+                            size: 20,
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               _buildHintText(geoState),
-                              style: TextStyles.caption
-                                  .copyWith(color: Colors.white70),
+                              style: TextStyles.caption.copyWith(
+                                color: Colors.white70,
+                              ),
                             ),
                           ),
                         ],
@@ -549,27 +634,31 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           // ── Beacon label (shown when placed) ──────────────────────────────
           if (_isArActive && _arSessionService.isBeaconPlaced)
             Positioned(
-              top:   MediaQuery.of(context).padding.top + 100,
-              left:  24,
+              top: MediaQuery.of(context).padding.top + 100,
+              left: 24,
               right: 24,
               child: IgnorePointer(
                 child: Material(
                   type: MaterialType.transparency,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 8),
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
-                      color:        const Color(0xCC000000),
+                      color: const Color(0xCC000000),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                          color: const Color(0xFF00FF65), width: 1.5),
+                        color: const Color(0xFF00FF65),
+                        width: 1.5,
+                      ),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize:      MainAxisSize.min,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          width:  10,
+                          width: 10,
                           height: 10,
                           decoration: const BoxDecoration(
                             color: Color(0xFF00FF65),
@@ -580,10 +669,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         const Text(
                           'MUTLU MINI MARKET',
                           style: TextStyle(
-                            color:         Colors.white,
-                            fontFamily:    'Courier',
-                            fontSize:      13,
-                            fontWeight:    FontWeight.w700,
+                            color: Colors.white,
+                            fontFamily: 'Courier',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
                             letterSpacing: 1.4,
                           ),
                         ),
@@ -591,9 +680,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         const Text(
                           '● PLACED',
                           style: TextStyle(
-                            color:      Color(0xFF00FF65),
+                            color: Color(0xFF00FF65),
                             fontFamily: 'Courier',
-                            fontSize:   11,
+                            fontSize: 11,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -608,7 +697,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           if (_isArActive) ...[
             // Invisible long-press hit target in the top-left corner.
             Positioned(
-              top:  MediaQuery.of(context).padding.top,
+              top: MediaQuery.of(context).padding.top,
               left: 0,
               child: GestureDetector(
                 onLongPress: _toggleDebugOverlay,
@@ -621,13 +710,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
           // ── Settings FAB ──────────────────────────────────────────────────
           Positioned(
-            top:   MediaQuery.of(context).padding.top + 8,
+            top: MediaQuery.of(context).padding.top + 8,
             right: 16,
             child: FloatingActionButton(
-              mini:            true,
-              heroTag:         'settings_fab',
+              mini: true,
+              heroTag: 'settings_fab',
               backgroundColor: Colors.white,
-              onPressed:       () => ArSettingsPage.push(context),
+              onPressed: () => ArSettingsPage.push(context),
               child: const Icon(Icons.tune, color: Colors.black),
             ),
           ),
@@ -640,36 +729,41 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   Widget _buildAnchorPlacedBanner(String poiName) {
     return Positioned(
-      top:   MediaQuery.of(context).padding.top + 12,
-      left:  20,
+      top: MediaQuery.of(context).padding.top + 12,
+      left: 20,
       right: 20,
       child: IgnorePointer(
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color:        const Color(0xEE0A2E1A),
+            color: const Color(0xEE0A2E1A),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-                color: Colors.greenAccent.withValues(alpha: 0.75), width: 1.2),
+              color: Colors.greenAccent.withValues(alpha: 0.75),
+              width: 1.2,
+            ),
             boxShadow: [
               BoxShadow(
-                color:      Colors.black.withValues(alpha: 0.45),
+                color: Colors.black.withValues(alpha: 0.45),
                 blurRadius: 12,
-                offset:     const Offset(0, 5),
+                offset: const Offset(0, 5),
               ),
             ],
           ),
           child: Row(
             children: [
               Container(
-                width:  38,
+                width: 38,
                 height: 38,
                 decoration: BoxDecoration(
                   color: Colors.greenAccent.withValues(alpha: 0.18),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.place,
-                    color: Colors.greenAccent, size: 22),
+                child: const Icon(
+                  Icons.place,
+                  color: Colors.greenAccent,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -677,28 +771,35 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text('ANCHOR PLACED',
-                        style: TextStyle(
-                          color:         Colors.greenAccent,
-                          fontSize:      10,
-                          fontWeight:    FontWeight.w700,
-                          letterSpacing: 1.1,
-                        )),
+                    const Text(
+                      'ANCHOR PLACED',
+                      style: TextStyle(
+                        color: Colors.greenAccent,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.1,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text(poiName,
-                        style: const TextStyle(
-                          color:      Colors.white,
-                          fontSize:   15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
+                    Text(
+                      poiName,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Icons.check_circle_outline,
-                  color: Colors.greenAccent, size: 22),
+              const Icon(
+                Icons.check_circle_outline,
+                color: Colors.greenAccent,
+                size: 22,
+              ),
             ],
           ),
         ),
@@ -709,43 +810,46 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   Widget _buildScanHintBanner() {
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 350),
-      curve:    Curves.easeOutCubic,
+      curve: Curves.easeOutCubic,
       top: _showScanHint
           ? MediaQuery.of(context).padding.top + 96
           : MediaQuery.of(context).padding.top + 76,
-      left:  24,
+      left: 24,
       right: 24,
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 300),
-        opacity:  _showScanHint ? 1.0 : 0.0,
+        opacity: _showScanHint ? 1.0 : 0.0,
         child: IgnorePointer(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color:        const Color(0xCC1A1A2E),
+              color: const Color(0xCC1A1A2E),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: Colors.amber.withOpacity(0.6)),
               boxShadow: [
                 BoxShadow(
-                  color:      Colors.black.withOpacity(0.4),
+                  color: Colors.black.withOpacity(0.4),
                   blurRadius: 8,
-                  offset:     const Offset(0, 4),
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
             child: const Row(
               children: [
-                Icon(Icons.screen_rotation_outlined,
-                    color: Colors.amber, size: 20),
+                Icon(
+                  Icons.screen_rotation_outlined,
+                  color: Colors.amber,
+                  size: 20,
+                ),
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'Move your phone around to scan nearby buildings…',
                     style: TextStyle(
-                      color:      Colors.white,
-                      fontSize:   13,
+                      color: Colors.white,
+                      fontSize: 13,
                       fontWeight: FontWeight.w500,
-                      height:     1.35,
+                      height: 1.35,
                     ),
                   ),
                 ),
@@ -760,24 +864,26 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   // ── VPS warning layer (Cases A & B) ────────────────────────────────────
 
   Widget _buildVpsWarningLayer() {
-    final vps  = _arSessionService.vpsAvailability;
-    final hAcc = _arSessionService.latestLocation?.horizontalAccuracy
-        ?? double.infinity;
+    final vps = _arSessionService.vpsAvailability;
+    final hAcc =
+        _arSessionService.latestLocation?.horizontalAccuracy ?? double.infinity;
 
     // Case A: VPS not available in this area.
     if (vps == VpsAvailability.unavailable) {
       return Positioned(
-        top:   MediaQuery.of(context).padding.top + 64,
-        left:  20,
+        top: MediaQuery.of(context).padding.top + 64,
+        left: 20,
         right: 20,
         child: IgnorePointer(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color:        const Color(0xEE2E1A1A),
+              color: const Color(0xEE2E1A1A),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                  color: Colors.redAccent.withValues(alpha: 0.75), width: 1.2),
+                color: Colors.redAccent.withValues(alpha: 0.75),
+                width: 1.2,
+              ),
             ),
             child: const Row(
               children: [
@@ -787,10 +893,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                   child: Text(
                     'AR features are not yet available in this area.',
                     style: TextStyle(
-                      color:      Colors.white,
-                      fontSize:   13,
+                      color: Colors.white,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      height:     1.35,
+                      height: 1.35,
                     ),
                   ),
                 ),
@@ -805,32 +911,33 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     if (vps == VpsAvailability.available &&
         hAcc > kVpsCalibratingHAccThreshold) {
       return Positioned(
-        top:   MediaQuery.of(context).padding.top + 64,
-        left:  20,
+        top: MediaQuery.of(context).padding.top + 64,
+        left: 20,
         right: 20,
         child: IgnorePointer(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color:        const Color(0xEE1A1A2E),
+              color: const Color(0xEE1A1A2E),
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                  color: Colors.amber.withValues(alpha: 0.75), width: 1.2),
+                color: Colors.amber.withValues(alpha: 0.75),
+                width: 1.2,
+              ),
             ),
             child: const Row(
               children: [
-                Icon(Icons.camera_alt_outlined,
-                    color: Colors.amber, size: 22),
+                Icon(Icons.camera_alt_outlined, color: Colors.amber, size: 22),
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     'VPS supported! Please point your camera at nearby '
                     'buildings to calibrate.',
                     style: TextStyle(
-                      color:      Colors.white,
-                      fontSize:   13,
+                      color: Colors.white,
+                      fontSize: 13,
                       fontWeight: FontWeight.w500,
-                      height:     1.35,
+                      height: 1.35,
                     ),
                   ),
                 ),
@@ -849,17 +956,19 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   Widget _buildLocationVerifiedBanner() {
     return Positioned(
-      top:   MediaQuery.of(context).padding.top + 64,
-      left:  20,
+      top: MediaQuery.of(context).padding.top + 64,
+      left: 20,
       right: 20,
       child: IgnorePointer(
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color:        const Color(0xEE0A2E1A),
+            color: const Color(0xEE0A2E1A),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-                color: Colors.greenAccent.withValues(alpha: 0.75), width: 1.2),
+              color: Colors.greenAccent.withValues(alpha: 0.75),
+              width: 1.2,
+            ),
           ),
           child: const Row(
             children: [
@@ -868,8 +977,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               Text(
                 'Location Verified',
                 style: TextStyle(
-                  color:      Colors.white,
-                  fontSize:   14,
+                  color: Colors.white,
+                  fontSize: 14,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -883,18 +992,18 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   // ── Debug overlay ──────────────────────────────────────────────────────
 
   Widget _buildDebugOverlay() {
-    final loc   = _arSessionService.latestLocation;
-    final vps   = _arSessionService.vpsAvailability;
-    final hAcc  = loc?.horizontalAccuracy ?? double.infinity;
+    final loc = _arSessionService.latestLocation;
+    final vps = _arSessionService.vpsAvailability;
+    final hAcc = loc?.horizontalAccuracy ?? double.infinity;
     final earth = _arSessionService.earthState;
 
     return Positioned(
-      top:  MediaQuery.of(context).padding.top + 64,
+      top: MediaQuery.of(context).padding.top + 64,
       left: 12,
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color:        Colors.black.withValues(alpha: 0.70),
+          color: Colors.black.withValues(alpha: 0.70),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
@@ -904,19 +1013,23 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             const Text(
               'DEBUG',
               style: TextStyle(
-                color:         Colors.cyanAccent,
-                fontSize:      11,
-                fontWeight:    FontWeight.w800,
+                color: Colors.cyanAccent,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
                 letterSpacing: 1.5,
               ),
             ),
             const SizedBox(height: 8),
             _debugRow('VPS Avail', vps.label),
-            _debugRow('hAcc',
-                hAcc.isFinite ? '${hAcc.toStringAsFixed(1)}m' : '—'),
+            _debugRow(
+              'hAcc',
+              hAcc.isFinite ? '${hAcc.toStringAsFixed(1)}m' : '—',
+            ),
             _debugRow('EarthState', earth),
-            _debugRow('Localized',
-                _arSessionService.isVpsLocalized ? 'YES' : 'NO'),
+            _debugRow(
+              'Localized',
+              _arSessionService.isVpsLocalized ? 'YES' : 'NO',
+            ),
             const SizedBox(height: 8),
             GestureDetector(
               onTap: _toggleFeaturePoints,
@@ -928,17 +1041,37 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                         ? Icons.check_box
                         : Icons.check_box_outline_blank,
                     color: Colors.cyanAccent,
-                    size:  18,
+                    size: 18,
                   ),
                   const SizedBox(width: 6),
                   const Text(
                     'Feature Points',
-                    style: TextStyle(
-                      color:    Colors.white70,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: 170,
+              height: 34,
+              child: TextButton(
+                onPressed: _onTestWarningDialogPressed,
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xFF2C2C2C),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: const Text(
+                  'Test Warning Dialog',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
           ],
@@ -958,8 +1091,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             child: Text(
               '$label:',
               style: const TextStyle(
-                color:      Colors.white54,
-                fontSize:   11,
+                color: Colors.white54,
+                fontSize: 11,
                 fontFamily: 'Courier',
               ),
             ),
@@ -967,8 +1100,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           Text(
             value,
             style: const TextStyle(
-              color:      Colors.white,
-              fontSize:   11,
+              color: Colors.white,
+              fontSize: 11,
               fontWeight: FontWeight.w600,
               fontFamily: 'Courier',
             ),
@@ -1002,10 +1135,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
         return 'POI selected: ${state.tappedNodeId ?? ''}';
     }
   }
-
-  // ── Unused but required by the framework ──────────────────────────────────
-  // ignore: unused_field
-  bool get _isArViewReadyGuard => _isArViewReady;
 }
 
 // ── POI detail bottom sheet ───────────────────────────────────────────────────
@@ -1013,30 +1142,32 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 class _PoiDetailSheet extends StatelessWidget {
   const _PoiDetailSheet({required this.anchor, this.poiData});
   final ArAnchorEntity anchor;
-  final PoiData?       poiData;
+  final PoiData? poiData;
 
   @override
   Widget build(BuildContext context) {
     final description = poiData?.description ?? anchor.description;
     return Container(
       decoration: const BoxDecoration(
-        color:        Colors.white,
+        color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       padding: EdgeInsets.fromLTRB(
-        20, 12, 20,
+        20,
+        12,
+        20,
         MediaQuery.of(context).viewInsets.bottom + 28,
       ),
       child: Column(
-        mainAxisSize:       MainAxisSize.min,
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Center(
             child: Container(
-              width:  40,
+              width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color:        Colors.grey.shade300,
+                color: Colors.grey.shade300,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -1045,7 +1176,7 @@ class _PoiDetailSheet extends StatelessWidget {
           Row(
             children: [
               Container(
-                width:  38,
+                width: 38,
                 height: 38,
                 decoration: BoxDecoration(
                   color: Colors.blue.withValues(alpha: 0.15),
@@ -1057,9 +1188,9 @@ class _PoiDetailSheet extends StatelessWidget {
               Expanded(
                 child: Text(
                   anchor.poiName,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -1069,15 +1200,22 @@ class _PoiDetailSheet extends StatelessWidget {
             Text(
               description,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Colors.grey.shade700, height: 1.45,
+                color: Colors.grey.shade700,
+                height: 1.45,
               ),
             ),
             const SizedBox(height: 14),
             const Divider(),
             const SizedBox(height: 10),
           ],
-          _InfoRow(label: 'Latitude',  value: anchor.latitude.toStringAsFixed(7)),
-          _InfoRow(label: 'Longitude', value: anchor.longitude.toStringAsFixed(7)),
+          _InfoRow(
+            label: 'Latitude',
+            value: anchor.latitude.toStringAsFixed(7),
+          ),
+          _InfoRow(
+            label: 'Longitude',
+            value: anchor.longitude.toStringAsFixed(7),
+          ),
           _InfoRow(
             label: 'Altitude',
             value: '${anchor.altitude.toStringAsFixed(1)} m WGS84',
@@ -1089,8 +1227,9 @@ class _PoiDetailSheet extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             'Anchor placed ${_formatDate(anchor.createdAt)}',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: Colors.grey),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: Colors.grey),
           ),
         ],
       ),
@@ -1099,9 +1238,9 @@ class _PoiDetailSheet extends StatelessWidget {
 
   String _formatDate(DateTime dt) {
     final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1)  return 'just now';
+    if (diff.inMinutes < 1) return 'just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours   < 24) return '${diff.inHours}h ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
     return '${dt.day}/${dt.month}/${dt.year}';
   }
 }
@@ -1118,12 +1257,14 @@ class _InfoRow extends StatelessWidget {
       children: [
         SizedBox(
           width: 88,
-          child: Text(label,
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                color:      Colors.grey,
-                fontSize:   13,
-              )),
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              color: Colors.grey,
+              fontSize: 13,
+            ),
+          ),
         ),
         Expanded(child: Text(value, style: const TextStyle(fontSize: 13))),
       ],
