@@ -47,6 +47,11 @@ class ARPlatformView: NSObject,
   private var latestLocation: CLLocation?
   private var latestHeading:  CLHeading?
 
+  // MARK: - VPS availability
+
+  /// Cached result from the last `checkVpsAvailability` call.
+  private var vpsAvailability: String = "Unknown"
+
   // MARK: - Init
 
   init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
@@ -135,11 +140,13 @@ class ARPlatformView: NSObject,
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
-    case "initSession":           initSession(result: result)
-    case "placeAnchor":           placeAnchor(call: call, result: result)
-    case "removeAnchor":          removeAnchor(call: call, result: result)
-    case "getGeospatialAccuracy": getGeospatialAccuracy(result: result)
-    default:                      result(FlutterMethodNotImplemented)
+    case "initSession":             initSession(result: result)
+    case "placeAnchor":             placeAnchor(call: call, result: result)
+    case "removeAnchor":            removeAnchor(call: call, result: result)
+    case "getGeospatialAccuracy":   getGeospatialAccuracy(result: result)
+    case "checkVpsAvailability":    checkVpsAvailability(result: result)
+    case "setShowFeaturePoints":    setShowFeaturePoints(call: call, result: result)
+    default:                        result(FlutterMethodNotImplemented)
     }
   }
 
@@ -223,6 +230,57 @@ class ARPlatformView: NSObject,
     }
     arSCNView.session.remove(anchor: anchor)
     print("[ARPlatformView] Removed anchor id=\(anchorId)")
+    result(nil)
+  }
+
+  // MARK: - checkVpsAvailability
+
+  /// Queries GARSession for VPS coverage at the device's current GPS location.
+  /// Caches the result in `vpsAvailability` so `getGeospatialAccuracy` can
+  /// include it without a round-trip.
+  private func checkVpsAvailability(result: @escaping FlutterResult) {
+    guard let garSess = garSession else {
+      vpsAvailability = "Unknown"
+      result(["vpsAvailability": vpsAvailability])
+      return
+    }
+
+    guard let loc = latestLocation else {
+      vpsAvailability = "Unknown"
+      result(["vpsAvailability": vpsAvailability])
+      return
+    }
+
+    garSess.checkVPSAvailability(coordinate: loc.coordinate) { [weak self] availability in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        switch availability {
+        case .available:
+          self.vpsAvailability = "Available"
+        case .unavailable:
+          self.vpsAvailability = "Unavailable"
+        default:
+          self.vpsAvailability = "Unknown"
+        }
+        print("[ARPlatformView] VPS availability at "
+              + "(\(loc.coordinate.latitude), \(loc.coordinate.longitude)): "
+              + self.vpsAvailability)
+        result(["vpsAvailability": self.vpsAvailability])
+      }
+    }
+  }
+
+  // MARK: - setShowFeaturePoints
+
+  /// Toggles ARKit feature-point debug visualisation.
+  private func setShowFeaturePoints(call: FlutterMethodCall, result: FlutterResult) {
+    let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
+    if enabled {
+      arSCNView.debugOptions.insert(.showFeaturePoints)
+    } else {
+      arSCNView.debugOptions.remove(.showFeaturePoints)
+    }
+    print("[ARPlatformView] showFeaturePoints → \(enabled)")
     result(nil)
   }
 
@@ -314,6 +372,29 @@ class ARPlatformView: NSObject,
     var hdgAcc       = 5.0
     var trackingMode = "INERTIAL"
     var sessionState = "Initializing"
+    var earthState   = "Disabled"
+
+    // ── GARSession earth state ────────────────────────────────────────────
+    if let garSess = garSession,
+       let frame   = arSCNView.session.currentFrame {
+      do {
+        let garFrame = try garSess.update(frame)
+        switch garFrame.earth?.earthState {
+        case .enabled:
+          earthState = "Enabled"
+        case .errorInternal:
+          earthState = "ErrorInternal"
+        case .errorNotAuthorized:
+          earthState = "ErrorNotAuthorized"
+        case .errorResourceExhausted:
+          earthState = "ErrorResourceExhausted"
+        default:
+          earthState = "Disabled"
+        }
+      } catch {
+        // Non-fatal — earthState stays "Disabled".
+      }
+    }
 
     // ── ARGeoTrackingStatus (Apple Maps VPS) ──────────────────────────────
     if #available(iOS 14.0, *),
@@ -365,6 +446,8 @@ class ARPlatformView: NSObject,
       "altitude"           : loc.altitude,
       "trackingMode"       : trackingMode,
       "sessionState"       : sessionState,
+      "vpsAvailability"    : vpsAvailability,
+      "earthState"         : earthState,
     ] as [String: Any])
   }
 

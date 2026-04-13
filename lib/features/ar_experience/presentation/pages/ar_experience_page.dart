@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:active/core/constants/ar_constants.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
@@ -56,6 +57,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   bool   _showScanHint  = false;
   Timer? _scanHintHideTimer;
 
+  // ── VPS warning layer ─────────────────────────────────────────────────
+  bool   _showLocationVerified = false;
+  Timer? _locationVerifiedTimer;
+
+  // ── Debug overlay ─────────────────────────────────────────────────────
+  bool _showDebugOverlay     = false;
+  bool _featurePointsEnabled = false;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +83,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     _scanHintTimer?.cancel();
     _scanHintHideTimer?.cancel();
     _anchorBannerTimer?.cancel();
+    _locationVerifiedTimer?.cancel();
     _arSessionService.dispose();
     super.dispose();
   }
@@ -179,6 +189,11 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
         horizontalAccuracy: hAcc ?? 0.0,
       );
       _stopScanHintTimer();
+
+      // Case C: show brief "Location Verified" when VPS-localized.
+      if (_arSessionService.isVpsLocalized && !_showLocationVerified) {
+        _showLocationVerifiedBanner();
+      }
       if (_activePois.isEmpty) {
         _activePois = fetchMockPOIs()
             .where((p) => p.id == 'poi_mutlu_mini_market')
@@ -203,6 +218,30 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           .setWaitingForAccuracy(hAcc ?? double.infinity);
       _startScanHintTimer();
     }
+  }
+
+  // ── Location Verified banner (Case C) ────────────────────────────────────
+
+  void _showLocationVerifiedBanner() {
+    if (!mounted) return;
+    _locationVerifiedTimer?.cancel();
+    setState(() => _showLocationVerified = true);
+    _locationVerifiedTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _showLocationVerified = false);
+    });
+  }
+
+  // ── Debug overlay toggle ────────────────────────────────────────────────
+
+  void _toggleDebugOverlay() {
+    setState(() => _showDebugOverlay = !_showDebugOverlay);
+  }
+
+  void _toggleFeaturePoints() {
+    final next = !_featurePointsEnabled;
+    _featurePointsEnabled = next;
+    ARGeospatialController().setShowFeaturePoints(next);
+    setState(() {});
   }
 
   // ── Scan-hint toast ───────────────────────────────────────────────────────
@@ -300,13 +339,21 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           // ── Scan-hint banner ──────────────────────────────────────────────
           _buildScanHintBanner(),
 
+          // ── VPS warning layers ────────────────────────────────────────────
+          if (_isArActive) _buildVpsWarningLayer(),
+
+          // ── Location Verified banner (Case C) ─────────────────────────────
+          if (_isArActive && _showLocationVerified)
+            _buildLocationVerifiedBanner(),
+
           // ── Anchor-placed banner ──────────────────────────────────────────
           if (_isArActive && _anchorPlacedBannerName != null)
             _buildAnchorPlacedBanner(_anchorPlacedBannerName!),
 
           // ── Confidence gate overlay ───────────────────────────────────────
           if (_isArActive &&
-              geoState.status == GeospatialStatus.waitingForAccuracy)
+              geoState.status == GeospatialStatus.waitingForAccuracy &&
+              _arSessionService.vpsAvailability != VpsAvailability.unavailable)
             Positioned.fill(
               child: IgnorePointer(
                 child: Container(
@@ -428,10 +475,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 _confidenceSub = null;
                                 _stopScanHintTimer();
                                 _anchorBannerTimer?.cancel();
+                                _locationVerifiedTimer?.cancel();
                                 setState(() {
                                   _isArActive             = false;
                                   _isArViewReady          = false;
                                   _anchorPlacedBannerName = null;
+                                  _showLocationVerified   = false;
+                                  _showDebugOverlay       = false;
+                                  _featurePointsEnabled   = false;
                                 });
                                 _activePois = const [];
                                 ref.read(geospatialProvider.notifier).reset();
@@ -552,6 +603,21 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 ),
               ),
             ),
+
+          // ── Debug overlay (long-press top-left to toggle) ─────────────────
+          if (_isArActive) ...[
+            // Invisible long-press hit target in the top-left corner.
+            Positioned(
+              top:  MediaQuery.of(context).padding.top,
+              left: 0,
+              child: GestureDetector(
+                onLongPress: _toggleDebugOverlay,
+                behavior: HitTestBehavior.translucent,
+                child: const SizedBox(width: 60, height: 60),
+              ),
+            ),
+            if (_showDebugOverlay) _buildDebugOverlay(),
+          ],
 
           // ── Settings FAB ──────────────────────────────────────────────────
           Positioned(
@@ -687,6 +753,227 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  // ── VPS warning layer (Cases A & B) ────────────────────────────────────
+
+  Widget _buildVpsWarningLayer() {
+    final vps  = _arSessionService.vpsAvailability;
+    final hAcc = _arSessionService.latestLocation?.horizontalAccuracy
+        ?? double.infinity;
+
+    // Case A: VPS not available in this area.
+    if (vps == VpsAvailability.unavailable) {
+      return Positioned(
+        top:   MediaQuery.of(context).padding.top + 64,
+        left:  20,
+        right: 20,
+        child: IgnorePointer(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color:        const Color(0xEE2E1A1A),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                  color: Colors.redAccent.withValues(alpha: 0.75), width: 1.2),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.location_off, color: Colors.redAccent, size: 22),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'AR features are not yet available in this area.',
+                    style: TextStyle(
+                      color:      Colors.white,
+                      fontSize:   13,
+                      fontWeight: FontWeight.w600,
+                      height:     1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // Case B: VPS available but still calibrating (hAcc > 15 m).
+    if (vps == VpsAvailability.available &&
+        hAcc > kVpsCalibratingHAccThreshold) {
+      return Positioned(
+        top:   MediaQuery.of(context).padding.top + 64,
+        left:  20,
+        right: 20,
+        child: IgnorePointer(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color:        const Color(0xEE1A1A2E),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                  color: Colors.amber.withValues(alpha: 0.75), width: 1.2),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.camera_alt_outlined,
+                    color: Colors.amber, size: 22),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'VPS supported! Please point your camera at nearby '
+                    'buildings to calibrate.',
+                    style: TextStyle(
+                      color:      Colors.white,
+                      fontSize:   13,
+                      fontWeight: FontWeight.w500,
+                      height:     1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    // No warning needed — localized or still unknown.
+    return const SizedBox.shrink();
+  }
+
+  // ── Location Verified banner (Case C) ──────────────────────────────────
+
+  Widget _buildLocationVerifiedBanner() {
+    return Positioned(
+      top:   MediaQuery.of(context).padding.top + 64,
+      left:  20,
+      right: 20,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color:        const Color(0xEE0A2E1A),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: Colors.greenAccent.withValues(alpha: 0.75), width: 1.2),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.check_circle, color: Colors.greenAccent, size: 22),
+              SizedBox(width: 12),
+              Text(
+                'Location Verified',
+                style: TextStyle(
+                  color:      Colors.white,
+                  fontSize:   14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Debug overlay ──────────────────────────────────────────────────────
+
+  Widget _buildDebugOverlay() {
+    final loc   = _arSessionService.latestLocation;
+    final vps   = _arSessionService.vpsAvailability;
+    final hAcc  = loc?.horizontalAccuracy ?? double.infinity;
+    final earth = _arSessionService.earthState;
+
+    return Positioned(
+      top:  MediaQuery.of(context).padding.top + 64,
+      left: 12,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color:        Colors.black.withValues(alpha: 0.70),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'DEBUG',
+              style: TextStyle(
+                color:         Colors.cyanAccent,
+                fontSize:      11,
+                fontWeight:    FontWeight.w800,
+                letterSpacing: 1.5,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _debugRow('VPS Avail', vps.label),
+            _debugRow('hAcc',
+                hAcc.isFinite ? '${hAcc.toStringAsFixed(1)}m' : '—'),
+            _debugRow('EarthState', earth),
+            _debugRow('Localized',
+                _arSessionService.isVpsLocalized ? 'YES' : 'NO'),
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: _toggleFeaturePoints,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _featurePointsEnabled
+                        ? Icons.check_box
+                        : Icons.check_box_outline_blank,
+                    color: Colors.cyanAccent,
+                    size:  18,
+                  ),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'Feature Points',
+                    style: TextStyle(
+                      color:    Colors.white70,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _debugRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 80,
+            child: Text(
+              '$label:',
+              style: const TextStyle(
+                color:      Colors.white54,
+                fontSize:   11,
+                fontFamily: 'Courier',
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              color:      Colors.white,
+              fontSize:   11,
+              fontWeight: FontWeight.w600,
+              fontFamily: 'Courier',
+            ),
+          ),
+        ],
       ),
     );
   }

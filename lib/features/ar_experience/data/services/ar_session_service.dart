@@ -50,12 +50,31 @@ extension GeospatialConfidenceX on GeospatialConfidence {
 
 // ── Location update ────────────────────────────────────────────────────────────
 
+/// VPS geographic availability status returned by GARSession.
+enum VpsAvailability { available, unavailable, unknown }
+
+extension VpsAvailabilityX on VpsAvailability {
+  static VpsAvailability fromString(String value) => switch (value) {
+    'Available'   => VpsAvailability.available,
+    'Unavailable' => VpsAvailability.unavailable,
+    _             => VpsAvailability.unknown,
+  };
+
+  String get label => switch (this) {
+    VpsAvailability.available   => 'Available',
+    VpsAvailability.unavailable => 'Unavailable',
+    VpsAvailability.unknown     => 'Unknown',
+  };
+}
+
 class ArLocationUpdate {
   final double? latitude;
   final double? longitude;
   final double? smoothedHeading;
   final double  horizontalAccuracy;
   final GeospatialConfidence confidence;
+  final VpsAvailability vpsAvailability;
+  final String earthState;
 
   const ArLocationUpdate({
     this.latitude,
@@ -63,6 +82,8 @@ class ArLocationUpdate {
     this.smoothedHeading,
     this.horizontalAccuracy = double.infinity,
     this.confidence = GeospatialConfidence.none,
+    this.vpsAvailability = VpsAvailability.unknown,
+    this.earthState = 'Disabled',
   });
 }
 
@@ -101,6 +122,19 @@ class ArSessionService {
 
   GeospatialConfidence _confidence = GeospatialConfidence.none;
   GeospatialConfidence get confidence => _confidence;
+
+  // ── VPS state ───────────────────────────────────────────────────────────────
+  VpsAvailability _vpsAvailability = VpsAvailability.unknown;
+  VpsAvailability get vpsAvailability => _vpsAvailability;
+
+  String _earthState = 'Disabled';
+  String get earthState => _earthState;
+
+  /// True only when VPS is geographically available **and** the device has
+  /// achieved sub-10 m horizontal accuracy through visual localization.
+  bool get isVpsLocalized =>
+      _vpsAvailability == VpsAvailability.available &&
+      _horizontalAccuracy < kVpsLocalizedHAccThreshold;
 
   // EMA factor for heading smoothing (α = 0.15 suppresses magnetometer noise).
   static const double _headingAlpha = 0.15;
@@ -170,6 +204,9 @@ class ArSessionService {
       debugPrint('[AR] initSession (non-fatal): $e');
     });
 
+    // Fire initial VPS availability check (async, non-blocking).
+    _checkVpsAvailability();
+
     // Begin accuracy polling — mirrors the old periodic timer.
     _accuracyPollTimer?.cancel();
     _accuracyPollTimer = Timer.periodic(
@@ -177,6 +214,23 @@ class ArSessionService {
       (_) => _pollGeospatialAccuracy(),
     );
     _pollGeospatialAccuracy(); // immediate first poll
+  }
+
+  // ── VPS availability check ────────────────────────────────────────────────
+
+  /// Periodically re-checked when the cached status is still [unknown].
+  Future<void> _checkVpsAvailability() async {
+    if (_controller == null) return;
+    try {
+      final raw = await _controller!.checkVpsAvailability();
+      final parsed = VpsAvailabilityX.fromString(raw);
+      if (parsed != _vpsAvailability) {
+        _vpsAvailability = parsed;
+        debugPrint('[AR] VPS availability → ${_vpsAvailability.label}');
+      }
+    } catch (e) {
+      debugPrint('[AR] checkVpsAvailability (non-fatal): $e');
+    }
   }
 
   // ── Accuracy polling ──────────────────────────────────────────────────────────
@@ -207,6 +261,19 @@ class ArSessionService {
       final rawHdg = (raw['heading'] as num?)?.toDouble();
       if (rawHdg != null) _smoothedHeading = _applyHeadingEma(rawHdg);
 
+      // Parse VPS availability and earth state from the native response.
+      final vpsStr = raw['vpsAvailability'] as String?;
+      if (vpsStr != null) {
+        _vpsAvailability = VpsAvailabilityX.fromString(vpsStr);
+      }
+      _earthState = (raw['earthState'] as String?) ?? 'Disabled';
+
+      // Re-check VPS availability when still unknown (server may not have
+      // responded yet on first poll).
+      if (_vpsAvailability == VpsAvailability.unknown) {
+        _checkVpsAvailability();
+      }
+
       // Broadcast for ArPoiCompassOverlay.
       final update = ArLocationUpdate(
         latitude:           _deviceLat,
@@ -214,6 +281,8 @@ class ArSessionService {
         smoothedHeading:    _smoothedHeading,
         horizontalAccuracy: _horizontalAccuracy,
         confidence:         _confidence,
+        vpsAvailability:    _vpsAvailability,
+        earthState:         _earthState,
       );
       _latestLocation = update;
       if (!_locationController.isClosed) _locationController.add(update);
@@ -334,6 +403,46 @@ class ArSessionService {
     debugPrint('[AR] trackingState → $state');
   }
 
+  // ── Debug helpers ─────────────────────────────────────────────────────────────
+
+  /// Removes the placed beacon from the native scene and resets placement state,
+  /// allowing the accuracy-poll cycle to re-trigger beacon placement automatically.
+  ///
+  /// The ARKit session itself keeps running — only the beacon node is removed.
+  ///
+  /// [Master Rule §4 — Graceful Failures] wrapped in try-catch; non-fatal.
+  Future<void> clearAnchors() async {
+    if (!_isInitialized || _controller == null) {
+      debugPrint('[AR] clearAnchors: session not ready — skipped');
+      return;
+    }
+    try {
+      await _controller!.removeAnchor(_kMutluId);
+    } catch (e) {
+      // RemoveAnchor may throw if the anchor was never placed natively.
+      debugPrint('[AR] clearAnchors: removeAnchor (non-fatal): $e');
+    }
+    _beaconPlaced  = false;
+    _placingBeacon = false;
+    _placementHAcc = double.infinity;
+    _emitAnchorUpdate();
+    debugPrint('[AR] clearAnchors: beacon cleared — awaiting re-placement');
+  }
+
+  /// Resets all beacon / placement state **without** restarting the native
+  /// ARKit session, then immediately re-polls accuracy to re-trigger placement.
+  ///
+  /// Use this from the debug HUD to test the full placement flow without
+  /// tearing down the camera session.
+  Future<void> debugResetPlacementState() async {
+    _beaconPlaced  = false;
+    _placingBeacon = false;
+    _placementHAcc = double.infinity;
+    _emitAnchorUpdate();
+    debugPrint('[AR] debugResetPlacementState: re-polling accuracy...');
+    await _pollGeospatialAccuracy();
+  }
+
   // ── Pause ─────────────────────────────────────────────────────────────────────
 
   /// Stops polling and releases the controller reference.
@@ -349,6 +458,8 @@ class ArSessionService {
     _isInitialized   = false;
     _trackingState   = 'notAvailable';
     _confidence      = GeospatialConfidence.none;
+    _vpsAvailability = VpsAvailability.unknown;
+    _earthState      = 'Disabled';
     _beaconPlaced    = false;
     _placingBeacon   = false;
     _placementHAcc   = double.infinity;

@@ -103,6 +103,33 @@ class ARGeospatialController {
     }
   }
 
+  // ── VPS availability ──────────────────────────────────────────────────────
+
+  /// Asks the native GARSession whether VPS is available at the current GPS
+  /// location.  Returns one of `"Available"`, `"Unavailable"`, or `"Unknown"`.
+  Future<String> checkVpsAvailability() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+          'checkVpsAvailability');
+      return (raw?['vpsAvailability'] as String?) ?? 'Unknown';
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] checkVpsAvailability: ${e.message}');
+      return 'Unknown';
+    }
+  }
+
+  // ── Feature-point debug visualisation ────────────────────────────────────
+
+  /// Toggles ARKit `.showFeaturePoints` debug overlay.
+  Future<void> setShowFeaturePoints(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>(
+          'setShowFeaturePoints', {'enabled': enabled});
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] setShowFeaturePoints: ${e.message}');
+    }
+  }
+
   // ── Dispose ────────────────────────────────────────────────────────────────
 
   /// No-op for now — the native view tears down its own timer when deallocated.

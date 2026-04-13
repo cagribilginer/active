@@ -11,6 +11,16 @@ const String kMethodPlaceGeospatialAnchor  = 'placeGeospatialAnchor';
 const String kMethodRemoveAnchor           = 'removeAnchor';
 const String kMethodGetGeospatialAccuracy  = 'getGeospatialAccuracy';
 
+// ── VPS thresholds ───────────────────────────────────────────────────────────
+
+/// Horizontal accuracy below which the user is considered VPS-localized
+/// (only when VPS is also geographically available).
+const double kVpsLocalizedHAccThreshold = 10.0;
+
+/// Horizontal accuracy above which the "please scan buildings" hint is shown
+/// even when VPS is available in the area.
+const double kVpsCalibratingHAccThreshold = 15.0;
+
 // ── Placement gate ────────────────────────────────────────────────────────────
 /// Horizontal accuracy threshold (metres).
 ///

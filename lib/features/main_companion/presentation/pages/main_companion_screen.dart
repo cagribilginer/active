@@ -13,6 +13,7 @@ import 'package:active/features/ar_experience/presentation/controllers/ar_experi
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
+import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
@@ -230,112 +231,125 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_isArActive)
-            ARGeospatialView(onViewCreated: _onARGeospatialViewCreated)
-          else
-            _PermissionStateView(
-              permissionDenied: _permissionDenied,
-              onRetryPressed: _requestCameraAndStartAr,
-              onOpenSettingsPressed: () async {
-                await openAppSettings();
-              },
-            ),
-
-          const Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: StatusBarPill(),
+      // [Master Rule §3 — Z-Index & Hit Testing]
+      // ArOverlayWrapper is the outermost Stack layer, guaranteeing the
+      // geospatial debug controls render above the AR camera feed, companion
+      // input bar, status pill, and POI card at all times.
+      body: ArOverlayWrapper(
+        arSessionService: _arSessionService,
+        // "Reset Session" from the debug HUD: pause the current AR view and
+        // immediately restart camera + session initialisation.
+        onResetSessionRequested: () async {
+          await _pauseAr();
+          if (mounted) _resumeAr();
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_isArActive)
+              ARGeospatialView(onViewCreated: _onARGeospatialViewCreated)
+            else
+              _PermissionStateView(
+                permissionDenied: _permissionDenied,
+                onRetryPressed: _requestCameraAndStartAr,
+                onOpenSettingsPressed: () async {
+                  await openAppSettings();
+                },
               ),
-            ),
-          ),
 
-          Positioned(
-            right: 16,
-            bottom: keyboardInset + 90,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FloatingActionButton.small(
-                    heroTag: 'open_map',
-                    onPressed: _openMapPage,
-                    child: const Icon(Icons.map_outlined),
-                  ),
-                  const SizedBox(height: 12),
-                  FloatingActionButton.small(
-                    heroTag: 'nearby_places',
-                    onPressed: _openNearbyPlaces,
-                    child: const Icon(Icons.place_outlined),
-                  ),
-                  const SizedBox(height: 12),
-                  FloatingActionButton(
-                    heroTag: 'open_chat',
-                    onPressed: _openChatPage,
-                    child: const Icon(Icons.chat_bubble_outline),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: keyboardInset,
-            child: SafeArea(
-              top: false,
-              child: CompanionInputBar(
-                controller: _inputController,
-                onSend: _handleSend,
-              ),
-            ),
-          ),
-
-          if (_isArActive && !_isArViewReady)
-            const ColoredBox(
-              color: Color(0x22000000),
-              child: Center(
-                child: CircularProgressIndicator(),
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: StatusBarPill(),
+                ),
               ),
             ),
 
-          // ── POI Info Card — slides up when a beacon is tapped ─────────────
-          // Positioned must be a DIRECT Stack child so its ParentData is valid.
-          // IgnorePointer prevents the invisible card from eating AR taps while
-          // it is hidden (AnimatedSlide uses FractionalTranslation which keeps
-          // the hit-test box live even at opacity 0).
-          Positioned(
-            left:   0,
-            right:  0,
-            bottom: 0,
-            child: IgnorePointer(
-              ignoring: !_showPoiCard,
-              child: AnimatedSlide(
-                offset:   _showPoiCard ? Offset.zero : const Offset(0, 1),
-                duration: const Duration(milliseconds: 280),
-                curve:    Curves.easeOutCubic,
-                child: AnimatedOpacity(
-                  opacity:  _showPoiCard ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 200),
-                  child: ArPoiInfoCard(
-                    details  : _poiDetails,
-                    isLoading: _loadingDetails,
-                    onClose  : _closePoiCard,
+            Positioned(
+              right: 16,
+              bottom: keyboardInset + 90,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FloatingActionButton.small(
+                      heroTag: 'open_map',
+                      onPressed: _openMapPage,
+                      child: const Icon(Icons.map_outlined),
+                    ),
+                    const SizedBox(height: 12),
+                    FloatingActionButton.small(
+                      heroTag: 'nearby_places',
+                      onPressed: _openNearbyPlaces,
+                      child: const Icon(Icons.place_outlined),
+                    ),
+                    const SizedBox(height: 12),
+                    FloatingActionButton(
+                      heroTag: 'open_chat',
+                      onPressed: _openChatPage,
+                      child: const Icon(Icons.chat_bubble_outline),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: keyboardInset,
+              child: SafeArea(
+                top: false,
+                child: CompanionInputBar(
+                  controller: _inputController,
+                  onSend: _handleSend,
+                ),
+              ),
+            ),
+
+            if (_isArActive && !_isArViewReady)
+              const ColoredBox(
+                color: Color(0x22000000),
+                child: Center(
+                  child: CircularProgressIndicator(),
+                ),
+              ),
+
+            // ── POI Info Card — slides up when a beacon is tapped ───────────
+            // Positioned must be a DIRECT Stack child so its ParentData is
+            // valid. IgnorePointer prevents the invisible card from eating AR
+            // taps while hidden (AnimatedSlide keeps the hit-test box live even
+            // at opacity 0 via FractionalTranslation).
+            Positioned(
+              left:   0,
+              right:  0,
+              bottom: 0,
+              child: IgnorePointer(
+                ignoring: !_showPoiCard,
+                child: AnimatedSlide(
+                  offset:   _showPoiCard ? Offset.zero : const Offset(0, 1),
+                  duration: const Duration(milliseconds: 280),
+                  curve:    Curves.easeOutCubic,
+                  child: AnimatedOpacity(
+                    opacity:  _showPoiCard ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    child: ArPoiInfoCard(
+                      details  : _poiDetails,
+                      isLoading: _loadingDetails,
+                      onClose  : _closePoiCard,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
