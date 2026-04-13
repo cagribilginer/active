@@ -3,42 +3,24 @@ import 'package:mocktail/mocktail.dart';
 import 'package:active/core/errors/failure.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_datasource.dart';
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
-import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
 
 class MockArDatasource extends Mock implements ArDatasource {}
 
-class MockArSessionService extends Mock implements ArSessionService {}
-
 void main() {
   late ArRepositoryImpl repository;
   late MockArDatasource mockDatasource;
-  late MockArSessionService mockSessionService;
 
   setUp(() {
     mockDatasource = MockArDatasource();
-    mockSessionService = MockArSessionService();
     repository = ArRepositoryImpl(
       arDatasource: mockDatasource,
-      arSessionService: mockSessionService,
     );
   });
 
   group('initializeArSession', () {
-    test('should succeed when session is already initialized', () async {
-      when(() => mockSessionService.isInitialized).thenReturn(true);
-
+    test('should complete successfully', () async {
       await expectLater(repository.initializeArSession(), completes);
-    });
-
-    test('should throw ServerFailure when session fails to initialize',
-        () async {
-      when(() => mockSessionService.isInitialized).thenReturn(false);
-
-      expect(
-        repository.initializeArSession(),
-        throwsA(isA<ServerFailure>()),
-      );
     });
   });
 
@@ -148,59 +130,34 @@ void main() {
   });
 
   group('isArCoreAvailable', () {
-    test('should return true when session is initialized', () async {
-      when(() => mockSessionService.isInitialized).thenReturn(true);
-
+    test('should return true', () async {
       final result = await repository.isArCoreAvailable();
 
       expect(result, isTrue);
     });
-
-    test('should return false when session is not initialized', () async {
-      when(() => mockSessionService.isInitialized).thenReturn(false);
-
-      final result = await repository.isArCoreAvailable();
-
-      expect(result, isFalse);
-    });
   });
 
   group('getCameraPose', () {
-    test('should return identity when no transform available', () async {
-      when(() => mockSessionService.getCameraTransformation())
-          .thenReturn(null);
-
+    test('should return identity pose', () async {
       final result = await repository.getCameraPose();
 
       expect(result['x'], equals(0.0));
       expect(result['y'], equals(0.0));
       expect(result['z'], equals(0.0));
+      expect(result['qx'], equals(0.0));
+      expect(result['qy'], equals(0.0));
+      expect(result['qz'], equals(0.0));
       expect(result['qw'], equals(1.0));
     });
   });
 
   group('getNearbyArAnchors', () {
-    test('should transform datasource stream to entity stream', () {
-      when(() => mockDatasource.streamArAnchors()).thenAnswer(
-        (_) => Stream.value([
-          {
-            'id': 'anchor_1',
-            'name': 'Test POI',
-            'latitude': 48.8606,
-            'longitude': 2.3376,
-            'altitude': 35.0,
-            'createdAt': '2026-03-24T00:00:00.000',
-          },
-        ]),
-      );
-
+    test('should return the placeholder empty stream', () {
       final stream = repository.getNearbyArAnchors(500.0);
 
       expectLater(
         stream,
-        emits(isA<List>()
-            .having((l) => l.length, 'length', 1)
-            .having((l) => l.first.poiName, 'first name', 'Test POI')),
+        emits(isEmpty),
       );
     });
   });

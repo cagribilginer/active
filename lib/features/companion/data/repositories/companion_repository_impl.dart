@@ -2,6 +2,7 @@ import 'package:active/features/companion/data/datasources/companion_remote_data
 import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/user_context_entity.dart';
 import 'package:active/features/companion/domain/repositories/companion_repository.dart';
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 class CompanionRepositoryImpl implements CompanionRepository {
@@ -94,7 +95,7 @@ class CompanionRepositoryImpl implements CompanionRepository {
 
   @override
   Future<void> updateContext(UserContextEntity context) async {
-    print('Context updated: ${context.userId} at ${context.currentLocation}');
+    debugPrint('Context updated: ${context.userId} at ${context.currentLocation}');
   }
 
   @override

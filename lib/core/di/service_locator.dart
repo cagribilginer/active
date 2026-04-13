@@ -36,17 +36,17 @@ final getIt = GetIt.instance;
 
 /// Setup service locator with all defined repositories and services
 Future<void> setupServiceLocator() async {
-  print('🔧 [DI] Setting up service locator...');
+  debugPrint('🔧 [DI] Setting up service locator...');
   
   // Core Services
   _setupCoreServices();
 
   // Feature Repositories
   _setupArRepository();
-  print('✅ [DI] ArRepository registered');
+  debugPrint('✅ [DI] ArRepository registered');
 
   _setupRoutingService();
-  print('✅ [DI] RoutingService registered');
+  debugPrint('✅ [DI] RoutingService registered');
 
 
   _setupCompanionRepository();
@@ -58,7 +58,7 @@ Future<void> setupServiceLocator() async {
   // Use Cases (optional - can be added later)
   _setupUseCases();
   
-  print('✅ [DI] Service locator setup complete');
+  debugPrint('✅ [DI] Service locator setup complete');
 }
 
 /// Register core/shared services
@@ -102,7 +102,7 @@ void _setupArRepository() {
     PlaceGeospatialAnchorUsecase(getIt<ArRepository>()),
   );
 
-  print('✅ [DI] ArRepository + Geospatial use cases registered');
+  debugPrint('✅ [DI] ArRepository + Geospatial use cases registered');
 }
 
 /// Register Navigation routing service.
@@ -178,7 +178,7 @@ void _setupVoiceRepository() {
       deepgram: getIt<DeepgramRealtimeDataSource>(),
     ),
   );
-  print('✅ [DI] VoiceRepository registered');
+  debugPrint('✅ [DI] VoiceRepository registered');
 }
 
 /// Register User Profile feature repositories

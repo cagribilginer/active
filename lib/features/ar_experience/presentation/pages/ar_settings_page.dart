@@ -45,7 +45,7 @@ class ArSettingsPage extends ConsumerWidget {
       body: ListView(
         children: [
           // ── Discovery ────────────────────────────────────────────────
-          _SectionHeader(title: 'DISCOVERY'),
+          const _SectionHeader(title: 'DISCOVERY'),
 
           // Search radius
           Container(
@@ -175,7 +175,7 @@ class ArSettingsPage extends ConsumerWidget {
           ),
 
           // ── POI Cards ────────────────────────────────────────────────
-          _SectionHeader(title: 'POI CARDS'),
+          const _SectionHeader(title: 'POI CARDS'),
 
           Container(
             color: Colors.white,
@@ -290,7 +290,7 @@ class _ToggleTile extends StatelessWidget {
           : null,
       value: value,
       onChanged: onChanged,
-      activeColor: AppColors.primary,
+      activeThumbColor: AppColors.primary,
     );
   }
 }

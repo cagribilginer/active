@@ -120,7 +120,7 @@ class _PoiDirectionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color:        const Color(0xCC1A1A2E),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.7)),
+        border: Border.all(color: color.withValues(alpha: 0.7)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

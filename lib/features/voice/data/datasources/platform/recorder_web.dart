@@ -1,9 +1,8 @@
+// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+
 // This file is only compiled on Flutter Web.
-// ignore: avoid_web_libraries_in_flutter
 import 'dart:async';
-// ignore: avoid_web_libraries_in_flutter
 import 'dart:html' as html;
-// ignore: avoid_web_libraries_in_flutter
 import 'dart:typed_data';
 
 /// Browser-native audio recorder backed by [html.MediaRecorder].

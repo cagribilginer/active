@@ -75,7 +75,7 @@ class _ProfilePageState extends State<ProfilePage> {
           end: Alignment.bottomRight,
           colors: [
             AppColors.primary,
-            AppColors.primary.withOpacity(0.7),
+            AppColors.primary.withValues(alpha: 0.7),
           ],
         ),
       ),
@@ -83,7 +83,7 @@ class _ProfilePageState extends State<ProfilePage> {
         children: [
           CircleAvatar(
             radius: 50,
-            backgroundColor: Colors.white.withOpacity(0.3),
+            backgroundColor: Colors.white.withValues(alpha: 0.3),
             child: const Icon(
               Icons.person,
               size: 60,
@@ -220,9 +220,9 @@ class _ProfilePageState extends State<ProfilePage> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: AppColors.fatigueModerate.withOpacity(0.1),
+                  color: AppColors.fatigueModerate.withValues(alpha: 0.1),
                   border:
-                      Border.all(color: AppColors.fatigueModerate.withOpacity(0.5)),
+                      Border.all(color: AppColors.fatigueModerate.withValues(alpha: 0.5)),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(
@@ -434,7 +434,7 @@ class _ProfilePageState extends State<ProfilePage> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
+                  color: color.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(icon, color: color),
@@ -530,8 +530,8 @@ class _ProfilePageState extends State<ProfilePage> {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: AppColors.success.withOpacity(0.1),
-          border: Border.all(color: AppColors.success.withOpacity(0.3)),
+          color: AppColors.success.withValues(alpha: 0.1),
+          border: Border.all(color: AppColors.success.withValues(alpha: 0.3)),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(

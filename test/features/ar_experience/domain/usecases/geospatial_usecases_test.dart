@@ -216,7 +216,7 @@ void main() {
             poiName:  any(named: 'poiName'),
           )).thenAnswer((_) async => expected);
 
-      final params = const place.Params(
+      const params = place.Params(
         latitude:  48.8584,
         longitude: 2.2945,
         altitude:  50.0,

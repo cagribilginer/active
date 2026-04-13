@@ -25,8 +25,6 @@ class AppRouter {
 
   /// Handle onGenerateRoute for dynamic route generation
   static Route<dynamic>? onGenerateRoute(RouteSettings settings) {
-    final args = settings.arguments;
-
     switch (settings.name) {
       case Routes.home:
         return _buildPageRoute(const HomePage());

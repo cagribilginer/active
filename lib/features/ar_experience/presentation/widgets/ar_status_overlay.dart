@@ -53,7 +53,7 @@ class ArStatusOverlay extends ConsumerWidget {
       child: Material(
         color: Colors.transparent,
         child: Card(
-          color: Colors.black.withOpacity(0.70),
+          color: Colors.black.withValues(alpha: 0.70),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
@@ -138,9 +138,9 @@ class _ConfidenceBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color:        color.withOpacity(0.20),
+        color:        color.withValues(alpha: 0.20),
         borderRadius: BorderRadius.circular(8),
-        border:       Border.all(color: color.withOpacity(0.60)),
+        border:       Border.all(color: color.withValues(alpha: 0.60)),
       ),
       child: Text(
         confidence.label,
@@ -166,9 +166,9 @@ class _AccuracyBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color:        color.withOpacity(0.15),
+        color:        color.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(8),
-        border:       Border.all(color: color.withOpacity(0.50)),
+        border:       Border.all(color: color.withValues(alpha: 0.50)),
       ),
       child: Text(
         '±${accuracy.toStringAsFixed(0)} m',

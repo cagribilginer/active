@@ -60,7 +60,7 @@ class VoiceConfig {
 
     // On web: webm/opus container is self-describing → no encoding/rate needed.
     // On native: raw PCM has no container → must declare encoding and rate.
-    final platformParams = kIsWeb
+    const platformParams = kIsWeb
         ? ''
         : '&encoding=linear16&sample_rate=$nativeSampleRate&channels=$channels';
 

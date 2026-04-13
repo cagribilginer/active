@@ -50,7 +50,7 @@ class HoldToTalkButton extends StatelessWidget {
             height: isListening ? 160 : 120,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: color.withOpacity(isListening ? 0.15 : 0),
+              color: color.withValues(alpha: isListening ? 0.15 : 0),
             ),
           ),
 
@@ -65,7 +65,7 @@ class HoldToTalkButton extends StatelessWidget {
               color: color,
               boxShadow: [
                 BoxShadow(
-                  color: color.withOpacity(0.35),
+                  color: color.withValues(alpha: 0.35),
                   blurRadius: isListening ? 24 : 16,
                   spreadRadius: isListening ? 6 : 4,
                 ),

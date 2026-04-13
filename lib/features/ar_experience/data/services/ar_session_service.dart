@@ -17,7 +17,6 @@
 //   • Accuracy is polled via getGeospatialAccuracy() on the MethodChannel.
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -330,8 +329,12 @@ class ArSessionService {
       return rawDeg;
     }
     var delta = rawDeg - _smoothedHeading!;
-    while (delta >  180) delta -= 360;
-    while (delta < -180) delta += 360;
+    while (delta > 180) {
+      delta -= 360;
+    }
+    while (delta < -180) {
+      delta += 360;
+    }
     _smoothedHeading = (_smoothedHeading! + _headingAlpha * delta + 360) % 360;
     return _smoothedHeading!;
   }
@@ -388,7 +391,9 @@ class ArSessionService {
   void _emitAnchorUpdate() {
     if (_anchorUpdateController.isClosed) return;
     _anchorUpdateController.add(
-      _beaconPlaced ? [ArAnchorInfo(id: _kMutluId, isActive: true)] : [],
+      _beaconPlaced
+          ? const [ArAnchorInfo(id: _kMutluId, isActive: true)]
+          : const [],
     );
   }
 

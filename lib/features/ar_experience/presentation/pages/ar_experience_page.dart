@@ -36,7 +36,6 @@ class ArExperiencePage extends ConsumerStatefulWidget {
 
 class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   bool _isArActive    = false;
-  bool _isArViewReady = false;
 
   late final ArSessionService _arSessionService;
 
@@ -170,7 +169,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   void _onARViewCreated(ARGeospatialController controller) {
     _arSessionService.onControllerReady(controller);
 
-    setState(() => _isArViewReady = true);
     ref.read(geospatialProvider.notifier).onSessionInitialising();
 
     _confidenceSub?.cancel();
@@ -315,7 +313,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.view_in_ar,
+                          const Icon(Icons.view_in_ar,
                               size: 80, color: AppColors.secondary),
                           const SizedBox(height: 24),
                           Text('AR Experience',
@@ -478,7 +476,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 _locationVerifiedTimer?.cancel();
                                 setState(() {
                                   _isArActive             = false;
-                                  _isArViewReady          = false;
                                   _anchorPlacedBannerName = null;
                                   _showLocationVerified   = false;
                                   _showDebugOverlay       = false;
@@ -490,16 +487,15 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                               } else {
                                 final status =
                                     await Permission.camera.request();
+                                if (!context.mounted) return;
                                 if (!status.isGranted) {
-                                  if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Camera access is required to start AR.',
-                                        ),
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Camera access is required to start AR.',
                                       ),
-                                    );
-                                  }
+                                    ),
+                                  );
                                   return;
                                 }
                                 await arNotifier.initializeArSession();
@@ -724,10 +720,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             decoration: BoxDecoration(
               color:        const Color(0xCC1A1A2E),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.amber.withOpacity(0.6)),
+              border: Border.all(color: Colors.amber.withValues(alpha: 0.6)),
               boxShadow: [
                 BoxShadow(
-                  color:      Colors.black.withOpacity(0.4),
+                  color:      Colors.black.withValues(alpha: 0.4),
                   blurRadius: 8,
                   offset:     const Offset(0, 4),
                 ),
@@ -1003,9 +999,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     }
   }
 
-  // ── Unused but required by the framework ──────────────────────────────────
-  // ignore: unused_field
-  bool get _isArViewReadyGuard => _isArViewReady;
 }
 
 // ── POI detail bottom sheet ───────────────────────────────────────────────────
