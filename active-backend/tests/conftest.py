@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.agent.runner import AgentRunner
+from app.api.dependencies import limiter, verify_api_key
 from app.api.v1.routes import router
 from app.models.db_models import UserProfileRow
 from app.tools.context_rules import ContextRulesTool
@@ -165,10 +166,13 @@ def client(
         app.state.gemini = mock_gemini_client
         app.state.tools = tools
         app.state.agent_runner = AgentRunner(mock_gemini_client, tools)  # type: ignore[arg-type]
+        app.state.limiter = limiter
         yield
 
     test_app = FastAPI(lifespan=mock_lifespan)
     register_exception_handlers(test_app)
+    # Bypass API key auth in all integration tests
+    test_app.dependency_overrides[verify_api_key] = lambda: None
     test_app.include_router(router, prefix="/v1")
 
     with TestClient(test_app) as c:

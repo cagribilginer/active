@@ -1,10 +1,13 @@
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi.errors import RateLimitExceeded
 
 from app.agent.runner import AgentRunner
+from app.api.dependencies import limiter
 from app.api.v1.routes import router
 from app.config import get_settings
 from app.services.gemini_client import GeminiClient
@@ -56,6 +59,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # ── Agent Runner ───────────────────────────────────────────────────────────
     agent_runner = AgentRunner(gemini, tools)
     app.state.agent_runner = agent_runner
+
+    # ── Rate Limiter ───────────────────────────────────────────────────────────
+    app.state.limiter = limiter
     log.API.info("AgentRunner ready — startup complete")
 
     yield
@@ -63,6 +69,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # ── Shutdown ───────────────────────────────────────────────────────────────
     await redis.close()
     log.API.info("Redis connection closed")
+
+
+async def _rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={
+            "error": "rate_limited",
+            "detail": "Maximum 30 requests per minute",
+            "retry_after_seconds": 60,
+        },
+        headers={"Retry-After": "60"},
+    )
 
 
 app = FastAPI(
@@ -80,5 +98,6 @@ app.add_middleware(
 )
 
 register_exception_handlers(app)
+app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)  # type: ignore[arg-type]
 
 app.include_router(router, prefix="/v1")
