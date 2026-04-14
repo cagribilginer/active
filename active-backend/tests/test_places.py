@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.tools.places import PlacesTool, format_opening_hours
+from app.tools.places import PlacesTool, SearchNearbyPlacesTool, format_opening_hours
 from app.utils.errors import ExternalAPIError
 
 # ── Fake Redis ────────────────────────────────────────────────────────────────
@@ -83,9 +83,6 @@ HAGIA_SOPHIA_RESPONSE = {
             "text": {"text": "Breathtaking architecture, a must-visit."},
             "relativePublishTimeDescription": "2 weeks ago",
         }
-    ],
-    "photos": [
-        {"name": "places/ChIJy5JKYE65yhQRbNhkMtBBv2M/photos/photo1"}
     ],
 }
 
@@ -164,10 +161,8 @@ async def test_response_fields_parsed_correctly(tool: PlacesTool) -> None:
     assert len(result["reviews"]) == 1
     assert result["reviews"][0]["rating"] == 5
     assert "architecture" in result["reviews"][0]["text"]
-    assert isinstance(result["photo_urls"], list)
-    assert len(result["photo_urls"]) == 1
-    assert isinstance(result["photo_refs"], list)
-    assert result["photo_refs"][0].startswith("places/")
+    assert "photo_urls" not in result
+    assert "photo_refs" not in result
 
 
 @pytest.mark.asyncio
@@ -251,6 +246,140 @@ async def test_malformed_place_id_returns_error_dict(tool: PlacesTool) -> None:
     # Too short — should be caught before any HTTP call
     result = await tool.execute({"place_id": "ab"})
     assert result == {"error": "invalid_place_id"}
+
+
+# ── SearchNearbyPlacesTool ────────────────────────────────────────────────────
+
+NEARBY_RESPONSE = {
+    "places": [
+        {
+            "id": "ChIJcafe0000000000000000001",
+            "displayName": {"text": "Sultanahmet Kahvesi"},
+            "formattedAddress": "Sultanahmet, Istanbul",
+            "primaryType": "cafe",
+            "primaryTypeDisplayName": {"text": "Café"},
+            "types": ["cafe", "food"],
+            "rating": 4.5,
+            "userRatingCount": 1200,
+            "priceLevel": "PRICE_LEVEL_INEXPENSIVE",
+            "location": {"latitude": 41.0090, "longitude": 28.9810},
+            "currentOpeningHours": {"openNow": True},
+        },
+        {
+            "id": "ChIJcafe0000000000000000002",
+            "displayName": {"text": "Mandabatmaz"},
+            "formattedAddress": "Beyoğlu, Istanbul",
+            "primaryType": "cafe",
+            "primaryTypeDisplayName": {"text": "Café"},
+            "types": ["cafe"],
+            "rating": 4.7,
+            "userRatingCount": 3400,
+            "location": {"latitude": 41.0360, "longitude": 28.9770},
+            "currentOpeningHours": {"openNow": False},
+        },
+    ]
+}
+
+
+@pytest.fixture
+def search_tool(fake_redis: FakeRedis) -> SearchNearbyPlacesTool:
+    return SearchNearbyPlacesTool(redis_client=fake_redis, api_key="fake-key")  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_search_requires_lat_lon(search_tool: SearchNearbyPlacesTool) -> None:
+    result = await search_tool.execute({"query": "coffee"})
+    assert result == {"error": "latitude_and_longitude_required"}
+
+
+@pytest.mark.asyncio
+async def test_search_requires_query_or_types(search_tool: SearchNearbyPlacesTool) -> None:
+    result = await search_tool.execute({"latitude": 41.0086, "longitude": 28.9802})
+    assert result == {"error": "query_or_included_types_required"}
+
+
+@pytest.mark.asyncio
+async def test_search_text_returns_ranked_results(
+    search_tool: SearchNearbyPlacesTool, fake_redis: FakeRedis
+) -> None:
+    mock_resp = _make_mock_response(200, NEARBY_RESPONSE)
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client_instance = AsyncMock()
+        mock_client_instance.post = AsyncMock(return_value=mock_resp)
+        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client_instance)
+        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        result = await search_tool.execute({
+            "latitude": 41.0086,
+            "longitude": 28.9802,
+            "query": "coffee",
+            "radius_m": 500,
+            "max_results": 5,
+        })
+
+    assert mock_client_instance.post.call_count == 1
+    called_url = mock_client_instance.post.call_args.args[0]
+    assert "searchText" in called_url
+
+    assert result["count"] == 2
+    hits = result["results"]
+    # Closer place first (Sultanahmet vs Beyoğlu)
+    assert hits[0]["place_id"] == "ChIJcafe0000000000000000001"
+    assert hits[0]["name"] == "Sultanahmet Kahvesi"
+    assert hits[0]["open_now"] is True
+    assert hits[0]["distance_m"] is not None
+    assert hits[0]["distance_m"] < hits[1]["distance_m"]
+
+
+@pytest.mark.asyncio
+async def test_search_nearby_uses_searchNearby_when_no_query(
+    search_tool: SearchNearbyPlacesTool,
+) -> None:
+    mock_resp = _make_mock_response(200, NEARBY_RESPONSE)
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client_instance = AsyncMock()
+        mock_client_instance.post = AsyncMock(return_value=mock_resp)
+        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client_instance)
+        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        await search_tool.execute({
+            "latitude": 41.0086,
+            "longitude": 28.9802,
+            "included_types": ["cafe"],
+        })
+
+    called_url = mock_client_instance.post.call_args.args[0]
+    assert "searchNearby" in called_url
+    body = mock_client_instance.post.call_args.kwargs["json"]
+    assert body["includedTypes"] == ["cafe"]
+
+
+@pytest.mark.asyncio
+async def test_search_second_call_hits_cache(
+    search_tool: SearchNearbyPlacesTool, fake_redis: FakeRedis
+) -> None:
+    mock_resp = _make_mock_response(200, NEARBY_RESPONSE)
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client_instance = AsyncMock()
+        mock_client_instance.post = AsyncMock(return_value=mock_resp)
+        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client_instance)
+        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        args = {
+            "latitude": 41.0086,
+            "longitude": 28.9802,
+            "query": "coffee",
+            "radius_m": 500,
+        }
+        await search_tool.execute(args)
+        await search_tool.execute(args)
+
+    assert mock_client_instance.post.call_count == 1
+    # cache key should be prefixed with nearby:v1:
+    assert any(k.startswith("nearby:v1:") for k in fake_redis._store.keys())
 
 
 # ── format_opening_hours ──────────────────────────────────────────────────────

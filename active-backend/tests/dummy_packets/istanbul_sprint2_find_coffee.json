@@ -1,0 +1,56 @@
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_sprint2_smoke",
+  "request_id": "req_sprint2_p1p8_20260415_01",
+  "timestamp": "2026-04-15T15:20:00Z",
+
+  "input": {
+    "modality": "voice",
+    "text": "I could use a coffee — somewhere cozy, not too touristy. What's good around here?",
+    "language": "en"
+  },
+
+  "location": {
+    "latitude": 41.0086,
+    "longitude": 28.9802,
+    "accuracy_meters": 5.0,
+    "heading": 90.0,
+    "speed_mps": 0.0
+  },
+
+  "physical": {
+    "step_count": 8200,
+    "time_of_day": "15:20",
+    "weather": {
+      "condition": "cloudy",
+      "temperature_c": 18.0,
+      "humidity_pct": 60
+    },
+    "battery_level": 0.61
+  },
+
+  "history": [
+    {
+      "role": "user",
+      "text": "What's this building?"
+    },
+    {
+      "role": "assistant",
+      "text": "That's Hagia Sophia (ChIJJxwBkr65yhQRrk9EN29vbiM) — originally a 6th-century Byzantine cathedral, then an Ottoman mosque, now a mosque again after 2020. The layered history is all visible in the architecture."
+    },
+    {
+      "role": "user",
+      "text": "Beautiful. What else should I check out?"
+    },
+    {
+      "role": "assistant",
+      "text": "Right next door is the Blue Mosque (ChIJd7UxqcS5yhQRx7vVK42v3vE) — the six minarets make it unmistakable. Underground, the Basilica Cistern (ChIJL6MgOS65yhQRV6Y5YjwdxoI) is a short walk and wonderfully atmospheric."
+    }
+  ],
+
+  "preferences": {
+    "interests": ["history", "architecture", "specialty_coffee"],
+    "avoidances": ["crowded_places", "tourist_traps"],
+    "pace": "moderate"
+  }
+}

@@ -17,6 +17,7 @@ from app.agent.prompts import (
     build_context_dict,
     build_conversation_history,
     build_system_prompt,
+    extract_recently_mentioned_place_ids,
 )
 from app.models.context_packet import ContextPacket
 
@@ -267,3 +268,51 @@ def test_informational_block_label_present() -> None:
 
 def test_companion_block_label_present() -> None:
     assert "COMPANION" in COMPANION_BLOCK
+
+
+# ── extract_recently_mentioned_place_ids ──────────────────────────────────────
+
+def _packet_with_history(history: list[dict]) -> ContextPacket:
+    return ContextPacket.model_validate({
+        "user_id": "u1", "session_id": "s1", "request_id": "r1",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "input": {"modality": "voice", "text": "hi"},
+        "location": {"latitude": 0.0, "longitude": 0.0},
+        "physical": {"time_of_day": "10:00"},
+        "history": history,
+    })
+
+
+def test_extract_recent_ids_finds_place_ids_in_assistant_turns() -> None:
+    packet = _packet_with_history([
+        {"role": "user", "text": "where?"},
+        {"role": "assistant", "text": "Check out ChIJJxwBkr65yhQRrk9EN29vbiM — lovely spot."},
+    ])
+    assert extract_recently_mentioned_place_ids(packet) == ["ChIJJxwBkr65yhQRrk9EN29vbiM"]
+
+
+def test_extract_recent_ids_ignores_user_turns() -> None:
+    packet = _packet_with_history([
+        {"role": "user", "text": "I went to ChIJuser0000000000000000000"},
+        {"role": "assistant", "text": "Nice."},
+    ])
+    assert extract_recently_mentioned_place_ids(packet) == []
+
+
+def test_extract_recent_ids_dedupes_and_preserves_order() -> None:
+    packet = _packet_with_history([
+        {"role": "assistant", "text": "Try ChIJaaa1111111111111 first."},
+        {"role": "assistant", "text": "Also ChIJbbb2222222222222 and ChIJaaa1111111111111 again."},
+    ])
+    assert extract_recently_mentioned_place_ids(packet) == [
+        "ChIJaaa1111111111111",
+        "ChIJbbb2222222222222",
+    ]
+
+
+def test_context_dict_includes_recently_mentioned(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
+    assert "recently_mentioned_place_ids" in ctx

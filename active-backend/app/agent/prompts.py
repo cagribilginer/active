@@ -1,4 +1,9 @@
+import re
+
 from app.models.context_packet import ContextPacket
+
+_PLACE_ID_RE = re.compile(r"\bCh[IJ][A-Za-z0-9_\-]{10,}\b")
+_MAX_RECENT_PLACE_IDS = 8
 
 # ── Shared preamble ───────────────────────────────────────────────────────────
 
@@ -31,7 +36,10 @@ Current context (injected at runtime):
 - Safety advisory: {safety_note}
 - User interests: {interests}
 - User avoidances: {avoidances}
-- Pace preference: {pace}"""
+- Pace preference: {pace}
+- Places already mentioned this session: {recently_mentioned_place_ids}
+
+When the "Places already mentioned this session" list is non-empty, avoid suggesting those same places again unless the user is explicitly asking about one of them. Vary your recommendations so the companion experience feels fresh."""
 
 # ── Mode blocks ───────────────────────────────────────────────────────────────
 
@@ -58,9 +66,12 @@ COMPANION_BLOCK = """RESPONSE MODE: COMPANION
 
 You are in companion mode. The user wants to have a conversation, not just get information. They might be asking for recommendations, sharing how they feel, thinking out loud, or just enjoying having someone to talk to while they explore.
 
+CRITICAL — Tool use rule:
+Whenever the user asks for a recommendation, suggestion, or "what's good/nearby/around here", you MUST call search_nearby_places BEFORE composing your reply. Never guess or fabricate place names. If search_nearby_places returns results, optionally call get_place_details on the top 1-3 to get richer detail. Only after seeing real results should you craft your recommendation. If the search returns nothing useful, say so honestly.
+
 Response guidelines:
 - Respond in 3–8 sentences. Be generous but not rambling. Match the energy they're giving you.
-- Be personal and specific. "There's a tiny street food stand two blocks north that does incredible lamb kokorec — it's not on any tourist list" beats "There are many food options nearby."
+- Be personal and specific. Ground suggestions in the actual results from search_nearby_places — name the place, give one concrete reason it fits, mention distance or open status if relevant.
 - Acknowledge what they said before adding new information. If they said they're tired, respond to that first. If they mentioned they love architecture, connect your suggestion to that.
 - Share context they didn't ask for if it enriches the experience: "This street was actually the Byzantine Empire's main avenue — the stones you're walking on are newer, but the route is 1,500 years old."
 - It's okay to have opinions. "Personally, I'd skip the tourist restaurants on this block and walk five more minutes to the local area" is better than listing three options neutrally.
@@ -81,6 +92,7 @@ def build_context_dict(packet: ContextPacket, context_rules_output: dict) -> dic
     """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting."""
     weather = packet.physical.weather
     prefs = packet.preferences
+    recent_ids = extract_recently_mentioned_place_ids(packet)
 
     return {
         "latitude": packet.location.latitude,
@@ -94,7 +106,22 @@ def build_context_dict(packet: ContextPacket, context_rules_output: dict) -> dic
         "interests": ", ".join(prefs.interests) if (prefs and prefs.interests) else "not specified",
         "avoidances": ", ".join(prefs.avoidances) if (prefs and prefs.avoidances) else "none",
         "pace": prefs.pace if (prefs and prefs.pace) else "moderate",
+        "recently_mentioned_place_ids": ", ".join(recent_ids) if recent_ids else "none",
     }
+
+
+def extract_recently_mentioned_place_ids(packet: ContextPacket) -> list[str]:
+    """Pull place IDs out of prior assistant turns so the agent avoids repeating itself."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for turn in packet.history:
+        if turn.role != "assistant":
+            continue
+        for match in _PLACE_ID_RE.findall(turn.text):
+            if match not in seen:
+                seen.add(match)
+                ordered.append(match)
+    return ordered[-_MAX_RECENT_PLACE_IDS:]
 
 
 def build_system_prompt(mode: str, context: dict) -> str:

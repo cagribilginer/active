@@ -136,25 +136,44 @@ def extract_ar_overlays(response_text: str, tool_results: list[dict]) -> list[Ar
     overlays: list[ArOverlay] = []
     seen_ids: set[str] = set()
 
-    for entry in tool_results:
-        if entry.get("tool") != "get_place_details":
-            continue
-        result = entry.get("result", {})
-        if "error" in result:
-            continue
-
-        place_id: str = entry.get("args", {}).get("place_id", "")
+    def _add(place_id: str, name: str | None, latitude: float | None, longitude: float | None) -> None:
         if not place_id or place_id in seen_ids:
-            continue
-
+            return
         seen_ids.add(place_id)
         overlays.append(
             ArOverlay(
                 place_id=place_id,
-                label=result.get("name") or place_id,
-                latitude=result.get("latitude"),
-                longitude=result.get("longitude"),
+                label=name or place_id,
+                latitude=latitude,
+                longitude=longitude,
             )
         )
+
+    for entry in tool_results:
+        tool_name = entry.get("tool")
+        result = entry.get("result", {})
+        if not isinstance(result, dict) or "error" in result:
+            continue
+
+        if tool_name == "get_place_details":
+            place_id: str = entry.get("args", {}).get("place_id", "")
+            _add(
+                place_id,
+                result.get("name"),
+                result.get("latitude"),
+                result.get("longitude"),
+            )
+        elif tool_name == "search_nearby_places":
+            # Only include results the agent likely referenced: agents are told to
+            # drill into top 1-3 via get_place_details, which we already capture
+            # above. Still, surface the raw shortlist so the mobile client can
+            # render markers for everything the agent considered.
+            for hit in result.get("results", []):
+                _add(
+                    hit.get("place_id", ""),
+                    hit.get("name"),
+                    hit.get("latitude"),
+                    hit.get("longitude"),
+                )
 
     return overlays

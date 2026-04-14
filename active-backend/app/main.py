@@ -14,7 +14,7 @@ from app.services.gemini_client import GeminiClient
 from app.services.redis_client import RedisClient
 from app.services.supabase_client import SupabaseClient
 from app.tools.context_rules import ContextRulesTool
-from app.tools.places import PlacesTool
+from app.tools.places import PlacesTool, SearchNearbyPlacesTool
 from app.tools.user_profile import UpdateUserProfileTool, UserProfileTool
 from app.utils import logging as log
 from app.utils.errors import register_exception_handlers
@@ -38,12 +38,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # ── Tools ──────────────────────────────────────────────────────────────────
     context_rules_tool = ContextRulesTool()
     places_tool = PlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
+    search_nearby_tool = SearchNearbyPlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
     user_profile_tool = UserProfileTool(supabase)
     update_profile_tool = UpdateUserProfileTool(supabase)
 
     tools = {
         context_rules_tool.name: context_rules_tool,
         places_tool.name: places_tool,
+        search_nearby_tool.name: search_nearby_tool,
         user_profile_tool.name: user_profile_tool,
         update_profile_tool.name: update_profile_tool,
     }

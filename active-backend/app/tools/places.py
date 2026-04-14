@@ -1,3 +1,6 @@
+import hashlib
+import json
+import math
 import re
 from datetime import datetime
 
@@ -9,11 +12,25 @@ from app.utils import logging as log
 from app.utils.errors import ExternalAPIError
 
 _PLACES_BASE_URL = "https://places.googleapis.com/v1/places"
+_PLACES_SEARCH_NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
+_PLACES_SEARCH_TEXT_URL = "https://places.googleapis.com/v1/places:searchText"
 _PLACE_CACHE_VERSION = "v2"
+_NEARBY_CACHE_VERSION = "v1"
+_NEARBY_CACHE_TTL_S = 300  # 5 minutes — open_now / dynamic
+_SEARCH_FIELD_MASK = (
+    "places.id,places.displayName,places.formattedAddress,places.rating,"
+    "places.userRatingCount,places.types,places.primaryType,"
+    "places.primaryTypeDisplayName,places.priceLevel,places.location,"
+    "places.currentOpeningHours.openNow"
+)
+_MAX_SEARCH_RADIUS_M = 5000
+_DEFAULT_SEARCH_RADIUS_M = 500
+_MAX_SEARCH_RESULTS = 10
+_DEFAULT_SEARCH_RESULTS = 5
 _FIELD_MASK = (
     "displayName,formattedAddress,rating,userRatingCount,types,primaryType,"
     "primaryTypeDisplayName,editorialSummary,regularOpeningHours,"
-    "currentOpeningHours,priceLevel,priceRange,location,photos,reviews,"
+    "currentOpeningHours,priceLevel,priceRange,location,reviews,"
     "websiteUri,nationalPhoneNumber,accessibilityOptions,goodForChildren,"
     "goodForGroups,servesVegetarianFood,allowsDogs,restroom"
 )
@@ -36,7 +53,7 @@ class PlacesTool(Tool):
             "address, rating, review count, types, editorial summary, today's opening "
             "hours, price level and price range, website, phone number, accessibility "
             "info, amenity flags (good for children/groups, vegetarian, dogs, restroom), "
-            "top review snippets, and photo URLs."
+            "and top review snippets."
         )
 
     @property
@@ -138,6 +155,247 @@ class PlacesTool(Tool):
         return _parse_place_response(response.json())
 
 
+class SearchNearbyPlacesTool(Tool):
+    def __init__(self, redis_client: RedisClient, api_key: str) -> None:
+        self._redis = redis_client
+        self._api_key = api_key
+
+    @property
+    def name(self) -> str:
+        return "search_nearby_places"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Search for places near the user's location. ALWAYS call this tool when the "
+            "user asks for a recommendation, suggestion, or anything like 'what's nearby', "
+            "'find me a cafe', 'where should I eat', 'somewhere cozy', etc. Do NOT guess "
+            "or invent place names — use this tool to find real options. Supply a "
+            "free-text query (e.g. 'cozy non-touristy cafe') OR an included_types list "
+            "(e.g. ['cafe', 'bakery']). Returns a shortlist ranked by distance, each with "
+            "place_id, name, primary_type_display, rating, user_rating_count, distance_m, "
+            "open_now, and lat/lng. Follow up with get_place_details on the top 1-3 for "
+            "richer info like reviews, hours, and contact details."
+        )
+
+    @property
+    def parameters(self) -> dict:
+        return {
+            "type": "object",
+            "properties": {
+                "latitude": {
+                    "type": "number",
+                    "description": "Search center latitude. Defaults to user's current latitude if omitted.",
+                },
+                "longitude": {
+                    "type": "number",
+                    "description": "Search center longitude. Defaults to user's current longitude if omitted.",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Free-text query like 'vegetarian ramen' or 'quiet bookstore'. Omit for type-only search.",
+                },
+                "included_types": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Google Places types to filter by, e.g. ['restaurant'], ['cafe','bakery'], ['museum']. Max 50.",
+                },
+                "radius_m": {
+                    "type": "integer",
+                    "description": f"Search radius in meters. Default {_DEFAULT_SEARCH_RADIUS_M}, max {_MAX_SEARCH_RADIUS_M}.",
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": f"Number of results. Default {_DEFAULT_SEARCH_RESULTS}, max {_MAX_SEARCH_RESULTS}.",
+                },
+            },
+        }
+
+    async def execute(self, args: dict) -> dict:
+        latitude = args.get("latitude")
+        longitude = args.get("longitude")
+        query = (args.get("query") or "").strip()
+        included_types = args.get("included_types") or []
+        radius_m = int(args.get("radius_m") or _DEFAULT_SEARCH_RADIUS_M)
+        max_results = int(args.get("max_results") or _DEFAULT_SEARCH_RESULTS)
+
+        if latitude is None or longitude is None:
+            return {"error": "latitude_and_longitude_required"}
+
+        if not query and not included_types:
+            return {"error": "query_or_included_types_required"}
+
+        radius_m = max(1, min(radius_m, _MAX_SEARCH_RADIUS_M))
+        max_results = max(1, min(max_results, _MAX_SEARCH_RESULTS))
+
+        cache_key = _nearby_cache_key(latitude, longitude, radius_m, query, included_types, max_results)
+
+        try:
+            cached = await self._redis.get_cached(cache_key)
+            if cached is not None:
+                return cached
+        except Exception as exc:
+            log.CACHE.warning(f"Redis unavailable, skipping cache: {exc}")
+
+        if query:
+            result = await self._search_text(latitude, longitude, query, radius_m, included_types, max_results)
+        else:
+            result = await self._search_nearby(latitude, longitude, radius_m, included_types, max_results)
+
+        if "error" not in result:
+            try:
+                await self._redis.set_cached(cache_key, result, ttl_seconds=_NEARBY_CACHE_TTL_S)
+            except Exception as exc:
+                log.CACHE.warning(f"Redis unavailable, skipping cache write: {exc}")
+
+        return result
+
+    async def _search_nearby(
+        self,
+        latitude: float,
+        longitude: float,
+        radius_m: int,
+        included_types: list[str],
+        max_results: int,
+    ) -> dict:
+        body = {
+            "maxResultCount": max_results,
+            "locationRestriction": {
+                "circle": {
+                    "center": {"latitude": latitude, "longitude": longitude},
+                    "radius": float(radius_m),
+                }
+            },
+        }
+        if included_types:
+            body["includedTypes"] = included_types
+
+        data = await self._post(_PLACES_SEARCH_NEARBY_URL, body)
+        if isinstance(data, dict) and "error" in data:
+            return data
+        return _parse_search_response(data, latitude, longitude)
+
+    async def _search_text(
+        self,
+        latitude: float,
+        longitude: float,
+        query: str,
+        radius_m: int,
+        included_types: list[str],
+        max_results: int,
+    ) -> dict:
+        body: dict = {
+            "textQuery": query,
+            "maxResultCount": max_results,
+            "locationBias": {
+                "circle": {
+                    "center": {"latitude": latitude, "longitude": longitude},
+                    "radius": float(radius_m),
+                }
+            },
+        }
+        # searchText supports a single includedType, not a list — take the first.
+        if included_types:
+            body["includedType"] = included_types[0]
+
+        data = await self._post(_PLACES_SEARCH_TEXT_URL, body)
+        if isinstance(data, dict) and "error" in data:
+            return data
+        return _parse_search_response(data, latitude, longitude)
+
+    async def _post(self, url: str, body: dict) -> dict:
+        headers = {
+            "X-Goog-Api-Key": self._api_key,
+            "X-Goog-FieldMask": _SEARCH_FIELD_MASK,
+            "Content-Type": "application/json",
+        }
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            try:
+                response = await client.post(url, headers=headers, json=body)
+            except httpx.RequestError as exc:
+                raise ExternalAPIError(f"Places search request failed: {exc}") from exc
+
+        if response.status_code >= 500:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                try:
+                    response = await client.post(url, headers=headers, json=body)
+                except httpx.RequestError as exc:
+                    raise ExternalAPIError(f"Places search retry failed: {exc}") from exc
+            if response.status_code >= 500:
+                raise ExternalAPIError(
+                    f"Places search returned {response.status_code}",
+                    {"status_code": response.status_code},
+                )
+
+        if response.status_code != 200:
+            log.TOOLS.warning(f"Places search non-200: {response.status_code} body={response.text[:200]}")
+            return {"error": f"places_search_error_{response.status_code}"}
+
+        return response.json()
+
+
+def _nearby_cache_key(
+    lat: float, lon: float, radius_m: int, query: str, included_types: list[str], max_results: int
+) -> str:
+    payload = {
+        "lat": round(lat, 3),
+        "lon": round(lon, 3),
+        "r": radius_m,
+        "q": query.lower(),
+        "t": sorted(included_types),
+        "n": max_results,
+    }
+    digest = hashlib.sha1(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    return f"nearby:{_NEARBY_CACHE_VERSION}:{digest}"
+
+
+def _parse_search_response(data: dict, origin_lat: float, origin_lon: float) -> dict:
+    raw_places = data.get("places", []) if isinstance(data, dict) else []
+    results: list[dict] = []
+    for p in raw_places:
+        loc = p.get("location") or {}
+        lat = loc.get("latitude")
+        lon = loc.get("longitude")
+        distance_m: int | None = None
+        if lat is not None and lon is not None:
+            distance_m = int(round(_haversine_m(origin_lat, origin_lon, lat, lon)))
+
+        display_name = p.get("displayName") or {}
+        primary_type_display = p.get("primaryTypeDisplayName") or {}
+        current_hours = p.get("currentOpeningHours") or {}
+
+        results.append({
+            "place_id": p.get("id", ""),
+            "name": display_name.get("text", ""),
+            "address": p.get("formattedAddress", ""),
+            "primary_type": p.get("primaryType"),
+            "primary_type_display": primary_type_display.get("text"),
+            "types": p.get("types", []),
+            "rating": p.get("rating"),
+            "user_rating_count": p.get("userRatingCount"),
+            "price_level": p.get("priceLevel"),
+            "open_now": current_hours.get("openNow"),
+            "latitude": lat,
+            "longitude": lon,
+            "distance_m": distance_m,
+        })
+
+    # Sort by distance ascending when available; unknown distances pushed to the end.
+    results.sort(key=lambda r: r["distance_m"] if r["distance_m"] is not None else 10**9)
+    return {"results": results, "count": len(results)}
+
+
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371000.0
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
 _VALID_PLACE_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{5,}$")
 
 
@@ -168,13 +426,6 @@ def _parse_place_response(data: dict) -> dict:
     hours_source = current_hours_raw or regular_hours_raw
     opening_hours = format_opening_hours(hours_source) if hours_source else None
     open_now = hours_source.get("openNow") if isinstance(hours_source, dict) else None
-
-    photos = data.get("photos", [])
-    photo_refs = [p["name"] for p in photos if "name" in p]
-    photo_urls = [
-        f"https://places.googleapis.com/v1/{ref}/media?maxHeightPx=800&key=REDACTED"
-        for ref in photo_refs
-    ]
 
     reviews = _parse_reviews(data.get("reviews", []))
 
@@ -207,8 +458,6 @@ def _parse_place_response(data: dict) -> dict:
         "reviews": reviews,
         "latitude": latitude,
         "longitude": longitude,
-        "photo_refs": photo_refs,
-        "photo_urls": photo_urls,
     }
 
 
