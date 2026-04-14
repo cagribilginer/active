@@ -159,6 +159,7 @@ class ArSessionService {
   final _vpsBlockController = StreamController<VpsStatusEvent>.broadcast();
 
   StreamSubscription<VpsStatusEvent>? _vpsStatusSub;
+  StreamSubscription<String>?         _nativeNodeTapSub;
 
   /// Emits when GPS/VPS confidence changes — used to gate beacon placement.
   Stream<GeospatialConfidence> get confidenceStream =>
@@ -227,10 +228,25 @@ class ArSessionService {
       }
     });
 
-    // Start ARKit session inside the native view.
-    await controller.initSession().catchError((dynamic e) {
+    // Pipe native sphere tap events into the public nodeTaps stream.
+    _nativeNodeTapSub?.cancel();
+    _nativeNodeTapSub = controller.nodeTapStream.listen((nodeId) {
+      debugPrint('[AR] nodeTap ← native: $nodeId');
+      if (!_nodeTapController.isClosed) _nodeTapController.add(nodeId);
+    });
+
+    // Start ARKit session. In home-test / local mode skip the 10-s VPS
+    // pre-session timer so it never fires the "unavailable" block event.
+    await controller.initSession(skipVpsCheck: kHomeTestMode).catchError((dynamic e) {
       debugPrint('[AR] initSession (non-fatal): $e');
     });
+
+    // In local-test mode, spawn a billboard sphere in front of the camera.
+    if (kHomeTestMode) {
+      await controller.spawnLocalSphere().catchError((dynamic e) {
+        debugPrint('[AR] spawnLocalSphere (non-fatal): $e');
+      });
+    }
 
     // Fire initial VPS availability check (async, non-blocking).
     _checkVpsAvailability();
@@ -353,8 +369,13 @@ class ArSessionService {
         );
       }
 
-      // Gate: place beacon exactly once when accuracy is sufficient.
-      if (_confidence.canPlaceBeacon && !_beaconPlaced && !_placingBeacon) {
+      // Gate: place geospatial beacon exactly once when accuracy is sufficient.
+      // Disabled in home-test mode — the local sphere is spawned via
+      // spawnLocalSphere() in onControllerReady instead.
+      if (!kHomeTestMode &&
+          _confidence.canPlaceBeacon &&
+          !_beaconPlaced &&
+          !_placingBeacon) {
         await _placeBeacon();
       }
 
@@ -514,6 +535,8 @@ class ArSessionService {
     _accuracyPollTimer = null;
     _vpsStatusSub?.cancel();
     _vpsStatusSub = null;
+    _nativeNodeTapSub?.cancel();
+    _nativeNodeTapSub = null;
     _controller?.dispose();
     _controller = null;
 
@@ -534,6 +557,7 @@ class ArSessionService {
   Future<void> dispose() async {
     _accuracyPollTimer?.cancel();
     _vpsStatusSub?.cancel();
+    _nativeNodeTapSub?.cancel();
     _controller?.dispose();
     _isInitialized = false;
 

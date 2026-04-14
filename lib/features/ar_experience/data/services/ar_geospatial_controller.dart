@@ -30,28 +30,37 @@ class ARGeospatialController {
   static const _channel = MethodChannel('com.ku.activeapp/ar_geospatial');
 
   final _vpsStatusController = StreamController<VpsStatusEvent>.broadcast();
+  final _nodeTapController   = StreamController<String>.broadcast();
 
   /// Stream of VPS status events pushed from the native pre-session check.
   Stream<VpsStatusEvent> get vpsStatusStream => _vpsStatusController.stream;
+
+  /// Emits the node name every time the user taps a sphere in the AR scene.
+  Stream<String> get nodeTapStream => _nodeTapController.stream;
 
   ARGeospatialController() {
     _channel.setMethodCallHandler(_handleNativeCall);
   }
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
-    if (call.method == 'vpsStatusChanged') {
-      final args = Map<String, dynamic>.from(call.arguments as Map);
-      final event = VpsStatusEvent(
-        isAvailable: args['isAvailable'] as bool? ?? false,
-        reason: args['reason'] as String? ?? '',
-      );
-      debugPrint(
-        '[ARGeospatialController] vpsStatusChanged: '
-        'available=${event.isAvailable} reason=${event.reason}',
-      );
-      if (!_vpsStatusController.isClosed) {
-        _vpsStatusController.add(event);
-      }
+    switch (call.method) {
+      case 'vpsStatusChanged':
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final event = VpsStatusEvent(
+          isAvailable: args['isAvailable'] as bool? ?? false,
+          reason: args['reason'] as String? ?? '',
+        );
+        debugPrint(
+          '[ARGeospatialController] vpsStatusChanged: '
+          'available=${event.isAvailable} reason=${event.reason}',
+        );
+        if (!_vpsStatusController.isClosed) _vpsStatusController.add(event);
+
+      case 'nodeTapped':
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final nodeId = args['nodeId'] as String? ?? 'unknown';
+        debugPrint('[ARGeospatialController] nodeTapped: $nodeId');
+        if (!_nodeTapController.isClosed) _nodeTapController.add(nodeId);
     }
   }
 
@@ -62,13 +71,29 @@ class ARGeospatialController {
   /// Uses ARGeoTrackingConfiguration when the device supports it (iPhone 12+),
   /// otherwise falls back to ARWorldTrackingConfiguration + gravityAndHeading.
   /// Must be called after the UiKitView's onPlatformViewCreated fires.
-  Future<void> initSession() async {
+  ///
+  /// Pass [skipVpsCheck] = true to suppress the native 10-second VPS
+  /// pre-session timer (useful for local/offline testing at home).
+  Future<void> initSession({bool skipVpsCheck = false}) async {
     try {
-      await _channel.invokeMethod<void>('initSession');
-      debugPrint('[ARGeospatialController] initSession OK');
+      await _channel.invokeMethod<void>('initSession', {
+        if (skipVpsCheck) 'skipVpsCheck': true,
+      });
+      debugPrint('[ARGeospatialController] initSession OK (skipVpsCheck=$skipVpsCheck)');
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] initSession failed: ${e.message}');
       rethrow;
+    }
+  }
+
+  /// Spawns a 2-D billboard sphere 1.5 m in front of the camera for local
+  /// session testing.  Retries automatically if the camera is not yet tracking.
+  Future<void> spawnLocalSphere() async {
+    try {
+      await _channel.invokeMethod<void>('spawnLocalSphere');
+      debugPrint('[ARGeospatialController] spawnLocalSphere OK');
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] spawnLocalSphere failed: ${e.message}');
     }
   }
 
@@ -177,9 +202,10 @@ class ARGeospatialController {
 
   // ── Dispose ────────────────────────────────────────────────────────────────
 
-  /// Closes the VPS status stream and clears the native call handler.
+  /// Closes streams and clears the native call handler.
   void dispose() {
     _channel.setMethodCallHandler(null);
     _vpsStatusController.close();
+    _nodeTapController.close();
   }
 }

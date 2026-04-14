@@ -98,6 +98,30 @@ class ARPlatformView: NSObject,
     // ARKit resets pointOfView on session start, so we also re-apply in
     // session(_:cameraDidChangeTrackingState:).
     applyDepthRange()
+
+    let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+    arSCNView.addGestureRecognizer(tap)
+  }
+
+  // MARK: - Tap handling
+
+  @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+    let location = gesture.location(in: arSCNView)
+    let hits = arSCNView.hitTest(location, options: [
+      SCNHitTestOption.firstFoundOnly: true,
+      SCNHitTestOption.boundingBoxOnly: false,
+    ])
+    guard let hit = hits.first else { return }
+
+    // Walk up to the first named ancestor so child geometry nodes resolve to
+    // the named container node.
+    var node: SCNNode? = hit.node
+    while let n = node, (n.name == nil || n.name!.isEmpty) {
+      node = n.parent
+    }
+    let nodeName = node?.name ?? "unknown"
+    print("[ARPlatformView] 👆 Tapped node: \(nodeName)")
+    methodChannel?.invokeMethod("nodeTapped", arguments: ["nodeId": nodeName])
   }
 
   private func setupLocationManager() {
@@ -161,19 +185,23 @@ class ARPlatformView: NSObject,
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
-    case "initSession":             initSession(result: result)
+    case "initSession":             initSession(call: call, result: result)
     case "placeAnchor":             placeAnchor(call: call, result: result)
     case "removeAnchor":            removeAnchor(call: call, result: result)
     case "getGeospatialAccuracy":   getGeospatialAccuracy(result: result)
     case "checkVpsAvailability":    checkVpsAvailability(result: result)
     case "setShowFeaturePoints":    setShowFeaturePoints(call: call, result: result)
+    case "spawnLocalSphere":        spawnLocalSphere(result: result)
     default:                        result(FlutterMethodNotImplemented)
     }
   }
 
   // MARK: - initSession
 
-  private func initSession(result: FlutterResult) {
+  private func initSession(call: FlutterMethodCall, result: FlutterResult) {
+    let args        = call.arguments as? [String: Any]
+    let skipVpsCheck = args?["skipVpsCheck"] as? Bool ?? false
+
     // Ensure any previous run is fully stopped before re-starting.
     teardownSession()
 
@@ -196,7 +224,41 @@ class ARPlatformView: NSObject,
 
     arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     startFrameFeedTimer()
-    startVpsPreSessionCheck()
+    if !skipVpsCheck {
+      startVpsPreSessionCheck()
+    } else {
+      print("[ARPlatformView] VPS pre-session check skipped (local test mode)")
+    }
+    result(nil)
+  }
+
+  // MARK: - Local test sphere
+
+  /// Places a 2-D billboard sphere 1.5 m in front of the camera for local
+  /// testing (no geospatial anchors required).  Retries every 300 ms until
+  /// the ARKit camera node is available.
+  private func spawnInitialSphere() {
+    guard let pov = arSCNView.pointOfView else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        self?.spawnInitialSphere()
+      }
+      return
+    }
+
+    // Remove any previously spawned local sphere before adding a new one.
+    arSCNView.scene.rootNode
+      .childNode(withName: "test_sphere", recursively: true)?
+      .removeFromParentNode()
+
+    let node    = makeBillboardNode()
+    let worldPos = pov.convertPosition(SCNVector3(0, 0, -1.5), to: nil)
+    node.position = worldPos
+    arSCNView.scene.rootNode.addChildNode(node)
+    print("[ARPlatformView] ✅ Local test sphere spawned at \(worldPos)")
+  }
+
+  private func spawnLocalSphere(result: FlutterResult) {
+    spawnInitialSphere()
     result(nil)
   }
 
@@ -479,27 +541,50 @@ class ARPlatformView: NSObject,
     if #available(iOS 14.0, *) {
       guard anchor is ARGeoAnchor else { return nil }
     }
-    return makeSphereNode()
+    return makeBillboardNode()
   }
 
-  /// A glowing blue sphere with a billboard constraint so it always faces the
-  /// camera, giving the appearance of a 2-D pin in world space.
-  private func makeSphereNode() -> SCNNode {
-    let sphere = SCNSphere(radius: 0.3)
-    let mat = SCNMaterial()
-    mat.diffuse.contents  = UIColor.systemBlue.withAlphaComponent(0.85)
-    mat.emission.contents = UIColor.systemBlue.withAlphaComponent(0.3)
-    mat.lightingModel     = .phong
-    sphere.materials      = [mat]
+  /// A flat, camera-facing 2-D circle rendered as an SCNPlane with a cyan
+  /// circular texture.  Full billboard (all axes free) so it always faces the
+  /// camera regardless of orientation.
+  private func makeBillboardNode() -> SCNNode {
+    let plane = SCNPlane(width: 0.25, height: 0.25)
+    let mat   = SCNMaterial()
+    mat.diffuse.contents = makeCyanCircleImage()
+    mat.isDoubleSided    = true
+    mat.lightingModel    = .constant  // unlit — stays bright in any lighting
+    plane.materials      = [mat]
 
-    let node = SCNNode(geometry: sphere)
+    let node      = SCNNode(geometry: plane)
+    node.name     = "test_sphere"  // used for tap hit-testing
 
-    // Billboard on Y-axis: node rotates to face camera but stays upright.
-    let bb = SCNBillboardConstraint()
-    bb.freeAxes = .Y
+    let bb        = SCNBillboardConstraint()
+    bb.freeAxes   = [.X, .Y, .Z]  // full billboard — always faces camera
     node.constraints = [bb]
 
     return node
+  }
+
+  /// Renders a high-contrast cyan circle on a transparent background.
+  private func makeCyanCircleImage() -> UIImage {
+    let size: CGFloat = 128
+    let rect  = CGRect(origin: .zero, size: CGSize(width: size, height: size))
+    let inset = rect.insetBy(dx: 5, dy: 5)
+
+    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 0)
+    defer { UIGraphicsEndImageContext() }
+    guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
+
+    // Cyan disc
+    ctx.setFillColor(UIColor.cyan.cgColor)
+    ctx.fillEllipse(in: inset)
+
+    // White ring
+    ctx.setStrokeColor(UIColor.white.cgColor)
+    ctx.setLineWidth(5)
+    ctx.strokeEllipse(in: inset.insetBy(dx: 3, dy: 3))
+
+    return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
   }
 
   // MARK: - ARSessionDelegate
@@ -521,7 +606,9 @@ class ARPlatformView: NSObject,
 
   func sessionInterruptionEnded(_ session: ARSession) {
     print("[ARPlatformView] ARSession interruption ended — restarting")
-    initSession(result: { _ in })
+    // Rebuild a synthetic MethodCall so initSession() can read arguments.
+    let fakeCall = FlutterMethodCall(methodName: "initSession", arguments: nil)
+    initSession(call: fakeCall, result: { _ in })
   }
 
   // MARK: - getGeospatialAccuracy

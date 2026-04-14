@@ -32,6 +32,11 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
 }
 
 class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+  // Static key: persists across State dispose/recreate cycles so Flutter never
+  // tears down the native ARKit view when the widget is temporarily removed and
+  // re-added — this prevents the "Session Reset" loop.
+  static final GlobalKey _arViewKey = GlobalKey();
+
   late final ArSessionService _arSessionService;
   late final dynamic _voiceNotifier;
 
@@ -40,11 +45,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
 
+  // Holds the controller that arrived via onViewCreated before camera
+  // permission was granted, so we can initialise it once permission is given.
+  ARGeospatialController? _pendingController;
+
   bool _isArActive = false;
   bool _isArViewReady = false;
   bool _permissionDenied = false;
   bool _hasShownVpsBlockingDialogThisSession = false;
-  Key? _arViewInstanceKey;
 
   // ── POI info card state ───────────────────────────────────────────────────
   bool _showPoiCard = false;
@@ -85,28 +93,30 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // ── AR node tap → fetch + show card ──────────────────────���───────────────
 
   Future<void> _onArNodeTapped(String nodeName) async {
-    debugPrint('[AR] Screen Tapped at: $nodeName');
-    // Only handle the Mutlu Market beacon.
-    if (nodeName != 'poi_mutlu_mini_market') return;
+    debugPrint('[AR] Node tapped: $nodeName');
     if (!mounted) return;
 
+    final isMutlu = nodeName == 'poi_mutlu_mini_market';
+
+    // Show card immediately; only fetch live data for the real geospatial beacon.
     setState(() {
       _showPoiCard = true;
-      _loadingDetails = true;
+      _loadingDetails = isMutlu;
       _poiDetails = null;
     });
 
-    final details = await PlaceDetailsService.fetch(
-      query: 'Mutlu Mini Market',
-      lat: 41.0846294,
-      lng: 29.0024227,
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _poiDetails = details;
-      _loadingDetails = false;
-    });
+    if (isMutlu) {
+      final details = await PlaceDetailsService.fetch(
+        query: 'Mutlu Mini Market',
+        lat: 41.0846294,
+        lng: 29.0024227,
+      );
+      if (!mounted) return;
+      setState(() {
+        _poiDetails = details;
+        _loadingDetails = false;
+      });
+    }
   }
 
   void _closePoiCard() {
@@ -137,9 +147,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       _permissionDenied = false;
       _isArActive = true;
       _hasShownVpsBlockingDialogThisSession = false;
-      _arViewInstanceKey = UniqueKey();
       _isArViewReady = false;
     });
+
+    // If the ARGeospatialView (always in tree) already fired onViewCreated
+    // before permission was granted, kick off the session now.
+    if (_pendingController != null) {
+      await _startArSession(_pendingController!);
+    }
   }
 
   Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
@@ -162,6 +177,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Future<void> _onARGeospatialViewCreated(
     ARGeospatialController controller,
   ) async {
+    // Cache the controller. If AR is already active (permission granted before
+    // the platform view finished creating), start immediately; otherwise wait
+    // for _requestCameraAndStartAr() to pick it up.
+    _pendingController = controller;
+    if (_isArActive) {
+      await _startArSession(controller);
+    }
+  }
+
+  Future<void> _startArSession(ARGeospatialController controller) async {
     await _arSessionService.onControllerReady(controller);
     if (!mounted) return;
     setState(() => _isArViewReady = true);
@@ -204,11 +229,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   Future<void> _pauseAr() async {
     await _arSessionService.pause();
+    _pendingController = null;
     if (!mounted) return;
     setState(() {
       _isArActive = false;
       _isArViewReady = false;
-      _arViewInstanceKey = null;
     });
   }
 
@@ -273,15 +298,18 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           await _pauseAr();
           if (mounted) _resumeAr();
         },
-        child: Stack(
+        child:           Stack(
           fit: StackFit.expand,
           children: [
-            if (_isArActive)
-              ARGeospatialView(
-                key: _arViewInstanceKey,
-                onViewCreated: _onARGeospatialViewCreated,
-              )
-            else
+            // Always in the tree with a static GlobalKey so the native ARKit
+            // view is never torn down between pause/resume cycles.
+            ARGeospatialView(
+              key: _arViewKey,
+              onViewCreated: _onARGeospatialViewCreated,
+            ),
+
+            // Overlay a placeholder when the camera is not active.
+            if (!_isArActive)
               _permissionDenied
                   ? _PermissionStateView(
                       permissionDenied: _permissionDenied,
@@ -368,7 +396,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
             if (_isArActive && !_isArViewReady)
               const ColoredBox(
-                color: Color(0x22000000),
+                color: Color(0xBB000000),
                 child: Center(child: CircularProgressIndicator()),
               ),
 
