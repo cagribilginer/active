@@ -1,0 +1,185 @@
+"""
+Tests for classify_mode().
+
+Pure logic — no I/O, no mocks needed. TESTING.md minimum: 10 tests.
+We cover every rule in the chain plus edge cases and the default.
+"""
+import json
+from pathlib import Path
+
+import pytest
+
+from app.agent.mode_classifier import classify_mode
+from app.models.context_packet import ContextPacket
+
+PACKETS_DIR = Path(__file__).parent / "dummy_packets"
+
+
+# ── Helper ────────────────────────────────────────────────────────────────────
+
+def make_packet(
+    modality: str = "voice",
+    text: str = "",
+    history: list[dict] | None = None,
+) -> ContextPacket:
+    return ContextPacket.model_validate({
+        "user_id": "usr_test",
+        "session_id": "sess_test",
+        "request_id": "req_test",
+        "timestamp": "2026-04-12T15:00:00Z",
+        "input": {"modality": modality, "text": text},
+        "location": {"latitude": 41.0086, "longitude": 28.9802},
+        "physical": {"time_of_day": "15:00"},
+        "history": history or [],
+    })
+
+
+def make_history(n: int) -> list[dict]:
+    """Build n alternating user/assistant history turns."""
+    turns = []
+    for i in range(n):
+        role = "user" if i % 2 == 0 else "assistant"
+        turns.append({"role": role, "text": f"Turn {i}"})
+    return turns
+
+
+# ── Rule 1 & 2: AR tap ────────────────────────────────────────────────────────
+
+def test_ar_tap_no_text_is_informational() -> None:
+    packet = make_packet(modality="ar_tap", text="")
+    assert classify_mode(packet) == "informational"
+
+
+def test_ar_tap_with_question_is_informational() -> None:
+    packet = make_packet(modality="ar_tap", text="when was this built?")
+    assert classify_mode(packet) == "informational"
+
+
+def test_ar_tap_with_whitespace_only_is_informational() -> None:
+    packet = make_packet(modality="ar_tap", text="   ")
+    assert classify_mode(packet) == "informational"
+
+
+# ── Rule 3: Auto modality ─────────────────────────────────────────────────────
+
+def test_auto_modality_is_companion() -> None:
+    packet = make_packet(modality="auto", text="user_idle_5min")
+    assert classify_mode(packet) == "companion"
+
+
+# ── Rule 4: Short factual questions ──────────────────────────────────────────
+
+def test_what_is_blue_mosque_is_informational() -> None:
+    packet = make_packet(text="What is the Blue Mosque?")
+    assert classify_mode(packet) == "informational"
+
+
+def test_where_is_grand_bazaar_is_informational() -> None:
+    packet = make_packet(text="Where is the Grand Bazaar?")
+    assert classify_mode(packet) == "informational"
+
+
+def test_when_does_it_open_is_informational() -> None:
+    packet = make_packet(text="When does it open?")
+    assert classify_mode(packet) == "informational"
+
+
+def test_how_far_is_the_cistern_is_informational() -> None:
+    packet = make_packet(text="How far is the Basilica Cistern from here?")
+    assert classify_mode(packet) == "informational"
+
+
+def test_nearest_bathroom_is_informational() -> None:
+    packet = make_packet(text="Where is the nearest bathroom?")
+    assert classify_mode(packet) == "informational"
+
+
+# ── Rule 5: Emotional / personal signals ─────────────────────────────────────
+
+def test_tired_and_hungry_is_companion() -> None:
+    packet = make_packet(text="I'm tired and hungry, any suggestions for a cozy place?")
+    assert classify_mode(packet) == "companion"
+
+
+def test_personal_recommendation_request_is_companion() -> None:
+    packet = make_packet(text="What should I visit next?")
+    assert classify_mode(packet) == "companion"
+
+
+def test_tell_me_about_neighbourhood_is_companion() -> None:
+    packet = make_packet(text="Tell me about the history of this neighborhood, I'm really curious")
+    assert classify_mode(packet) == "companion"
+
+
+def test_recommend_signal_is_companion() -> None:
+    packet = make_packet(text="Can you recommend something to eat around here?")
+    assert classify_mode(packet) == "companion"
+
+
+# ── Rule 6: Long conversation history ────────────────────────────────────────
+
+def test_five_turn_history_with_twelve_word_message_is_companion() -> None:
+    packet = make_packet(
+        text="I think this part of the city has a really interesting atmosphere",
+        history=make_history(5),
+    )
+    assert classify_mode(packet) == "companion"
+
+
+def test_four_turn_history_short_message_is_informational() -> None:
+    # history >= 4 but word_count <= 10 → does NOT trigger Rule 6
+    packet = make_packet(
+        text="What is that?",
+        history=make_history(4),
+    )
+    assert classify_mode(packet) == "informational"
+
+
+def test_three_turn_history_does_not_trigger_rule_6() -> None:
+    # history < 4 → Rule 6 doesn't fire, falls to default
+    packet = make_packet(
+        text="I really enjoyed walking through this street today",
+        history=make_history(3),
+    )
+    # 9 words, no personal signals, history < 4 → informational
+    assert classify_mode(packet) == "informational"
+
+
+# ── Rule 7: Long message ──────────────────────────────────────────────────────
+
+def test_long_message_over_25_words_is_companion() -> None:
+    long_text = (
+        "I have been walking all afternoon exploring the old city and I must say "
+        "the architecture here is absolutely breathtaking and unlike anything I have ever seen before"
+    )
+    assert len(long_text.split()) > 25
+    packet = make_packet(text=long_text)
+    assert classify_mode(packet) == "companion"
+
+
+# ── Default ───────────────────────────────────────────────────────────────────
+
+def test_short_hello_with_no_history_is_informational() -> None:
+    packet = make_packet(text="hello")
+    assert classify_mode(packet) == "informational"
+
+
+def test_empty_text_voice_is_informational() -> None:
+    packet = make_packet(modality="voice", text="")
+    assert classify_mode(packet) == "informational"
+
+
+# ── Real dummy packets ────────────────────────────────────────────────────────
+
+def test_hagia_sophia_ar_tap_packet_is_informational() -> None:
+    with open(PACKETS_DIR / "istanbul_hagia_sophia.json") as f:
+        data = json.load(f)
+    packet = ContextPacket.model_validate(data)
+    assert classify_mode(packet) == "informational"
+
+
+def test_voice_tired_packet_is_companion() -> None:
+    with open(PACKETS_DIR / "istanbul_voice_tired.json") as f:
+        data = json.load(f)
+    packet = ContextPacket.model_validate(data)
+    assert classify_mode(packet) == "companion"
