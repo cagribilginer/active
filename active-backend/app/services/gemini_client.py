@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 
 from google import genai
@@ -6,7 +7,7 @@ from google.genai import types
 from app.utils import logging as log
 from app.utils.errors import AgentError
 
-_MODEL = "gemini-2.0-flash"
+_MODEL = "gemini-2.5-flash"
 _MAX_TOOL_ITERATIONS = 5
 _TIMEOUT_SECONDS = 30
 
@@ -61,11 +62,21 @@ class GeminiClient:
             tools=self._build_tools(),
         )
 
-        response = self._client.models.generate_content(
-            model=_MODEL,
-            contents=contents,
-            config=config,
-        )
+        try:
+            response = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._client.models.generate_content,
+                    model=_MODEL,
+                    contents=contents,
+                    config=config,
+                ),
+                timeout=_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            raise AgentError(
+                f"Gemini API call timed out after {_TIMEOUT_SECONDS}s",
+                {"timeout_seconds": _TIMEOUT_SECONDS},
+            )
 
         if not response.candidates:
             raise AgentError("Gemini returned no candidates", {"finish_reason": "unknown"})
@@ -108,11 +119,21 @@ class GeminiClient:
         )
 
         for iteration in range(_MAX_TOOL_ITERATIONS):
-            response = self._client.models.generate_content(
-                model=_MODEL,
-                contents=contents,
-                config=config,
-            )
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._client.models.generate_content,
+                        model=_MODEL,
+                        contents=contents,
+                        config=config,
+                    ),
+                    timeout=_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                raise AgentError(
+                    f"Gemini API call timed out after {_TIMEOUT_SECONDS}s",
+                    {"timeout_seconds": _TIMEOUT_SECONDS, "iteration": iteration},
+                )
 
             if not response.candidates:
                 raise AgentError("Gemini returned no candidates", {"iteration": iteration})

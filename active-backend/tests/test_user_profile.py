@@ -200,6 +200,36 @@ async def test_update_with_no_additions_preserves_existing(
     assert result["pace_preference"] == "moderate"
 
 
+# ── Supabase fallback ─────────────────────────────────────────────────────────
+
+class BrokenSupabase(FakeSupabase):
+    """Simulates a Supabase client that raises on every DB call."""
+
+    async def get_user_profile(self, user_id: str) -> None:  # type: ignore[override]
+        raise ConnectionError("Supabase unreachable")
+
+    async def upsert_user_profile(self, profile: object) -> None:  # type: ignore[override]
+        raise ConnectionError("Supabase unreachable")
+
+
+@pytest.mark.asyncio
+async def test_get_returns_fallback_when_supabase_unreachable() -> None:
+    tool = UserProfileTool(supabase_client=BrokenSupabase())  # type: ignore[arg-type]
+    result = await tool.execute({"user_id": "usr_any"})
+
+    assert result["interests"] == []
+    assert result["pace_preference"] == "moderate"
+    assert result["profile_source"] == "default_fallback"
+
+
+@pytest.mark.asyncio
+async def test_update_returns_fallback_when_supabase_unreachable() -> None:
+    tool = UpdateUserProfileTool(supabase_client=BrokenSupabase())  # type: ignore[arg-type]
+    result = await tool.execute({"user_id": "usr_any", "add_interests": ["history"]})
+
+    assert result["profile_source"] == "default_fallback"
+
+
 # ── Gemini declarations ───────────────────────────────────────────────────────
 
 def test_get_tool_gemini_declaration(get_tool: UserProfileTool) -> None:

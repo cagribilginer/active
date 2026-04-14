@@ -157,6 +157,13 @@ async def test_missing_place_id_returns_error_dict(tool: PlacesTool) -> None:
     assert "error" in result
 
 
+@pytest.mark.asyncio
+async def test_malformed_place_id_returns_error_dict(tool: PlacesTool) -> None:
+    # Too short — should be caught before any HTTP call
+    result = await tool.execute({"place_id": "ab"})
+    assert result == {"error": "invalid_place_id"}
+
+
 # ── format_opening_hours ──────────────────────────────────────────────────────
 
 def test_format_opening_hours_open_now() -> None:

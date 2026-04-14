@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 import httpx
@@ -49,6 +50,10 @@ class PlacesTool(Tool):
 
         if not place_id:
             return {"error": "place_id is required"}
+
+        if not _is_valid_place_id(place_id):
+            log.TOOLS.warning(f"get_place_details → malformed place_id: {place_id!r}")
+            return {"error": "invalid_place_id"}
 
         cache_key = f"place:{place_id}"
 
@@ -102,6 +107,13 @@ class PlacesTool(Tool):
             log.CACHE.warning(f"Redis unavailable, skipping cache write: {exc}")
 
         return result
+
+
+_VALID_PLACE_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{5,}$")
+
+
+def _is_valid_place_id(place_id: str) -> bool:
+    return bool(_VALID_PLACE_ID_RE.match(place_id))
 
 
 def _parse_place_response(data: dict) -> dict:

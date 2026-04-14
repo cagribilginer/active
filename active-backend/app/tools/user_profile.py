@@ -43,7 +43,12 @@ class UserProfileTool(Tool):
 
     async def execute(self, args: dict) -> dict:
         user_id: str = args.get("user_id", "")
-        profile = await self._supabase.get_user_profile(user_id)
+        try:
+            profile = await self._supabase.get_user_profile(user_id)
+        except Exception as exc:
+            log.TOOLS.warning(f"get_user_profile → Supabase unavailable for {user_id}: {exc}")
+            return {**_DEFAULT_PROFILE, "profile_source": "default_fallback"}
+
         if profile is None:
             log.TOOLS.info(f"get_user_profile → no profile found for {user_id}, returning defaults")
             return dict(_DEFAULT_PROFILE)
@@ -110,7 +115,12 @@ class UpdateUserProfileTool(Tool):
         user_id: str = args.get("user_id", "")
 
         # Fetch current profile or start from defaults
-        current = await self._supabase.get_user_profile(user_id)
+        try:
+            current = await self._supabase.get_user_profile(user_id)
+        except Exception as exc:
+            log.TOOLS.warning(f"update_user_profile → Supabase unavailable for {user_id}: {exc}")
+            return {**_DEFAULT_PROFILE, "profile_source": "default_fallback"}
+
         if current is None:
             current = UserProfileRow(user_id=user_id)
 
@@ -134,7 +144,12 @@ class UpdateUserProfileTool(Tool):
             visited_place_ids=merged_visited,
         )
 
-        await self._supabase.upsert_user_profile(updated)
+        try:
+            await self._supabase.upsert_user_profile(updated)
+        except Exception as exc:
+            log.TOOLS.warning(f"update_user_profile → Supabase upsert failed for {user_id}: {exc}")
+            return {**_DEFAULT_PROFILE, "profile_source": "default_fallback"}
+
         log.TOOLS.info(f"update_user_profile → upserted profile for {user_id}")
 
         return {

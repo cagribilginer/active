@@ -22,7 +22,7 @@ def test_parse_ar_tap_packet() -> None:
     assert packet.user_id == "usr_mert_42"
     assert packet.input.modality == "ar_tap"
     assert packet.input.ar_tap is not None
-    assert packet.input.ar_tap.place_id == "ChIJy5JKYE65yhQRbNhkMtBBv2M"
+    assert packet.input.ar_tap.place_id == "ChIJJxwBkr65yhQRrk9EN29vbiM"
     assert isinstance(packet.location.latitude, float)
     assert isinstance(packet.location.longitude, float)
 

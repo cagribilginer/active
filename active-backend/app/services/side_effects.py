@@ -1,0 +1,130 @@
+"""
+Post-response background tasks: DB persistence, profile updates, place pre-caching.
+
+These functions are scheduled as FastAPI BackgroundTasks after the response has
+been returned to the client, so they must never block the response path.
+"""
+import re
+
+from app.models.agent_response import AgentResponse
+from app.models.context_packet import ContextPacket
+from app.models.db_models import ChatHistoryRow, UserProfileRow
+from app.services.supabase_client import SupabaseClient
+from app.tools.places import PlacesTool
+from app.utils import logging as log
+
+# Regex that matches Google Place ID patterns (ChIJ… format, 27+ chars)
+_PLACE_ID_RE = re.compile(r"\bChIJ[A-Za-z0-9_-]{10,}\b")
+
+
+async def persist_conversation_turn(
+    supabase: SupabaseClient,
+    packet: ContextPacket,
+    response: AgentResponse,
+) -> None:
+    """Insert the user message and assistant reply into chat_history."""
+    context_snapshot: dict = {
+        "user_id": packet.user_id,
+        "session_id": packet.session_id,
+        "modality": packet.input.modality,
+        "latitude": packet.location.latitude,
+        "longitude": packet.location.longitude,
+        "time_of_day": packet.physical.time_of_day,
+        "step_count": packet.physical.step_count,
+    }
+
+    user_row = ChatHistoryRow(
+        user_id=packet.user_id,
+        session_id=packet.session_id,
+        role="user",
+        content=packet.input.text,
+        mode=response.mode,
+        context_snapshot=context_snapshot,
+    )
+
+    assistant_row = ChatHistoryRow(
+        user_id=packet.user_id,
+        session_id=packet.session_id,
+        role="assistant",
+        content=response.reply_text,
+        mode=response.mode,
+        context_snapshot=context_snapshot,
+    )
+
+    try:
+        await supabase.insert_chat_turn(user_row)
+        await supabase.insert_chat_turn(assistant_row)
+        log.DB.info(f"Persisted turn for session {packet.session_id}")
+    except Exception as exc:
+        log.DB.warning(f"Failed to persist conversation turn: {exc}")
+
+
+async def update_profile_from_conversation(
+    supabase: SupabaseClient,
+    user_id: str,
+    tool_results: list[dict],
+) -> None:
+    """
+    Add any Places lookups from this request to the user's visited_place_ids.
+
+    If the UpdateUserProfileTool was already called during this request, the
+    profile was updated by the tool — skip to avoid a double-write.
+    """
+    profile_already_updated = any(
+        entry.get("tool") == "update_user_profile" for entry in tool_results
+    )
+
+    if profile_already_updated:
+        log.DB.info(f"Profile already updated by tool for {user_id} — skipping side-effect")
+        return
+
+    visited_ids: list[str] = [
+        entry["args"]["place_id"]
+        for entry in tool_results
+        if entry.get("tool") == "get_place_details"
+        and "error" not in entry.get("result", {})
+        and entry.get("args", {}).get("place_id")
+    ]
+
+    if not visited_ids:
+        return
+
+    try:
+        existing = await supabase.get_user_profile(user_id)
+        if existing is None:
+            existing = UserProfileRow(user_id=user_id)
+
+        merged = list(dict.fromkeys(existing.visited_place_ids + visited_ids))
+        updated = existing.model_copy(update={"visited_place_ids": merged})
+        await supabase.upsert_user_profile(updated)
+        log.DB.info(f"Updated profile for {user_id} (+{len(visited_ids)} places)")
+    except Exception as exc:
+        log.DB.warning(f"Failed to update profile for {user_id}: {exc}")
+
+
+async def precache_mentioned_places(
+    places_tool: PlacesTool,
+    response_text: str,
+) -> None:
+    """
+    Find any Google Place IDs mentioned in the response and ensure they are
+    cached, so the next AR tap on those places is instant.
+
+    Best-effort — errors are logged as warnings, never raised.
+    """
+    found_ids = _PLACE_ID_RE.findall(response_text)
+    if not found_ids:
+        return
+
+    cached_count = 0
+    for place_id in dict.fromkeys(found_ids):  # deduplicate, preserve order
+        try:
+            cached = await places_tool._redis.get_cached(f"place:{place_id}")
+            if cached is not None:
+                continue
+            await places_tool.execute({"place_id": place_id})
+            cached_count += 1
+        except Exception as exc:
+            log.CACHE.warning(f"Pre-cache failed for {place_id}: {exc}")
+
+    log.CACHE.info(f"Pre-cached {cached_count} places")

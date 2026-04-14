@@ -12,6 +12,8 @@ from app.utils import logging as log
 _ABBREVIATIONS: list[tuple[str, str]] = [
     (r"\bBlvd\.", "Boulevard"),
     (r"\bAve\.", "Avenue"),
+    (r"\bSt\.", "Street"),
+    (r"\bDr\.", "Drive"),
     (r"\bmin\.", "minutes"),
     (r"\bhr\.", "hours"),
     (r"\bapprox\.", "approximately"),
@@ -30,7 +32,7 @@ class AgentRunner:
         packet: ContextPacket,
         mode: str,
         system_prompt: str,
-    ) -> AgentResponse:
+    ) -> tuple[AgentResponse, list[dict]]:
         from app.agent.prompts import build_conversation_history
 
         history = build_conversation_history(packet)
@@ -62,7 +64,7 @@ class AgentRunner:
         tts_text = clean_for_tts(reply_text)
         ar_overlays = extract_ar_overlays(reply_text, tool_results)
 
-        return AgentResponse(
+        agent_response = AgentResponse(
             request_id=packet.request_id,
             mode=mode,  # type: ignore[arg-type]
             reply_text=reply_text,
@@ -71,6 +73,7 @@ class AgentRunner:
             processing_time_ms=0,  # caller fills this in
             timestamp=datetime.now(timezone.utc).isoformat(),
         )
+        return agent_response, tool_results
 
 
 # ── User message builder ──────────────────────────────────────────────────────
