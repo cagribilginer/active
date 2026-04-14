@@ -49,6 +49,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // permission was granted, so we can initialise it once permission is given.
   ARGeospatialController? _pendingController;
 
+  // True once onViewCreated has fired at least once. Because _arViewKey is
+  // static, the native UiKitView is never torn down between pause/resume
+  // cycles, so onViewCreated only fires once per app launch. We use this flag
+  // to know that a resume should create a fresh controller rather than waiting
+  // for a callback that will never come.
+  bool _nativeViewEverCreated = false;
+
   bool _isArActive = false;
   bool _isArViewReady = false;
   bool _permissionDenied = false;
@@ -113,7 +120,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _poiDetails = details;
+        _poiDetails = details.copyWith(
+          crowdLevel: 'Low',
+          recommendedPath: 'Straight & Safe',
+        );
         _loadingDetails = false;
       });
     }
@@ -150,10 +160,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       _isArViewReady = false;
     });
 
-    // If the ARGeospatialView (always in tree) already fired onViewCreated
-    // before permission was granted, kick off the session now.
+    // If onViewCreated already fired (first launch path), use the cached
+    // controller.  On subsequent resumes after a pause the static GlobalKey
+    // keeps the native view alive but onViewCreated never fires again, so
+    // _pendingController is null — create a fresh controller in that case.
     if (_pendingController != null) {
       await _startArSession(_pendingController!);
+    } else if (_nativeViewEverCreated) {
+      final freshController = ARGeospatialController();
+      _pendingController = freshController;
+      await _startArSession(freshController);
     }
   }
 
@@ -180,6 +196,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     // Cache the controller. If AR is already active (permission granted before
     // the platform view finished creating), start immediately; otherwise wait
     // for _requestCameraAndStartAr() to pick it up.
+    _nativeViewEverCreated = true;
     _pendingController = controller;
     if (_isArActive) {
       await _startArSession(controller);
@@ -400,7 +417,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 child: Center(child: CircularProgressIndicator()),
               ),
 
-            // ── POI Info Card — slides up when a beacon is tapped ───────────
+            // ── POI Info Card — slides down from the top when a beacon is tapped
             // Positioned must be a DIRECT Stack child so its ParentData is
             // valid. IgnorePointer prevents the invisible card from eating AR
             // taps while hidden (AnimatedSlide keeps the hit-test box live even
@@ -408,11 +425,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: 0,
+              top: 0,
               child: IgnorePointer(
                 ignoring: !_showPoiCard,
                 child: AnimatedSlide(
-                  offset: _showPoiCard ? Offset.zero : const Offset(0, 1),
+                  offset: _showPoiCard ? Offset.zero : const Offset(0, -1),
                   duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
                   child: AnimatedOpacity(
