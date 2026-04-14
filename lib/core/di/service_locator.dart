@@ -1,7 +1,10 @@
 import 'package:active/core/config/app_env.dart';
 import 'package:flutter/foundation.dart';
 import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
+import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
+import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
+import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/voice/data/repositories/voice_repository_impl.dart';
@@ -51,6 +54,7 @@ Future<void> setupServiceLocator() async {
 
   _setupCompanionRepository();
   _setupTtsService();
+  _setupGeminiTts();
   _setupVoiceRepository();
   _setupUserProfileRepository();
   _setupAdaptiveUiRepository();
@@ -165,6 +169,25 @@ void _setupTtsService() {
       apiKey: apiKey,
     ),
   );
+}
+
+/// Register Gemini TTS datasource and repository.
+///
+/// [GeminiTtsDatasource] reuses the shared [http.Client] registered in
+/// [_setupCompanionRepository] — call this AFTER that function.
+/// [TtsRepository] is registered as a lazy singleton backed by
+/// [GeminiTtsRepositoryImpl].
+void _setupGeminiTts() {
+  getIt.registerLazySingleton<GeminiTtsDatasource>(
+    () => GeminiTtsDatasource(client: getIt<http.Client>()),
+  );
+
+  getIt.registerLazySingleton<TtsRepository>(
+    () => GeminiTtsRepositoryImpl(
+      datasource: getIt<GeminiTtsDatasource>(),
+    ),
+  );
+  debugPrint('✅ [DI] GeminiTtsRepository registered');
 }
 
 /// Register Voice feature repositories
