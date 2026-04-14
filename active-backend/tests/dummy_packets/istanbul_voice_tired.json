@@ -1,0 +1,52 @@
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_istanbul_20260412_pm",
+  "request_id": "req_f7e8d9c0-b1a2-3456-7890-abcdef123456",
+  "timestamp": "2026-04-12T16:45:22Z",
+
+  "input": {
+    "modality": "voice",
+    "text": "I'm getting a bit tired and hungry, any suggestions?",
+    "language": "en"
+  },
+
+  "location": {
+    "latitude": 41.0105,
+    "longitude": 28.9683,
+    "accuracy_meters": 3.8,
+    "heading": 90.0,
+    "speed_mps": 1.1
+  },
+
+  "physical": {
+    "step_count": 9400,
+    "time_of_day": "16:45",
+    "weather": {
+      "condition": "clear",
+      "temperature_c": 20.0,
+      "humidity_pct": 50
+    },
+    "battery_level": 0.41
+  },
+
+  "history": [
+    {
+      "role": "user",
+      "text": ""
+    },
+    {
+      "role": "assistant",
+      "text": "That's the Hagia Sophia — originally a cathedral built in 537 AD, later a mosque, then a museum, and converted back to a mosque in 2020. The dome is 55 meters high and was the world's largest for nearly a thousand years."
+    },
+    {
+      "role": "user",
+      "text": "I'm getting a bit tired and hungry, any suggestions?"
+    }
+  ],
+
+  "preferences": {
+    "interests": ["history", "architecture", "street_food"],
+    "avoidances": ["crowded_places"],
+    "pace": "moderate"
+  }
+}

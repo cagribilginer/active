@@ -1,0 +1,53 @@
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_istanbul_20260412_pm",
+  "request_id": "req_a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "timestamp": "2026-04-12T15:32:10Z",
+
+  "input": {
+    "modality": "ar_tap",
+    "text": "",
+    "language": "en",
+    "ar_tap": {
+      "place_id": "ChIJy5JKYE65yhQRbNhkMtBBv2M",
+      "screen_position": { "x": 0.48, "y": 0.35 },
+      "confidence": 0.92
+    }
+  },
+
+  "location": {
+    "latitude": 41.0086,
+    "longitude": 28.9802,
+    "accuracy_meters": 4.2,
+    "heading": 215.0,
+    "speed_mps": 0.3
+  },
+
+  "physical": {
+    "step_count": 6200,
+    "time_of_day": "15:32",
+    "weather": {
+      "condition": "clear",
+      "temperature_c": 22.0,
+      "humidity_pct": 45
+    },
+    "battery_level": 0.67
+  },
+
+  "history": [
+    {
+      "role": "user",
+      "text": "What's the best area to explore on foot around here?"
+    },
+    {
+      "role": "assistant",
+      "text": "Sultanahmet is perfect for walking — you've got the Blue Mosque, the Basilica Cistern, and the Grand Bazaar all within a 15-minute radius. I'd suggest heading south toward the Hippodrome first."
+    }
+  ],
+
+  "preferences": {
+    "interests": ["history", "architecture", "street_food"],
+    "avoidances": ["crowded_places"],
+    "pace": "moderate"
+  }
+}

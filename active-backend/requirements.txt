@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+pydantic>=2.0
+pydantic-settings
+google-genai
+supabase
+redis[hiredis]
+httpx
+python-dotenv
+pytest
+pytest-asyncio
+slowapi
