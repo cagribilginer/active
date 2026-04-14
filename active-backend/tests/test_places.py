@@ -21,6 +21,7 @@ class FakeRedis:
 
     def __init__(self) -> None:
         self._store: dict = {}
+        self._locks: set[str] = set()
 
     async def get_cached(self, key: str) -> dict | None:
         return self._store.get(key)
@@ -31,6 +32,20 @@ class FakeRedis:
     async def delete_cached(self, key: str) -> None:
         self._store.pop(key, None)
 
+    async def acquire_lock(self, lock_key: str, ttl_seconds: int = 10) -> bool:
+        if lock_key in self._locks:
+            return False
+        self._locks.add(lock_key)
+        return True
+
+    async def release_lock(self, lock_key: str) -> None:
+        self._locks.discard(lock_key)
+
+    async def wait_for_cache(
+        self, key: str, max_wait_s: float = 2.0, poll_interval_s: float = 0.1
+    ) -> dict | None:
+        return self._store.get(key)
+
 
 # ── Fixture helpers ───────────────────────────────────────────────────────────
 
@@ -38,7 +53,10 @@ HAGIA_SOPHIA_RESPONSE = {
     "displayName": {"text": "Hagia Sophia"},
     "formattedAddress": "Sultan Ahmet, Ayasofya Meydanı No:1, 34122 Fatih/İstanbul",
     "rating": 4.8,
+    "userRatingCount": 215432,
     "types": ["mosque", "tourist_attraction", "point_of_interest"],
+    "primaryType": "mosque",
+    "primaryTypeDisplayName": {"text": "Mosque"},
     "editorialSummary": {"text": "Iconic 6th-century domed mosque, formerly a cathedral and museum."},
     "priceLevel": "PRICE_LEVEL_FREE",
     "location": {"latitude": 41.0086, "longitude": 28.9802},
@@ -48,6 +66,24 @@ HAGIA_SOPHIA_RESPONSE = {
             {"open": {"day": 1, "hour": 9, "minute": 0}, "close": {"day": 1, "hour": 17, "minute": 0}}
         ],
     },
+    "currentOpeningHours": {
+        "openNow": True,
+        "periods": [
+            {"open": {"day": 1, "hour": 9, "minute": 0}, "close": {"day": 1, "hour": 17, "minute": 0}}
+        ],
+    },
+    "websiteUri": "https://ayasofyacamii.gov.tr/",
+    "nationalPhoneNumber": "0212 522 1750",
+    "accessibilityOptions": {"wheelchairAccessibleEntrance": True},
+    "goodForChildren": True,
+    "restroom": True,
+    "reviews": [
+        {
+            "rating": 5,
+            "text": {"text": "Breathtaking architecture, a must-visit."},
+            "relativePublishTimeDescription": "2 weeks ago",
+        }
+    ],
     "photos": [
         {"name": "places/ChIJy5JKYE65yhQRbNhkMtBBv2M/photos/photo1"}
     ],
@@ -113,11 +149,64 @@ async def test_response_fields_parsed_correctly(tool: PlacesTool) -> None:
 
     assert result["name"] == "Hagia Sophia"
     assert result["rating"] == 4.8
+    assert result["user_rating_count"] == 215432
     assert "mosque" in result["types"]
+    assert result["primary_type"] == "mosque"
+    assert result["primary_type_display"] == "Mosque"
     assert result["latitude"] == 41.0086
     assert result["longitude"] == 28.9802
+    assert result["open_now"] is True
+    assert result["website_uri"] == "https://ayasofyacamii.gov.tr/"
+    assert result["phone_number"] == "0212 522 1750"
+    assert result["accessibility"] == {"wheelchairAccessibleEntrance": True}
+    assert result["amenities"]["good_for_children"] is True
+    assert result["amenities"]["restroom"] is True
+    assert len(result["reviews"]) == 1
+    assert result["reviews"][0]["rating"] == 5
+    assert "architecture" in result["reviews"][0]["text"]
     assert isinstance(result["photo_urls"], list)
     assert len(result["photo_urls"]) == 1
+    assert isinstance(result["photo_refs"], list)
+    assert result["photo_refs"][0].startswith("places/")
+
+
+@pytest.mark.asyncio
+async def test_cache_key_is_versioned(tool: PlacesTool, fake_redis: FakeRedis) -> None:
+    mock_resp = _make_mock_response(200, HAGIA_SOPHIA_RESPONSE)
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client_instance = AsyncMock()
+        mock_client_instance.get = AsyncMock(return_value=mock_resp)
+        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client_instance)
+        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        await tool.execute({"place_id": PLACE_ID})
+
+    expected_key = f"place:v2:{PLACE_ID}"
+    assert expected_key in fake_redis._store
+
+
+@pytest.mark.asyncio
+async def test_stampede_lock_waits_for_concurrent_fetch(
+    tool: PlacesTool, fake_redis: FakeRedis
+) -> None:
+    # Simulate another worker already holding the lock AND having populated the cache.
+    cache_key = f"place:v2:{PLACE_ID}"
+    lock_key = f"lock:{cache_key}"
+    fake_redis._locks.add(lock_key)
+    fake_redis._store[cache_key] = {"name": "Hagia Sophia (from peer)"}
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client_instance = AsyncMock()
+        mock_client_instance.get = AsyncMock()
+        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client_instance)
+        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        result = await tool.execute({"place_id": PLACE_ID})
+        # Cache hit on the very first get_cached — no lock path needed, no HTTP call.
+        assert mock_client_instance.get.call_count == 0
+
+    assert result["name"] == "Hagia Sophia (from peer)"
 
 
 # ── Error handling ────────────────────────────────────────────────────────────

@@ -1,0 +1,44 @@
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_sprint1_smoke",
+  "request_id": "req_sprint1_p2p5_20260415_01",
+  "timestamp": "2026-04-15T14:05:00Z",
+
+  "input": {
+    "modality": "ar_tap",
+    "text": "",
+    "language": "en",
+    "ar_tap": {
+      "place_id": "ChIJJxwBkr65yhQRrk9EN29vbiM",
+      "screen_position": { "x": 0.50, "y": 0.40 },
+      "confidence": 0.94
+    }
+  },
+
+  "location": {
+    "latitude": 41.0086,
+    "longitude": 28.9802,
+    "accuracy_meters": 4.0,
+    "heading": 210.0,
+    "speed_mps": 0.2
+  },
+
+  "physical": {
+    "step_count": 7400,
+    "time_of_day": "14:05",
+    "weather": {
+      "condition": "clear",
+      "temperature_c": 21.0,
+      "humidity_pct": 48
+    },
+    "battery_level": 0.72
+  },
+
+  "history": [],
+
+  "preferences": {
+    "interests": ["history", "architecture"],
+    "avoidances": ["crowded_places"],
+    "pace": "moderate"
+  }
+}

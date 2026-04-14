@@ -9,9 +9,13 @@ from app.utils import logging as log
 from app.utils.errors import ExternalAPIError
 
 _PLACES_BASE_URL = "https://places.googleapis.com/v1/places"
+_PLACE_CACHE_VERSION = "v2"
 _FIELD_MASK = (
-    "displayName,formattedAddress,rating,types,editorialSummary,"
-    "regularOpeningHours,priceLevel,location,photos"
+    "displayName,formattedAddress,rating,userRatingCount,types,primaryType,"
+    "primaryTypeDisplayName,editorialSummary,regularOpeningHours,"
+    "currentOpeningHours,priceLevel,priceRange,location,photos,reviews,"
+    "websiteUri,nationalPhoneNumber,accessibilityOptions,goodForChildren,"
+    "goodForGroups,servesVegetarianFood,allowsDogs,restroom"
 )
 
 
@@ -29,7 +33,10 @@ class PlacesTool(Tool):
         return (
             "Fetch details about a place by its Google Place ID. Use this when the user "
             "taps on a building in AR or asks about a specific location. Returns name, "
-            "address, rating, types, editorial summary, opening hours, and price level."
+            "address, rating, review count, types, editorial summary, today's opening "
+            "hours, price level and price range, website, phone number, accessibility "
+            "info, amenity flags (good for children/groups, vegetarian, dogs, restroom), "
+            "top review snippets, and photo URLs."
         )
 
     @property
@@ -55,7 +62,8 @@ class PlacesTool(Tool):
             log.TOOLS.warning(f"get_place_details → malformed place_id: {place_id!r}")
             return {"error": "invalid_place_id"}
 
-        cache_key = f"place:{place_id}"
+        cache_key = f"place:{_PLACE_CACHE_VERSION}:{place_id}"
+        lock_key = f"lock:{cache_key}"
 
         # 1. Cache check
         try:
@@ -65,7 +73,38 @@ class PlacesTool(Tool):
         except Exception as exc:
             log.CACHE.warning(f"Redis unavailable, skipping cache: {exc}")
 
-        # 2. Call Places API
+        # 2. Stampede protection — try to acquire a short-lived lock. If another
+        #    worker already holds it, wait briefly for them to populate the cache.
+        acquired = False
+        try:
+            acquired = await self._redis.acquire_lock(lock_key, ttl_seconds=10)
+            if not acquired:
+                waited = await self._redis.wait_for_cache(cache_key, max_wait_s=2.0)
+                if waited is not None:
+                    return waited
+                log.CACHE.info(f"lock held but cache empty after wait, fetching anyway: {cache_key}")
+        except Exception as exc:
+            log.CACHE.warning(f"Redis lock unavailable, proceeding unlocked: {exc}")
+
+        try:
+            result = await self._fetch_and_parse(place_id)
+        finally:
+            if acquired:
+                try:
+                    await self._redis.release_lock(lock_key)
+                except Exception as exc:
+                    log.CACHE.warning(f"Redis lock release failed: {exc}")
+
+        # Don't cache error responses — they're transient.
+        if "error" not in result:
+            try:
+                await self._redis.set_cached(cache_key, result, ttl_seconds=86400)
+            except Exception as exc:
+                log.CACHE.warning(f"Redis unavailable, skipping cache write: {exc}")
+
+        return result
+
+    async def _fetch_and_parse(self, place_id: str) -> dict:
         url = f"{_PLACES_BASE_URL}/{place_id}"
         headers = {
             "X-Goog-Api-Key": self._api_key,
@@ -82,7 +121,6 @@ class PlacesTool(Tool):
             return {"error": "place_not_found"}
 
         if response.status_code >= 500:
-            # Retry once
             async with httpx.AsyncClient(timeout=10.0) as client:
                 try:
                     response = await client.get(url, headers=headers)
@@ -97,16 +135,7 @@ class PlacesTool(Tool):
         if response.status_code != 200:
             return {"error": f"places_api_error_{response.status_code}"}
 
-        data = response.json()
-        result = _parse_place_response(data)
-
-        # 3. Cache result
-        try:
-            await self._redis.set_cached(cache_key, result, ttl_seconds=86400)
-        except Exception as exc:
-            log.CACHE.warning(f"Redis unavailable, skipping cache write: {exc}")
-
-        return result
+        return _parse_place_response(response.json())
 
 
 _VALID_PLACE_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{5,}$")
@@ -120,35 +149,94 @@ def _parse_place_response(data: dict) -> dict:
     name = data.get("displayName", {}).get("text", "")
     address = data.get("formattedAddress", "")
     rating = data.get("rating")
+    user_rating_count = data.get("userRatingCount")
     types = data.get("types", [])
+    primary_type = data.get("primaryType")
+    primary_type_display = data.get("primaryTypeDisplayName", {}).get("text") if isinstance(
+        data.get("primaryTypeDisplayName"), dict
+    ) else None
     summary = data.get("editorialSummary", {}).get("text", "")
     price_level = data.get("priceLevel")
+    price_range = _parse_price_range(data.get("priceRange"))
     location = data.get("location", {})
     latitude = location.get("latitude")
     longitude = location.get("longitude")
 
-    opening_hours_raw = data.get("regularOpeningHours")
-    opening_hours = format_opening_hours(opening_hours_raw) if opening_hours_raw else None
+    # Prefer today's actual hours; fall back to regular weekly hours.
+    current_hours_raw = data.get("currentOpeningHours")
+    regular_hours_raw = data.get("regularOpeningHours")
+    hours_source = current_hours_raw or regular_hours_raw
+    opening_hours = format_opening_hours(hours_source) if hours_source else None
+    open_now = hours_source.get("openNow") if isinstance(hours_source, dict) else None
 
     photos = data.get("photos", [])
+    photo_refs = [p["name"] for p in photos if "name" in p]
     photo_urls = [
-        f"https://places.googleapis.com/v1/{p['name']}/media?maxHeightPx=800&key=REDACTED"
-        for p in photos
-        if "name" in p
+        f"https://places.googleapis.com/v1/{ref}/media?maxHeightPx=800&key=REDACTED"
+        for ref in photo_refs
     ]
+
+    reviews = _parse_reviews(data.get("reviews", []))
+
+    amenities = {
+        "good_for_children": data.get("goodForChildren"),
+        "good_for_groups": data.get("goodForGroups"),
+        "serves_vegetarian_food": data.get("servesVegetarianFood"),
+        "allows_dogs": data.get("allowsDogs"),
+        "restroom": data.get("restroom"),
+    }
+    amenities = {k: v for k, v in amenities.items() if v is not None}
 
     return {
         "name": name,
         "address": address,
         "rating": rating,
+        "user_rating_count": user_rating_count,
         "types": types,
+        "primary_type": primary_type,
+        "primary_type_display": primary_type_display,
         "summary": summary,
         "opening_hours": opening_hours,
+        "open_now": open_now,
         "price_level": price_level,
+        "price_range": price_range,
+        "website_uri": data.get("websiteUri"),
+        "phone_number": data.get("nationalPhoneNumber"),
+        "accessibility": data.get("accessibilityOptions"),
+        "amenities": amenities,
+        "reviews": reviews,
         "latitude": latitude,
         "longitude": longitude,
+        "photo_refs": photo_refs,
         "photo_urls": photo_urls,
     }
+
+
+def _parse_price_range(price_range: dict | None) -> dict | None:
+    if not isinstance(price_range, dict):
+        return None
+    start = price_range.get("startPrice", {})
+    end = price_range.get("endPrice", {})
+    return {
+        "start_amount": start.get("units"),
+        "end_amount": end.get("units"),
+        "currency": start.get("currencyCode") or end.get("currencyCode"),
+    }
+
+
+def _parse_reviews(reviews: list[dict]) -> list[dict]:
+    parsed: list[dict] = []
+    for r in reviews[:3]:
+        text_obj = r.get("text") or r.get("originalText") or {}
+        text = text_obj.get("text") if isinstance(text_obj, dict) else None
+        if not text:
+            continue
+        parsed.append({
+            "rating": r.get("rating"),
+            "text": text[:280],
+            "relative_time": r.get("relativePublishTimeDescription"),
+        })
+    return parsed
 
 
 def format_opening_hours(hours_dict: dict) -> str | None:

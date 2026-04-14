@@ -78,15 +78,15 @@ async def update_profile_from_conversation(
         log.DB.info(f"Profile already updated by tool for {user_id} — skipping side-effect")
         return
 
-    visited_ids: list[str] = [
-        entry["args"]["place_id"]
+    visited_entries: list[tuple[str, str]] = [
+        (entry["args"]["place_id"], entry.get("result", {}).get("name", ""))
         for entry in tool_results
         if entry.get("tool") == "get_place_details"
         and "error" not in entry.get("result", {})
         and entry.get("args", {}).get("place_id")
     ]
 
-    if not visited_ids:
+    if not visited_entries:
         return
 
     try:
@@ -94,10 +94,12 @@ async def update_profile_from_conversation(
         if existing is None:
             existing = UserProfileRow(user_id=user_id)
 
-        merged = list(dict.fromkeys(existing.visited_place_ids + visited_ids))
-        updated = existing.model_copy(update={"visited_place_ids": merged})
+        new_ids = [pid for pid, _ in visited_entries]
+        merged_ids = list(dict.fromkeys(existing.visited_place_ids + new_ids))
+        merged_names = {**existing.visited_place_names, **{pid: name for pid, name in visited_entries if name}}
+        updated = existing.model_copy(update={"visited_place_ids": merged_ids, "visited_place_names": merged_names})
         await supabase.upsert_user_profile(updated)
-        log.DB.info(f"Updated profile for {user_id} (+{len(visited_ids)} places)")
+        log.DB.info(f"Updated profile for {user_id} (+{len(visited_entries)} places)")
     except Exception as exc:
         log.DB.warning(f"Failed to update profile for {user_id}: {exc}")
 

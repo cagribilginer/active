@@ -20,4 +20,5 @@ class UserProfileRow(BaseModel):
     avoidances: list[str] = []
     pace_preference: str = "moderate"
     visited_place_ids: list[str] = []
+    visited_place_names: dict = {}   # place_id → human-readable name, e.g. {"ChIJ...": "Hagia Sophia"}
     updated_at: str | None = None
