@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,6 +22,14 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  static const List<String> _genderOptions = [
+    'Female',
+    'Male',
+    'Non-binary',
+    'Prefer not to say',
+    'Other',
+  ];
+
   final _authFormKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -106,14 +117,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextInputField(
-                      label: 'Gender',
-                      value: profileState.profile.basic.gender,
-                      onChanged: (value) => profileController.updateProfile(
-                        (current) => current.copyWith(
-                          basic: current.basic.copyWith(gender: value),
-                        ),
-                      ),
+                    DropdownButtonFormField<String>(
+                      value: _genderOptions.contains(profileState.profile.basic.gender)
+                          ? profileState.profile.basic.gender
+                          : 'Prefer not to say',
+                      decoration: const InputDecoration(labelText: 'Gender'),
+                      items: _genderOptions
+                          .map(
+                            (option) => DropdownMenuItem<String>(
+                              value: option,
+                              child: Text(option),
+                            ),
+                          )
+                          .toList(growable: false),
+                      onChanged: (value) {
+                        if (value == null) return;
+                        profileController.updateProfile(
+                          (current) => current.copyWith(
+                            basic: current.basic.copyWith(gender: value),
+                          ),
+                        );
+                      },
                     ),
                     ToggleSwitch(
                       title: 'Solo traveler',
@@ -417,16 +441,53 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     String? email,
   ) {
     final name = profile.basic.name.trim().isEmpty ? 'Traveler' : profile.basic.name.trim();
+    final profileController = ref.read(profileControllerProvider);
+    final avatarImage = _avatarImage(profile.profileImageUrl);
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 28,
-              child: Text(
-                name.substring(0, 1).toUpperCase(),
-                style: const TextStyle(fontWeight: FontWeight.bold),
+            InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () async {
+                final action = await showModalBottomSheet<String>(
+                  context: context,
+                  builder: (context) {
+                    return SafeArea(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.photo_library_outlined),
+                            title: const Text('Choose from Gallery'),
+                            onTap: () => Navigator.pop(context, 'gallery'),
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.close),
+                            title: const Text('Cancel'),
+                            onTap: () => Navigator.pop(context, 'cancel'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                );
+
+                if (action == 'gallery') {
+                  await profileController.pickAndUploadProfileImage();
+                }
+              },
+              child: CircleAvatar(
+                radius: 28,
+                backgroundImage: avatarImage,
+                child: avatarImage == null
+                    ? Text(
+                        name.substring(0, 1).toUpperCase(),
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      )
+                    : null,
               ),
             ),
             const SizedBox(width: 16),
@@ -450,6 +511,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
+  }
+
+  ImageProvider<Object>? _avatarImage(String? imageUrl) {
+    final value = imageUrl?.trim() ?? '';
+    if (value.isEmpty) return null;
+    if (value.startsWith('http://') || value.startsWith('https://')) {
+      return NetworkImage(value);
+    }
+    if (!kIsWeb) {
+      return FileImage(File(value));
+    }
+    return null;
   }
 
   Widget _buildAuthGate(ProfileState profileState) {

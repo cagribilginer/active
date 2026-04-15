@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:active/features/profile/domain/models/user_profile.dart';
@@ -100,5 +102,27 @@ class ProfileSupabaseService {
       'id': userId,
       'profile_data': profile.toJson(),
     });
+  }
+
+  Future<String> uploadProfileImage({
+    required String userId,
+    required Uint8List bytes,
+  }) async {
+    final client = _client;
+    if (client == null) {
+      throw StateError('Supabase is not configured.');
+    }
+
+    final path = '$userId/profile_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await client.storage.from('profile-images').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(
+            upsert: true,
+            contentType: 'image/jpeg',
+          ),
+        );
+
+    return client.storage.from('profile-images').getPublicUrl(path);
   }
 }

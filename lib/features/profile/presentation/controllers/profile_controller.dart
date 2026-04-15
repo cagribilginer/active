@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:active/features/profile/data/services/profile_local_storage_service.dart';
@@ -57,6 +58,7 @@ class ProfileController extends StateNotifier<ProfileState> {
 
   final ProfileLocalStorageService localStorageService;
   final ProfileSupabaseService supabaseService;
+  final ImagePicker _imagePicker = ImagePicker();
 
   Timer? _debounceTimer;
   StreamSubscription<Session?>? _authSubscription;
@@ -199,6 +201,41 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
+  void updateProfileImage(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return;
+
+    updateProfile(
+      (current) => current.copyWith(profileImageUrl: trimmed),
+    );
+  }
+
+  Future<void> pickAndUploadProfileImage() async {
+    final selected = await _imagePicker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 80,
+    );
+    if (selected == null) return;
+
+    try {
+      final session = _currentSession ?? supabaseService.currentSession;
+      if (session == null || !supabaseService.isConfigured) {
+        updateProfileImage(selected.path);
+        return;
+      }
+
+      final bytes = await selected.readAsBytes();
+      final uploadedUrl = await supabaseService.uploadProfileImage(
+        userId: session.user.id,
+        bytes: bytes,
+      );
+
+      updateProfileImage(uploadedUrl);
+    } catch (error) {
+      state = state.copyWith(errorMessage: error.toString());
+    }
+  }
+
   void updateProfile(UserProfile Function(UserProfile current) transform) {
     final updatedProfile = transform(state.profile).copyWith(
       updatedAt: DateTime.now().toUtc(),
@@ -218,6 +255,9 @@ class ProfileController extends StateNotifier<ProfileState> {
   Future<void> syncToSupabase(UserProfile profile) async {
     final session = _currentSession ?? supabaseService.currentSession;
     if (session == null) return;
+
+    debugPrint('SESSION USER ID: ${session.user.id}');
+    debugPrint('PROFILE SAVE START');
 
     await supabaseService.upsertProfile(
       userId: session.user.id,

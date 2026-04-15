@@ -40,6 +40,7 @@ dependencies:
   # Backend & local cache for profile sync
   supabase_flutter: ^2.8.0
   shared_preferences: ^2.2.3
+  image_picker: ^1.1.2
 
   # Utilities
   equatable: ^2.0.5

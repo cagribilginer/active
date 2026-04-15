@@ -396,6 +396,7 @@ class UserProfile {
     required this.preferences,
     required this.interaction,
     required this.behavior,
+    required this.profileImageUrl,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -408,6 +409,7 @@ class UserProfile {
       preferences: Preferences.empty(),
       interaction: Interaction.empty(),
       behavior: Behavior.empty(),
+      profileImageUrl: null,
       createdAt: now,
       updatedAt: now,
     );
@@ -418,6 +420,7 @@ class UserProfile {
   final Preferences preferences;
   final Interaction interaction;
   final Behavior behavior;
+  final String? profileImageUrl;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -431,6 +434,7 @@ class UserProfile {
       preferences.healthConditions.trim().isEmpty &&
       preferences.accessibilityNeeds.trim().isEmpty &&
       preferences.dietPreferences.trim().isEmpty &&
+      (profileImageUrl == null || profileImageUrl!.trim().isEmpty) &&
       behavior.likes.trim().isEmpty &&
       behavior.dislikes.trim().isEmpty;
 
@@ -440,6 +444,8 @@ class UserProfile {
     Preferences? preferences,
     Interaction? interaction,
     Behavior? behavior,
+    String? profileImageUrl,
+    bool clearProfileImageUrl = false,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -449,6 +455,8 @@ class UserProfile {
       preferences: preferences ?? this.preferences,
       interaction: interaction ?? this.interaction,
       behavior: behavior ?? this.behavior,
+      profileImageUrl:
+          clearProfileImageUrl ? null : (profileImageUrl ?? this.profileImageUrl),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -460,6 +468,7 @@ class UserProfile {
         'preferences': preferences.toJson(),
         'interaction': interaction.toJson(),
         'behavior': behavior.toJson(),
+        'profile_image_url': profileImageUrl,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -481,6 +490,7 @@ class UserProfile {
       behavior: Behavior.fromJson(
         Map<String, dynamic>.from(json['behavior'] ?? const {}),
       ),
+      profileImageUrl: json['profile_image_url']?.toString(),
       createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '')?.toUtc() ??
           DateTime.now().toUtc(),
       updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '')?.toUtc() ??
