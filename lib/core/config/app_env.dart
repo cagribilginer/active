@@ -82,3 +82,13 @@ String resolveGoogleTtsApiKey() {
   const fromDefine = String.fromEnvironment('GOOGLE_TTS_API_KEY');
   return fromDefine;
 }
+
+/// Google Cloud Speech-to-Text API key.
+/// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
+/// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.
+String resolveGoogleCloudSttApiKey() {
+  final fromDot = _dot('GOOGLE_CLOUD_STT_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
+  return fromDefine;
+}
