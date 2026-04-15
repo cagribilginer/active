@@ -1,7 +1,7 @@
 import 'package:active/core/config/app_env.dart';
 import 'package:flutter/foundation.dart';
-import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
 import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
+import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
 import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
@@ -190,18 +190,19 @@ void _setupGeminiTts() {
   debugPrint('✅ [DI] GeminiTtsRepository registered');
 }
 
-/// Register Voice feature repositories
+/// Register Voice / STT feature repositories.
+///
+/// [GoogleCloudSttDatasource] reuses the shared [http.Client] registered in
+/// [_setupCompanionRepository] — call this AFTER that function.
 void _setupVoiceRepository() {
-  getIt.registerLazySingleton<DeepgramRealtimeDataSource>(
-    () => DeepgramRealtimeDataSource(),
+  getIt.registerLazySingleton<GoogleCloudSttDatasource>(
+    () => GoogleCloudSttDatasource(client: getIt<http.Client>()),
   );
 
   getIt.registerLazySingleton<VoiceRepository>(
-    () => VoiceRepositoryImpl(
-      deepgram: getIt<DeepgramRealtimeDataSource>(),
-    ),
+    () => VoiceRepositoryImpl(stt: getIt<GoogleCloudSttDatasource>()),
   );
-  debugPrint('✅ [DI] VoiceRepository registered');
+  debugPrint('✅ [DI] VoiceRepository (Google Cloud STT) registered');
 }
 
 /// Register User Profile feature repositories

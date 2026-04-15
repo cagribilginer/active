@@ -1,61 +1,55 @@
-import 'package:active/features/voice/data/datasources/deepgram_realtime_datasource.dart';
+import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
 import 'package:active/features/voice/domain/entities/audio_entity.dart';
 import 'package:active/features/voice/domain/entities/transcript_entity.dart';
 import 'package:active/features/voice/domain/repositories/voice_repository.dart';
 
 /// Concrete implementation of [VoiceRepository].
 ///
-/// STT is handled by [DeepgramRealtimeDataSource] (WebSocket streaming).
-/// TTS is not yet implemented (placeholder stubs satisfy the interface).
+/// STT is delegated to [GoogleCloudSttDatasource] which posts recorded audio
+/// to the Google Cloud Speech-to-Text v1 REST API.
+/// TTS is handled separately via [GeminiTtsRepositoryImpl] / [ttsProvider].
 class VoiceRepositoryImpl implements VoiceRepository {
-  VoiceRepositoryImpl({required DeepgramRealtimeDataSource deepgram})
-      : _deepgram = deepgram;
+  VoiceRepositoryImpl({required GoogleCloudSttDatasource stt}) : _stt = stt;
 
-  final DeepgramRealtimeDataSource _deepgram;
+  final GoogleCloudSttDatasource _stt;
 
   // ---------------------------------------------------------------------------
-  // STT — real-time Deepgram path
+  // STT — Google Cloud Speech-to-Text
   // ---------------------------------------------------------------------------
 
   @override
   Future<void> initializeVoiceEngine() async {
-    // No setup required; connection is established on startRealTimeTranscription.
+    // No setup required; connection is established on first transcription call.
   }
 
   @override
-  Future<void> startRealTimeTranscription() => _deepgram.startStreaming();
+  Future<void> startRealTimeTranscription() => _stt.startStreaming();
 
   @override
   Stream<TranscriptEntity> streamRealTimeTranscription() =>
-      _deepgram.transcriptStream;
+      _stt.transcriptStream;
 
   @override
-  Future<void> stopAudioStream() => _deepgram.stopStreaming();
+  Future<void> stopAudioStream() => _stt.stopStreaming();
 
   // Web batch path -----------------------------------------------------------
 
   @override
-  Future<void> startRecording() => _deepgram.startRecording();
+  Future<void> startRecording() => _stt.startRecording();
 
   @override
-  Future<TranscriptEntity> stopAndTranscribe() =>
-      _deepgram.stopAndTranscribe();
+  Future<TranscriptEntity> stopAndTranscribe() => _stt.stopAndTranscribe();
 
   @override
-  Stream<AudioEntity> streamAudioInput() {
-    // Not used in the real-time Deepgram path.
-    return const Stream.empty();
-  }
+  Stream<AudioEntity> streamAudioInput() => const Stream.empty();
 
   @override
   Future<TranscriptEntity> transcribeAudio(AudioEntity audio) {
-    throw UnimplementedError(
-      'Use stopAndTranscribe() for the web batch path.',
-    );
+    throw UnimplementedError('Use stopAndTranscribe() for the web batch path.');
   }
 
   // ---------------------------------------------------------------------------
-  // TTS — stubs (to be implemented with ElevenLabs in a later sprint)
+  // TTS — handled by GeminiTtsRepositoryImpl / ttsProvider (separate layer)
   // ---------------------------------------------------------------------------
 
   @override
@@ -64,7 +58,7 @@ class VoiceRepositoryImpl implements VoiceRepository {
     required String voiceId,
     String? emotionalTone,
   }) {
-    throw UnimplementedError('TTS not yet implemented.');
+    throw UnimplementedError('Use ttsProvider for speech synthesis.');
   }
 
   @override
@@ -94,5 +88,5 @@ class VoiceRepositoryImpl implements VoiceRepository {
   Future<void> setSpeechRate(double rate) async {}
 
   @override
-  Future<void> dispose() => _deepgram.dispose();
+  Future<void> dispose() => _stt.dispose();
 }

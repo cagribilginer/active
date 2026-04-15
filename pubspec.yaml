@@ -30,7 +30,6 @@ dependencies:
   # Voice & Audio
   record: ^6.2.0
   just_audio: ^0.9.30
-  web_socket_channel: ^3.0.1
 
   # Date/Time utilities
   intl: ^0.17.0
