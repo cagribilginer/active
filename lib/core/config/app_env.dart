@@ -64,12 +64,27 @@ String resolveWebMapsApiKey() {
   return fromDefine;
 }
 
-/// Gemini API key for direct LLM calls from the Flutter client.
-/// Read from `.env` `GEMINI_API_KEY` or `--dart-define=GEMINI_API_KEY=...`.
-String resolveGeminiApiKey() {
-  final fromDot = _dot('GEMINI_API_KEY');
+/// Gemini API key specifically for Text-to-Speech (Voice).
+/// Read from `.env` `TTS_GEMINI_API_KEY` or `--dart-define=TTS_GEMINI_API_KEY=...`.
+String resolveTtsGeminiApiKey() {
+  final fromDot = _dot('TTS_GEMINI_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('GEMINI_API_KEY');
+  
+  // Geriye dönük uyumluluk (eski ismi de kontrol edelim ki çökmesin)
+  final fallbackDot = _dot('GEMINI_API_KEY');
+  if (fallbackDot.isNotEmpty) return fallbackDot;
+  
+  const fromDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
+  return fromDefine;
+}
+
+
+/// Gemini API key specifically for Companion (Chat/LLM).
+/// Read from `.env` `COMPANION_GEMINI_API_KEY` or `--dart-define=COMPANION_GEMINI_API_KEY=...`.
+String resolveCompanionGeminiApiKey() {
+  final fromDot = _dot('COMPANION_GEMINI_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('COMPANION_GEMINI_API_KEY');
   return fromDefine;
 }
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:active/core/config/app_env.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 
@@ -15,15 +16,6 @@ String _resolveCompanionBaseUrl(String? explicit) {
   const fromDefine = String.fromEnvironment('BASE_URL');
   if (fromDefine.isNotEmpty) return _normalizeUrl(fromDefine);
   return '';
-}
-
-String _resolveGeminiKey() {
-  if (dotenv.isInitialized) {
-    final key = dotenv.env['GEMINI_API_KEY']?.trim();
-    if (key != null && key.isNotEmpty) return key;
-  }
-  const fromDefine = String.fromEnvironment('GEMINI_API_KEY');
-  return fromDefine;
 }
 
 /// Adds `http://` if the URL has no scheme and strips trailing slashes.
@@ -66,7 +58,7 @@ class CompanionRemoteDataSourceImpl implements CompanionRemoteDataSource {
     required this.client,
     String? baseUrl,
   })  : baseUrl = _resolveCompanionBaseUrl(baseUrl),
-        _geminiApiKey = _resolveGeminiKey();
+        _geminiApiKey = resolveCompanionGeminiApiKey();
 
   /// True when a Gemini API key is available — direct call takes priority
   /// over the backend proxy so the app works without a running server.
@@ -75,8 +67,8 @@ class CompanionRemoteDataSourceImpl implements CompanionRemoteDataSource {
   void _ensureBackend() {
     if (baseUrl.isEmpty) {
       throw Exception(
-        'No AI backend configured. Add GEMINI_API_KEY to .env for direct '
-        'Gemini access, or set BASE_URL=http://<host>:<port> to use a '
+        'No AI backend configured. Add COMPANION_GEMINI_API_KEY to .env for '
+        'direct Gemini access, or set BASE_URL=http://<host>:<port> to use a '
         'backend proxy. See .env.example and README.',
       );
     }
