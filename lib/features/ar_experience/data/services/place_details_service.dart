@@ -19,6 +19,12 @@ class PlaceDetails {
   final bool?   isOpen;
   final String? placeId;
 
+  /// Estimated crowd level shown in the bottom info pill ("Low", "Moderate", "High").
+  final String? crowdLevel;
+
+  /// Short safety / path recommendation shown in the bottom info pill.
+  final String? recommendedPath;
+
   const PlaceDetails({
     required this.name,
     this.rating,
@@ -26,6 +32,8 @@ class PlaceDetails {
     this.types = const [],
     this.isOpen,
     this.placeId,
+    this.crowdLevel,
+    this.recommendedPath,
   });
 
   /// Maps the first recognised Google Place type to a human-readable category.
@@ -55,14 +63,38 @@ class PlaceDetails {
     return 'İşletme';
   }
 
+  PlaceDetails copyWith({
+    String?       name,
+    double?       rating,
+    int?          userRatingsTotal,
+    List<String>? types,
+    bool?         isOpen,
+    String?       placeId,
+    String?       crowdLevel,
+    String?       recommendedPath,
+  }) {
+    return PlaceDetails(
+      name             : name             ?? this.name,
+      rating           : rating           ?? this.rating,
+      userRatingsTotal : userRatingsTotal ?? this.userRatingsTotal,
+      types            : types            ?? this.types,
+      isOpen           : isOpen           ?? this.isOpen,
+      placeId          : placeId          ?? this.placeId,
+      crowdLevel       : crowdLevel       ?? this.crowdLevel,
+      recommendedPath  : recommendedPath  ?? this.recommendedPath,
+    );
+  }
+
   /// Seed data used when the API call fails or is skipped.
   static const PlaceDetails mutluFallback = PlaceDetails(
     name             : 'Mutlu Mini Market',
     rating           : 5.0,
     userRatingsTotal : 1,
     types            : ['convenience_store', 'store', 'establishment'],
-    isOpen           : null,
+    isOpen           : true,
     placeId          : null,
+    crowdLevel       : 'Low',
+    recommendedPath  : 'Straight & Safe',
   );
 }
 

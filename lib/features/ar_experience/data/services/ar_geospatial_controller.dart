@@ -9,6 +9,8 @@
 // (which was tightly coupled to ar_flutter_plugin).  Instantiate one controller
 // per AR screen and call dispose() when the screen unmounts.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -17,8 +19,50 @@ class AnchorResult {
   const AnchorResult({required this.anchorId});
 }
 
+/// VPS status event pushed from native when the pre-session check resolves.
+class VpsStatusEvent {
+  final bool isAvailable;
+  final String reason;
+  const VpsStatusEvent({required this.isAvailable, required this.reason});
+}
+
 class ARGeospatialController {
   static const _channel = MethodChannel('com.ku.activeapp/ar_geospatial');
+
+  final _vpsStatusController = StreamController<VpsStatusEvent>.broadcast();
+  final _nodeTapController   = StreamController<String>.broadcast();
+
+  /// Stream of VPS status events pushed from the native pre-session check.
+  Stream<VpsStatusEvent> get vpsStatusStream => _vpsStatusController.stream;
+
+  /// Emits the node name every time the user taps a sphere in the AR scene.
+  Stream<String> get nodeTapStream => _nodeTapController.stream;
+
+  ARGeospatialController() {
+    _channel.setMethodCallHandler(_handleNativeCall);
+  }
+
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
+    switch (call.method) {
+      case 'vpsStatusChanged':
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final event = VpsStatusEvent(
+          isAvailable: args['isAvailable'] as bool? ?? false,
+          reason: args['reason'] as String? ?? '',
+        );
+        debugPrint(
+          '[ARGeospatialController] vpsStatusChanged: '
+          'available=${event.isAvailable} reason=${event.reason}',
+        );
+        if (!_vpsStatusController.isClosed) _vpsStatusController.add(event);
+
+      case 'nodeTapped':
+        final args = Map<String, dynamic>.from(call.arguments as Map);
+        final nodeId = args['nodeId'] as String? ?? 'unknown';
+        debugPrint('[ARGeospatialController] nodeTapped: $nodeId');
+        if (!_nodeTapController.isClosed) _nodeTapController.add(nodeId);
+    }
+  }
 
   // ── Session lifecycle ──────────────────────────────────────────────────────
 
@@ -27,13 +71,29 @@ class ARGeospatialController {
   /// Uses ARGeoTrackingConfiguration when the device supports it (iPhone 12+),
   /// otherwise falls back to ARWorldTrackingConfiguration + gravityAndHeading.
   /// Must be called after the UiKitView's onPlatformViewCreated fires.
-  Future<void> initSession() async {
+  ///
+  /// Pass [skipVpsCheck] = true to suppress the native 10-second VPS
+  /// pre-session timer (useful for local/offline testing at home).
+  Future<void> initSession({bool skipVpsCheck = false}) async {
     try {
-      await _channel.invokeMethod<void>('initSession');
-      debugPrint('[ARGeospatialController] initSession OK');
+      await _channel.invokeMethod<void>('initSession', {
+        if (skipVpsCheck) 'skipVpsCheck': true,
+      });
+      debugPrint('[ARGeospatialController] initSession OK (skipVpsCheck=$skipVpsCheck)');
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] initSession failed: ${e.message}');
       rethrow;
+    }
+  }
+
+  /// Spawns a 2-D billboard sphere 1.5 m in front of the camera for local
+  /// session testing.  Retries automatically if the camera is not yet tracking.
+  Future<void> spawnLocalSphere() async {
+    try {
+      await _channel.invokeMethod<void>('spawnLocalSphere');
+      debugPrint('[ARGeospatialController] spawnLocalSphere OK');
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] spawnLocalSphere failed: ${e.message}');
     }
   }
 
@@ -52,11 +112,12 @@ class ARGeospatialController {
     required double longitude,
     double? altitude,
   }) async {
-    final raw = await _channel.invokeMethod<Map<Object?, Object?>>('placeAnchor', {
-      'latitude':  latitude,
-      'longitude': longitude,
-      if (altitude != null) 'altitude': altitude,
-    });
+    final raw = await _channel
+        .invokeMethod<Map<Object?, Object?>>('placeAnchor', {
+          'latitude': latitude,
+          'longitude': longitude,
+          if (altitude != null) 'altitude': altitude,
+        });
 
     final anchorId = raw?['anchorId'] as String?;
     if (anchorId == null) {
@@ -66,8 +127,10 @@ class ARGeospatialController {
       );
     }
 
-    debugPrint('[ARGeospatialController] placed anchor $anchorId '
-        'lat=$latitude lng=$longitude alt=${altitude ?? "terrain"}');
+    debugPrint(
+      '[ARGeospatialController] placed anchor $anchorId '
+      'lat=$latitude lng=$longitude alt=${altitude ?? "terrain"}',
+    );
     return AnchorResult(anchorId: anchorId);
   }
 
@@ -79,7 +142,9 @@ class ARGeospatialController {
       await _channel.invokeMethod<void>('removeAnchor', {'anchorId': anchorId});
       debugPrint('[ARGeospatialController] removed anchor $anchorId');
     } on PlatformException catch (e) {
-      debugPrint('[ARGeospatialController] removeAnchor ($anchorId) failed: ${e.message}');
+      debugPrint(
+        '[ARGeospatialController] removeAnchor ($anchorId) failed: ${e.message}',
+      );
       rethrow;
     }
   }
@@ -94,11 +159,14 @@ class ARGeospatialController {
   Future<Map<String, dynamic>> getGeospatialAccuracy() async {
     try {
       final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
-          'getGeospatialAccuracy');
+        'getGeospatialAccuracy',
+      );
       if (raw == null) return {};
       return raw.map((k, v) => MapEntry(k.toString(), v));
     } on PlatformException catch (e) {
-      debugPrint('[ARGeospatialController] getGeospatialAccuracy: ${e.message}');
+      debugPrint(
+        '[ARGeospatialController] getGeospatialAccuracy: ${e.message}',
+      );
       return {};
     }
   }
@@ -110,7 +178,8 @@ class ARGeospatialController {
   Future<String> checkVpsAvailability() async {
     try {
       final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
-          'checkVpsAvailability');
+        'checkVpsAvailability',
+      );
       return (raw?['vpsAvailability'] as String?) ?? 'Unknown';
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] checkVpsAvailability: ${e.message}');
@@ -123,8 +192,9 @@ class ARGeospatialController {
   /// Toggles ARKit `.showFeaturePoints` debug overlay.
   Future<void> setShowFeaturePoints(bool enabled) async {
     try {
-      await _channel.invokeMethod<void>(
-          'setShowFeaturePoints', {'enabled': enabled});
+      await _channel.invokeMethod<void>('setShowFeaturePoints', {
+        'enabled': enabled,
+      });
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] setShowFeaturePoints: ${e.message}');
     }
@@ -132,7 +202,10 @@ class ARGeospatialController {
 
   // ── Dispose ────────────────────────────────────────────────────────────────
 
-  /// No-op for now — the native view tears down its own timer when deallocated.
-  /// Kept as a hook for future stream subscriptions or accuracy polling.
-  void dispose() {}
+  /// Closes streams and clears the native call handler.
+  void dispose() {
+    _channel.setMethodCallHandler(null);
+    _vpsStatusController.close();
+    _nodeTapController.close();
+  }
 }
