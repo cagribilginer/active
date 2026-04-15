@@ -37,6 +37,10 @@ dependencies:
   # Environment & Config
   flutter_dotenv: ^5.1.0
 
+  # Backend & local cache for profile sync
+  supabase_flutter: ^2.8.0
+  shared_preferences: ^2.2.3
+
   # Utilities
   equatable: ^2.0.5
   dartz: ^0.10.1

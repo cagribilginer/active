@@ -1,0 +1,79 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:active/core/constants/routes.dart';
+import 'package:active/features/profile/presentation/providers/profile_providers.dart';
+
+class ProfileIconButton extends ConsumerWidget {
+  const ProfileIconButton({super.key, this.size = 36});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sessionAsync = ref.watch(authStateProvider);
+
+    return sessionAsync.when(
+      data: (session) {
+        final isLoggedIn = session != null;
+        final initials = _initialsFromSession(session);
+
+        return InkResponse(
+          onTap: () => Navigator.pushNamed(context, Routes.userProfile),
+          radius: size,
+          child: CircleAvatar(
+            radius: size / 2,
+            backgroundColor: isLoggedIn
+                ? Theme.of(context).colorScheme.primaryContainer
+                : Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: isLoggedIn
+                ? Text(
+                    initials,
+                    style: TextStyle(
+                      fontSize: size * 0.35,
+                      fontWeight: FontWeight.w700,
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    ),
+                  )
+                : Icon(
+                    Icons.person_outline_rounded,
+                    size: size * 0.55,
+                  ),
+          ),
+        );
+      },
+      loading: () => SizedBox(
+        width: size,
+        height: size,
+        child: const CircularProgressIndicator(strokeWidth: 2),
+      ),
+      error: (_, __) => InkResponse(
+        onTap: () => Navigator.pushNamed(context, Routes.userProfile),
+        radius: size,
+        child: CircleAvatar(
+          radius: size / 2,
+          child: Icon(Icons.person_outline_rounded, size: size * 0.55),
+        ),
+      ),
+    );
+  }
+
+  String _initialsFromSession(Session? session) {
+    final email = session?.user.email?.trim() ?? '';
+    if (email.isEmpty) return 'A';
+    final namePart = email.split('@').first;
+    if (namePart.isEmpty) return 'A';
+
+    final parts = namePart
+        .replaceAll(RegExp(r'[^a-zA-Z0-9 ]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList(growable: false);
+
+    if (parts.isEmpty) return namePart.substring(0, 1).toUpperCase();
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1))
+        .toUpperCase();
+  }
+}

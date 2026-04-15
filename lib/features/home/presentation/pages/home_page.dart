@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/core/constants/routes.dart';
+import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
 
 /// Home page - Main dashboard and entry point for A.C.T.I.V.E app
 class HomePage extends StatelessWidget {
@@ -14,6 +15,12 @@ class HomePage extends StatelessWidget {
         automaticallyImplyLeading: false,
         title: const Text('A.C.T.I.V.E'),
         elevation: 0,
+        actions: const [
+          Padding(
+            padding: EdgeInsets.only(right: 12),
+            child: ProfileIconButton(),
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         child: Padding(

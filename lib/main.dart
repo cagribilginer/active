@@ -5,6 +5,7 @@ import 'package:active/core/config/maps_script_loader.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,6 +13,20 @@ Future<void> main() async {
   await loadAppDotEnv();
   if (kIsWeb) {
     await loadGoogleMapsJavaScriptIfConfigured();
+  }
+
+  final supabaseUrl = resolveSupabaseUrl();
+  final supabaseAnonKey = resolveSupabaseAnonKey();
+  if (supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty) {
+    await Supabase.initialize(
+      url: supabaseUrl,
+      anonKey: supabaseAnonKey,
+    );
+  } else {
+    debugPrint(
+      '[Supabase] Missing SUPABASE_URL or SUPABASE_ANON_KEY. '
+      'Profile auth/cloud sync will be unavailable until configured.',
+    );
   }
 
   /// Initialize all services and dependencies
