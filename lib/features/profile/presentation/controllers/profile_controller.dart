@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -84,7 +83,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     } catch (error) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: error.toString(),
+        errorMessage: _friendlyErrorMessage(error),
       );
     }
   }
@@ -116,7 +115,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     } catch (error) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: error.toString(),
+        errorMessage: _friendlyErrorMessage(error),
       );
     }
   }
@@ -135,7 +134,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,
-        errorMessage: error.toString(),
+        errorMessage: _friendlyErrorMessage(error),
       );
       rethrow;
     } finally {
@@ -157,7 +156,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,
-        errorMessage: error.toString(),
+        errorMessage: _friendlyErrorMessage(error),
       );
       rethrow;
     } finally {
@@ -208,6 +207,47 @@ class ProfileController extends StateNotifier<ProfileState> {
     } catch (error) {
       state = state.copyWith(errorMessage: error.toString());
     }
+  }
+
+  String _friendlyErrorMessage(Object error) {
+    final message = error.toString().toLowerCase();
+
+    if (message.contains('invalid login credentials')) {
+      return 'Invalid email or password.';
+    }
+
+    if (message.contains('email not confirmed')) {
+      return 'Your email is not verified.';
+    }
+
+    if (message.contains('user already registered')) {
+      return 'An account with this email already exists.';
+    }
+
+    if (message.contains('password should be at least')) {
+      return 'Password is too short.';
+    }
+
+    if (message.contains('network') ||
+        message.contains('socket') ||
+        message.contains('failed host lookup')) {
+      return 'Please check your internet connection.';
+    }
+
+    if (message.contains('storage')) {
+      return 'Failed to upload image. Please try again.';
+    }
+
+    if (message.contains('row-level security') ||
+        message.contains('violates row-level security')) {
+      return 'Permission denied. Please log in again.';
+    }
+
+    if (message.contains('timeout')) {
+      return 'Request timed out. Please try again.';
+    }
+
+    return 'Something went wrong. Please try again.';
   }
 
   void updateProfileImage(String url) {
