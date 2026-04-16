@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'package:active/features/profile/data/services/profile_local_storage_service.dart';
 import 'package:active/features/profile/data/services/profile_supabase_service.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 
@@ -48,15 +47,12 @@ class ProfileState {
 }
 
 class ProfileController extends StateNotifier<ProfileState> {
-  ProfileController(
-    this.localStorageService,
-    this.supabaseService,
-  ) : super(ProfileState.initial()) {
+  ProfileController(this.supabaseService)
+      : super(ProfileState.initial()) {
     _bootstrap();
     _observeAuthState();
   }
 
-  final ProfileLocalStorageService localStorageService;
   final ProfileSupabaseService supabaseService;
   final ImagePicker _imagePicker = ImagePicker();
 
@@ -64,39 +60,29 @@ class ProfileController extends StateNotifier<ProfileState> {
   StreamSubscription<Session?>? _authSubscription;
   Session? _currentSession;
 
+  // ✅ only remote
   Future<void> _bootstrap() async {
     try {
-      final localProfile = await localStorageService.loadProfile();
       final session = supabaseService.currentSession;
       _currentSession = session;
 
       if (session == null) {
         state = state.copyWith(
-          profile: localProfile ?? state.profile,
+          profile: UserProfile.empty(),
           isLoading: false,
-          clearError: true,
         );
         return;
       }
 
-      final remoteProfile = await supabaseService.fetchProfile(session.user.id);
-      final merged = mergeProfiles(
-        localProfile: localProfile,
-        remoteProfile: remoteProfile,
-      );
+      final remoteProfile =
+          await supabaseService.fetchProfile(session.user.id);
 
       state = state.copyWith(
-        profile: merged,
+        profile: remoteProfile ?? UserProfile.empty(),
         isLoading: false,
-        clearError: true,
       );
-
-      await saveLocal(merged);
-      await syncToSupabase(merged);
     } catch (error) {
-      debugPrint('[ProfileController] bootstrap failed: $error');
       state = state.copyWith(
-        profile: state.profile,
         isLoading: false,
         errorMessage: error.toString(),
       );
@@ -104,55 +90,29 @@ class ProfileController extends StateNotifier<ProfileState> {
   }
 
   void _observeAuthState() {
-    _authSubscription = supabaseService.authStateChanges().listen((session) {
-      if (session?.user.id == _currentSession?.user.id) {
-        return;
-      }
-
+    _authSubscription =
+        supabaseService.authStateChanges().listen((session) {
       _currentSession = session;
+
       if (session == null) {
-        unawaited(_restoreLocalProfile());
+        state = state.copyWith(profile: UserProfile.empty());
       } else {
-        unawaited(_syncOnLogin(session.user.id));
+        _syncOnLogin(session.user.id);
       }
     });
   }
 
-  Future<void> _restoreLocalProfile() async {
-    try {
-      final localProfile = await localStorageService.loadProfile();
-      state = state.copyWith(
-        profile: localProfile ?? state.profile,
-        isLoading: false,
-        clearError: true,
-      );
-    } catch (error) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: error.toString(),
-      );
-    }
-  }
-
   Future<void> _syncOnLogin(String userId) async {
     try {
-      state = state.copyWith(isLoading: true, clearError: true);
+      state = state.copyWith(isLoading: true);
 
-      final localProfile = await localStorageService.loadProfile();
-      final remoteProfile = await supabaseService.fetchProfile(userId);
-      final merged = mergeProfiles(
-        localProfile: localProfile,
-        remoteProfile: remoteProfile,
-      );
+      final remoteProfile =
+          await supabaseService.fetchProfile(userId);
 
       state = state.copyWith(
-        profile: merged,
+        profile: remoteProfile ?? UserProfile.empty(),
         isLoading: false,
-        clearError: true,
       );
-
-      await saveLocal(merged);
-      await syncToSupabase(merged);
     } catch (error) {
       state = state.copyWith(
         isLoading: false,
@@ -161,10 +121,17 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
-  Future<void> signIn({required String email, required String password}) async {
+  Future<void> signIn({
+    required String email,
+    required String password,
+  }) async {
     state = state.copyWith(isAuthenticating: true, clearError: true);
+
     try {
-      await supabaseService.signIn(email: email, password: password);
+      await supabaseService.signIn(
+        email: email,
+        password: password,
+      );
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,
@@ -176,10 +143,17 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
-  Future<void> signUp({required String email, required String password}) async {
+  Future<void> signUp({
+    required String email,
+    required String password,
+  }) async {
     state = state.copyWith(isAuthenticating: true, clearError: true);
+
     try {
-      await supabaseService.signUp(email: email, password: password);
+      await supabaseService.signUp(
+        email: email,
+        password: password,
+      );
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,
@@ -194,23 +168,27 @@ class ProfileController extends StateNotifier<ProfileState> {
   Future<void> signOut() async {
     try {
       await supabaseService.signOut();
-      await _restoreLocalProfile();
+
+      state = state.copyWith(
+        profile: UserProfile.empty(),
+      );
     } catch (error) {
       state = state.copyWith(errorMessage: error.toString());
       rethrow;
     }
   }
 
-  void updateProfileImage(String url) {
-    final trimmed = url.trim();
-    if (trimmed.isEmpty) return;
-
-    updateProfile(
-      (current) => current.copyWith(profileImageUrl: trimmed),
-    );
-  }
-
+  // ✅ photo only if logged in
   Future<void> pickAndUploadProfileImage() async {
+    final session = _currentSession ?? supabaseService.currentSession;
+
+    if (session == null) {
+      state = state.copyWith(
+        errorMessage: 'Foto eklemek için giriş yapmalısın',
+      );
+      return;
+    }
+
     final selected = await _imagePicker.pickImage(
       source: ImageSource.gallery,
       imageQuality: 80,
@@ -218,14 +196,10 @@ class ProfileController extends StateNotifier<ProfileState> {
     if (selected == null) return;
 
     try {
-      final session = _currentSession ?? supabaseService.currentSession;
-      if (session == null || !supabaseService.isConfigured) {
-        updateProfileImage(selected.path);
-        return;
-      }
-
       final bytes = await selected.readAsBytes();
-      final uploadedUrl = await supabaseService.uploadProfileImage(
+
+      final uploadedUrl =
+          await supabaseService.uploadProfileImage(
         userId: session.user.id,
         bytes: bytes,
       );
@@ -236,28 +210,27 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
-  void updateProfile(UserProfile Function(UserProfile current) transform) {
-    final updatedProfile = transform(state.profile).copyWith(
+  void updateProfileImage(String url) {
+    if (url.trim().isEmpty) return;
+
+    updateProfile(
+      (current) => current.copyWith(profileImageUrl: url),
+    );
+  }
+
+  void updateProfile(
+      UserProfile Function(UserProfile current) transform) {
+    final updated = transform(state.profile).copyWith(
       updatedAt: DateTime.now().toUtc(),
     );
 
-    state = state.copyWith(
-      profile: updatedProfile,
-      clearError: true,
-    );
+    state = state.copyWith(profile: updated);
     _schedulePersist();
-  }
-
-  Future<void> saveLocal(UserProfile profile) async {
-    await localStorageService.saveProfile(profile);
   }
 
   Future<void> syncToSupabase(UserProfile profile) async {
     final session = _currentSession ?? supabaseService.currentSession;
     if (session == null) return;
-
-    debugPrint('SESSION USER ID: ${session.user.id}');
-    debugPrint('PROFILE SAVE START');
 
     await supabaseService.upsertProfile(
       userId: session.user.id,
@@ -265,28 +238,10 @@ class ProfileController extends StateNotifier<ProfileState> {
     );
   }
 
-  UserProfile mergeProfiles({
-    required UserProfile? localProfile,
-    required UserProfile? remoteProfile,
-  }) {
-    if (localProfile == null && remoteProfile == null) {
-      return UserProfile.empty();
-    }
-    if (localProfile == null) return remoteProfile!;
-    if (remoteProfile == null) return localProfile;
-
-    if (localProfile.updatedAt.isAfter(remoteProfile.updatedAt)) {
-      return localProfile;
-    }
-
-    return remoteProfile;
-  }
-
   void _schedulePersist() {
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 650), () async {
+    _debounceTimer = Timer(const Duration(milliseconds: 500), () async {
       try {
-        await saveLocal(state.profile);
         await syncToSupabase(state.profile);
       } catch (error) {
         state = state.copyWith(errorMessage: error.toString());

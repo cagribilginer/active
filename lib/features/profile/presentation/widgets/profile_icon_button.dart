@@ -13,11 +13,14 @@ class ProfileIconButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sessionAsync = ref.watch(authStateProvider);
+    final profile = ref.watch(profileProvider);
 
     return sessionAsync.when(
       data: (session) {
         final isLoggedIn = session != null;
         final initials = _initialsFromSession(session);
+        final imageUrl = profile.profileImageUrl?.trim() ?? '';
+        final hasImage = imageUrl.isNotEmpty;
 
         return InkResponse(
           onTap: () => Navigator.pushNamed(context, Routes.userProfile),
@@ -27,19 +30,22 @@ class ProfileIconButton extends ConsumerWidget {
             backgroundColor: isLoggedIn
                 ? Theme.of(context).colorScheme.primaryContainer
                 : Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: isLoggedIn
-                ? Text(
-                    initials,
-                    style: TextStyle(
-                      fontSize: size * 0.35,
-                      fontWeight: FontWeight.w700,
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
-                  )
-                : Icon(
-                    Icons.person_outline_rounded,
-                    size: size * 0.55,
-                  ),
+            backgroundImage: hasImage ? NetworkImage(imageUrl) : null,
+            child: hasImage
+                ? null
+                : isLoggedIn
+                    ? Text(
+                        initials,
+                        style: TextStyle(
+                          fontSize: size * 0.35,
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onPrimaryContainer,
+                        ),
+                      )
+                    : Icon(
+                        Icons.person_outline_rounded,
+                        size: size * 0.55,
+                      ),
           ),
         );
       },

@@ -13,7 +13,7 @@ import 'package:active/features/profile/presentation/widgets/radio_group_selecto
 import 'package:active/features/profile/presentation/widgets/section_card.dart';
 import 'package:active/features/profile/presentation/widgets/text_input_field.dart';
 import 'package:active/features/profile/presentation/widgets/toggle_switch.dart';
-
+import 'package:supabase_flutter/supabase_flutter.dart';
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
@@ -22,7 +22,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
-  static const List<String> _genderOptions = [
+  final List<String> _genderOptions = [
     'Female',
     'Male',
     'Non-binary',
@@ -531,10 +531,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       children: [
         _buildAuthCard(profileState),
         const SizedBox(height: 16),
-        SectionCard(
+        const SectionCard(
           title: 'Why sign in?',
           subtitle: 'Your profile is the personalization layer for A.C.T.I.V.E.',
-          child: const Text(
+          child: Text(
             'Sign in to sync your profile to Supabase and restore it across devices.\n\nWhen you stay signed out, A.C.T.I.V.E. keeps your profile locally on this device.',
           ),
         ),
@@ -614,6 +614,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               email: email,
                               password: password,
                             );
+
+                            await controller.signOut();
+
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Account created 🎉 You can now sign in.',
+                                  ),
+                                ),
+                              );
+
+                              setState(() {
+                                _isSignUp = false;
+                              });
+
+                              _passwordController.clear();
+                              _confirmPasswordController.clear();
+                            }
                           } else {
                             await controller.signIn(
                               email: email,
@@ -624,7 +643,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           // Error already surfaced through provider state.
                         }
                       },
-                child: Text(_isSignUp ? 'Create account' : 'Sign in'),
+                child: Text(
+                  profileState.isAuthenticating
+                      ? 'Please wait...'
+                      : _isSignUp
+                          ? 'Create account'
+                          : 'Sign in',
+                ),
               ),
             ),
             const SizedBox(height: 8),
