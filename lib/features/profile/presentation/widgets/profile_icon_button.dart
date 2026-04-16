@@ -22,30 +22,33 @@ class ProfileIconButton extends ConsumerWidget {
         final imageUrl = profile.profileImageUrl?.trim() ?? '';
         final hasImage = imageUrl.isNotEmpty;
 
+        if (!isLoggedIn) {
+          return FloatingActionButton.small(
+            heroTag: null,
+            onPressed: () => Navigator.pushNamed(context, Routes.userProfile),
+            backgroundColor: Theme.of(context).colorScheme.secondary,
+            foregroundColor: Colors.white,
+            child: const Icon(Icons.person_outline_rounded),
+          );
+        }
+
         return InkResponse(
           onTap: () => Navigator.pushNamed(context, Routes.userProfile),
           radius: size,
           child: CircleAvatar(
             radius: size / 2,
-            backgroundColor: isLoggedIn
-                ? Theme.of(context).colorScheme.primaryContainer
-                : Theme.of(context).colorScheme.surfaceContainerHighest,
+            backgroundColor: Theme.of(context).colorScheme.primaryContainer,
             backgroundImage: hasImage ? NetworkImage(imageUrl) : null,
             child: hasImage
                 ? null
-                : isLoggedIn
-                    ? Text(
-                        initials,
-                        style: TextStyle(
-                          fontSize: size * 0.35,
-                          fontWeight: FontWeight.w700,
-                          color: Theme.of(context).colorScheme.onPrimaryContainer,
-                        ),
-                      )
-                    : Icon(
-                        Icons.person_outline_rounded,
-                        size: size * 0.55,
-                      ),
+                : Text(
+                    initials,
+                    style: TextStyle(
+                      fontSize: size * 0.35,
+                      fontWeight: FontWeight.w700,
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    ),
+                  ),
           ),
         );
       },
@@ -57,9 +60,12 @@ class ProfileIconButton extends ConsumerWidget {
       error: (_, __) => InkResponse(
         onTap: () => Navigator.pushNamed(context, Routes.userProfile),
         radius: size,
-        child: CircleAvatar(
-          radius: size / 2,
-          child: Icon(Icons.person_outline_rounded, size: size * 0.55),
+        child: FloatingActionButton.small(
+          heroTag: null,
+          onPressed: () => Navigator.pushNamed(context, Routes.userProfile),
+          backgroundColor: Theme.of(context).colorScheme.secondary,
+          foregroundColor: Colors.white,
+          child: const Icon(Icons.person_outline_rounded),
         ),
       ),
     );
