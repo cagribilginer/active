@@ -37,6 +37,10 @@ dependencies:
   # Environment & Config
   flutter_dotenv: ^5.1.0
 
+  # Local persistence (POI cache)
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+
   # Utilities
   equatable: ^2.0.5
   dartz: ^0.10.1

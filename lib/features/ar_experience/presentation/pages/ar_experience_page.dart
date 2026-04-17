@@ -8,6 +8,8 @@ import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
@@ -100,6 +102,16 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   void _onBeaconTapped(String nodeId) {
     if (!mounted) return;
+
+    // Real-world path — node name == Google Place ID.
+    final realPoi = _arSessionService.activePoiById(nodeId);
+    if (realPoi != null) {
+      ref.read(geospatialProvider.notifier).markNodeTapped(realPoi.placeId);
+      _showRealPoiDetail(realPoi);
+      return;
+    }
+
+    // Home-test fallback — node name matches a mock POI id.
     final pois = fetchMockPOIs();
     final tapped = {for (final p in pois) p.id: p}[nodeId];
     if (tapped == null) return;
@@ -205,6 +217,18 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (_) => _PoiDetailSheet(anchor: anchor, poiData: poiData),
+    );
+  }
+
+  /// Bottom-sheet for a real-world Place: hydrates from in-memory [ArPoi]
+  /// straight away, then enriches with [PlaceDetailsService] (which itself
+  /// is session-cached, so repeated taps stay free).
+  void _showRealPoiDetail(ArPoi poi) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _RealPoiDetailSheet(poi: poi),
     );
   }
 
@@ -1268,4 +1292,177 @@ class _InfoRow extends StatelessWidget {
       ],
     ),
   );
+}
+
+// ── Real-world POI bottom sheet ────────────────────────────────────────────
+
+/// Renders the rich Places card (rating, status, type, crowd, price level).
+/// Seeds from the in-memory [ArPoi] so the user sees content immediately,
+/// then asynchronously enriches with [PlaceDetailsService] for fields that
+/// Nearby Search doesn't return (e.g. weekday opening hours, price level).
+class _RealPoiDetailSheet extends StatefulWidget {
+  const _RealPoiDetailSheet({required this.poi});
+  final ArPoi poi;
+
+  @override
+  State<_RealPoiDetailSheet> createState() => _RealPoiDetailSheetState();
+}
+
+class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
+  PlaceDetails? _details;
+  bool _enriching = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _details = _seedFromArPoi(widget.poi);
+    _enrich();
+  }
+
+  PlaceDetails _seedFromArPoi(ArPoi p) => PlaceDetails(
+        name: p.name,
+        rating: p.rating,
+        userRatingsTotal: p.userRatingsTotal,
+        types: p.types,
+        isOpen: p.openNow,
+        placeId: p.placeId,
+        priceLevel: p.priceLevel,
+        crowdLevel: p.estimatedCrowdLevel,
+      );
+
+  Future<void> _enrich() async {
+    try {
+      final fresh = await PlaceDetailsService.fetch(
+        query: widget.poi.name,
+        lat: widget.poi.lat,
+        lng: widget.poi.lng,
+      );
+      if (!mounted) return;
+      setState(() {
+        // Keep the locally-derived crowd estimate; let the API fill the rest.
+        _details = fresh.copyWith(
+          crowdLevel: _details?.crowdLevel,
+        );
+        _enriching = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _enriching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _details ?? _seedFromArPoi(widget.poi);
+    final priceLabel = d.priceLevel == null
+        ? null
+        : (d.priceLevel! <= 0 ? 'Free' : '\$' * d.priceLevel!.clamp(1, 4));
+    final categoryLabel = d.types.isEmpty
+        ? '—'
+        : d.categoryLabel;
+    final openLabel = d.isOpen == null
+        ? '—'
+        : (d.isOpen! ? 'Open' : 'Closed');
+    final ratingLabel = d.rating == null
+        ? '—'
+        : '${d.rating!.toStringAsFixed(1)}'
+            '${d.userRatingsTotal == null ? '' : ' (${d.userRatingsTotal})'}';
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 28,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Colors.blue.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.place, color: Colors.blue, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  d.name,
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (_enriching)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _InfoRow(label: 'Status',   value: openLabel),
+          _InfoRow(label: 'Rating',   value: ratingLabel),
+          _InfoRow(label: 'Category', value: categoryLabel),
+          _InfoRow(
+            label: 'Crowd',
+            value: d.crowdLevel ?? '—',
+          ),
+          if (priceLabel != null) _InfoRow(label: 'Price', value: priceLabel),
+          if (widget.poi.distanceKm != null)
+            _InfoRow(
+              label: 'Distance',
+              value: '${(widget.poi.distanceKm! * 1000).toStringAsFixed(0)} m',
+            ),
+          if (d.openingWeekdayText.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(),
+            const SizedBox(height: 8),
+            const Text(
+              'Hours',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Colors.grey,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 4),
+            for (final line in d.openingWeekdayText)
+              Text(
+                line,
+                style: const TextStyle(fontSize: 13, color: Colors.black87),
+              ),
+          ],
+          const SizedBox(height: 12),
+          Text(
+            'Place ID: ${widget.poi.placeId}',
+            style: const TextStyle(color: Colors.grey, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
 }

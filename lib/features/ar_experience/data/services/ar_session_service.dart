@@ -21,7 +21,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:active/core/constants/ar_constants.dart';
+import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 
 // ── Geospatial confidence ──────────────────────────────────────────────────────
@@ -97,13 +99,20 @@ class ArAnchorInfo {
 // ── Service ────────────────────────────────────────────────────────────────────
 
 class ArSessionService {
-  // ── Target POI ──────────────────────────────────────────────────────────────
+  // ── Target POI (home-test fallback) ─────────────────────────────────────────
   static const double _kMutluLat = 41.08467562554491;
   static const double _kMutluLng = 29.00239606279868;
   static const String _kMutluId = 'poi_mutlu_mini_market';
 
   // ── Controller (injected when UiKitView is ready) ────────────────────────────
   ARGeospatialController? _controller;
+
+  // ── Real-world POIs placed in the current session, keyed by Place ID. ──────
+  // Populated when [_placeBeacon] runs in real-world mode and consumed by the
+  // tap handler so the UI can show the correct POI for each tapped sphere.
+  final Map<String, ArPoi> _activePois = {};
+  Map<String, ArPoi> get activePois => Map.unmodifiable(_activePois);
+  ArPoi? activePoiById(String placeId) => _activePois[placeId];
 
   // ── Session state ────────────────────────────────────────────────────────────
   bool _isInitialized = false;
@@ -208,6 +217,10 @@ class ArSessionService {
     _controller = controller;
     _isInitialized = true;
     _trackingState = 'normal';
+    _beaconPlaced = false;
+    _placingBeacon = false;
+    _placementHAcc = double.infinity;
+    _activePois.clear();
 
     // Listen for native VPS pre-session check results.
     _vpsStatusSub?.cancel();
@@ -411,51 +424,24 @@ class ArSessionService {
 
   // ── Beacon placement ──────────────────────────────────────────────────────────
 
-  /// Places an ARGeoAnchor at Mutlu Market.  The native ARSCNViewDelegate
-  /// renders a billboard sphere automatically when the anchor is added.
+  /// Places one or more billboard anchors and lets the native scene render
+  /// them.  Branches on [kHomeTestMode]:
   ///
-  /// No GLB loading, no scale management — all handled in ARPlatformView.swift.
+  ///   • home-test → single ARGeoAnchor at the Mutlu Market mock coordinate
+  ///     (kept for offline development).
+  ///   • production → up to [NearbyPoiService.maxPois] real terrain anchors
+  ///     resolved through Google Places + ARCore Geospatial.
   Future<void> _placeBeacon() async {
     if (_beaconPlaced || _placingBeacon || !isReadyForNodePlacement) return;
     if (_deviceLat == null || _deviceLng == null) return;
     if (_controller == null) return;
 
-    // 500 m distance guard — skip POIs in other cities.
-    final distance = haversineDistance(
-      _deviceLat!,
-      _deviceLng!,
-      _kMutluLat,
-      _kMutluLng,
-    );
-    if (!kHomeTestMode && distance > 500.0) {
-      debugPrint(
-        '[AR] Beacon skipped — '
-        '${distance.toStringAsFixed(0)} m from target (> 500 m radius)',
-      );
-      return;
-    }
-
     _placingBeacon = true;
     try {
-      // terrain-relative mode: omit altitude so ARKit resolves ground elevation.
-      final result = await _controller!.placeAnchor(
-        latitude: _kMutluLat,
-        longitude: _kMutluLng,
-        altitude: null, // terrain-relative
-      );
-
-      _beaconPlaced = true;
-      _placementHAcc = _horizontalAccuracy;
-      debugPrint(
-        '[AR] ✅ Beacon placed  '
-        'dist=${distance.toStringAsFixed(1)} m  '
-        'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m  '
-        'anchor=${result.anchorId}',
-      );
-
-      _emitAnchorUpdate();
-      if (!_firstAnchorController.isClosed) {
-        _firstAnchorController.add(_kMutluId);
+      if (kHomeTestMode) {
+        await _placeMockBeacon();
+      } else {
+        await _placeRealWorldBeacons();
       }
     } catch (e) {
       debugPrint('[AR] _placeBeacon error: $e');
@@ -464,14 +450,114 @@ class ArSessionService {
     }
   }
 
+  /// Mock path: drops a single ARGeoAnchor at the Mutlu Market coordinate so
+  /// the home-test scenario keeps working without any Places traffic.
+  Future<void> _placeMockBeacon() async {
+    final distance = haversineDistance(
+      _deviceLat!,
+      _deviceLng!,
+      _kMutluLat,
+      _kMutluLng,
+    );
+
+    final result = await _controller!.placeAnchor(
+      latitude: _kMutluLat,
+      longitude: _kMutluLng,
+      altitude: null, // terrain-relative
+    );
+
+    _beaconPlaced = true;
+    _placementHAcc = _horizontalAccuracy;
+    debugPrint(
+      '[AR] ✅ Mock beacon placed  '
+      'dist=${distance.toStringAsFixed(1)} m  '
+      'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m  '
+      'anchor=${result.anchorId}',
+    );
+
+    _emitAnchorUpdate();
+    if (!_firstAnchorController.isClosed) {
+      _firstAnchorController.add(_kMutluId);
+    }
+  }
+
+  /// Real-world path: queries [NearbyPoiService] for live POIs around the
+  /// device, then asks the native bridge to resolve a terrain anchor for each.
+  ///
+  /// Each POI's `placeId` doubles as the SCNNode name on the native side, so
+  /// the tap handler receives the real Place ID without any extra plumbing.
+  Future<void> _placeRealWorldBeacons() async {
+    if (!getIt.isRegistered<NearbyPoiService>()) {
+      debugPrint('[AR] _placeRealWorldBeacons: NearbyPoiService missing — skipping');
+      return;
+    }
+
+    final List<ArPoi> pois;
+    try {
+      pois = await getIt<NearbyPoiService>().fetchAround(
+        lat: _deviceLat!,
+        lng: _deviceLng!,
+      );
+    } catch (e) {
+      debugPrint('[AR] NearbyPoiService.fetchAround failed: $e');
+      return;
+    }
+
+    if (pois.isEmpty) {
+      debugPrint('[AR] _placeRealWorldBeacons: 0 POIs nearby');
+      return;
+    }
+
+    var placed = 0;
+    String? firstId;
+    for (final poi in pois) {
+      try {
+        final result = await _controller!.placeTerrainAnchor(
+          placeId:  poi.placeId,
+          latitude: poi.lat,
+          longitude: poi.lng,
+        );
+        _activePois[result.anchorId] = poi;
+        firstId ??= result.anchorId;
+        placed++;
+      } catch (e) {
+        debugPrint('[AR] placeTerrainAnchor (${poi.placeId}) failed: $e');
+      }
+    }
+
+    if (placed == 0) {
+      debugPrint('[AR] _placeRealWorldBeacons: all anchor submissions failed');
+      return;
+    }
+
+    _beaconPlaced = true;
+    _placementHAcc = _horizontalAccuracy;
+    debugPrint(
+      '[AR] ✅ Placed $placed/${pois.length} real-world terrain beacons  '
+      'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m',
+    );
+    _emitAnchorUpdate();
+    if (firstId != null && !_firstAnchorController.isClosed) {
+      _firstAnchorController.add(firstId);
+    }
+  }
+
   // ── Anchor update emission ────────────────────────────────────────────────────
 
   void _emitAnchorUpdate() {
     if (_anchorUpdateController.isClosed) return;
+    if (!_beaconPlaced) {
+      _anchorUpdateController.add(const []);
+      return;
+    }
+    if (_activePois.isNotEmpty) {
+      _anchorUpdateController.add([
+        for (final id in _activePois.keys) ArAnchorInfo(id: id, isActive: true),
+      ]);
+      return;
+    }
     _anchorUpdateController.add(
-      _beaconPlaced
-          ? const [ArAnchorInfo(id: _kMutluId, isActive: true)]
-          : const [],
+      const [ArAnchorInfo(id: _kMutluId, isActive: true)],
     );
   }
 
@@ -499,17 +585,26 @@ class ArSessionService {
       debugPrint('[AR] clearAnchors: session not ready — skipped');
       return;
     }
-    try {
-      await _controller!.removeAnchor(_kMutluId);
-    } catch (e) {
-      // RemoveAnchor may throw if the anchor was never placed natively.
-      debugPrint('[AR] clearAnchors: removeAnchor (non-fatal): $e');
+
+    // Real-world session may have placed many; mock session places one.
+    final ids = _activePois.isNotEmpty
+        ? _activePois.keys.toList(growable: false)
+        : <String>[_kMutluId];
+
+    for (final id in ids) {
+      try {
+        await _controller!.removeAnchor(id);
+      } catch (e) {
+        // RemoveAnchor may throw if the anchor was never placed natively.
+        debugPrint('[AR] clearAnchors: removeAnchor($id) non-fatal: $e');
+      }
     }
+    _activePois.clear();
     _beaconPlaced = false;
     _placingBeacon = false;
     _placementHAcc = double.infinity;
     _emitAnchorUpdate();
-    debugPrint('[AR] clearAnchors: beacon cleared — awaiting re-placement');
+    debugPrint('[AR] clearAnchors: ${ids.length} beacon(s) cleared — awaiting re-placement');
   }
 
   /// Resets all beacon / placement state **without** restarting the native
@@ -550,6 +645,7 @@ class ArSessionService {
     _beaconPlaced = false;
     _placingBeacon = false;
     _placementHAcc = double.infinity;
+    _activePois.clear();
 
     debugPrint('[AR] Session paused');
   }

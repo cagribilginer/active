@@ -37,6 +37,13 @@ class ARPlatformView: NSObject,
   /// Maps Flutter-issued UUID strings to the live ARAnchor in the session.
   private var anchorMap: [String: ARAnchor] = [:]
 
+  /// Maps Place IDs to the live GARAnchor returned by ARCore terrain
+  /// resolution.  Terrain anchors don't go through ARSCNViewDelegate, so we
+  /// also keep a parallel map of the SceneKit nodes whose simdTransform we
+  /// update each frame from `garFrame.anchors`.
+  private var terrainAnchorMap:   [String: GARAnchor] = [:]
+  private var terrainAnchorNodes: [String: SCNNode]   = [:]
+
   // MARK: - Channel
 
   private var methodChannel: FlutterMethodChannel?
@@ -142,11 +149,8 @@ class ARPlatformView: NSObject,
   }
 
   private func setupGARSession() {
-    guard
-      let apiKey = Bundle.main.object(forInfoDictionaryKey: "ARCoreAPIKey") as? String,
-      !apiKey.isEmpty
-    else {
-      print("[ARPlatformView] ❌ ARCoreAPIKey missing from Info.plist — GARSession not started")
+    guard let apiKey = IOSDotEnv.arGeospatialApiKey else {
+      print("[ARPlatformView] ❌ AR_GEOSPATIAL_API_KEY missing from bundled .env — GARSession not started")
       return
     }
 
@@ -187,6 +191,7 @@ class ARPlatformView: NSObject,
     switch call.method {
     case "initSession":             initSession(call: call, result: result)
     case "placeAnchor":             placeAnchor(call: call, result: result)
+    case "placeTerrainAnchor":      placeTerrainAnchor(call: call, result: result)
     case "removeAnchor":            removeAnchor(call: call, result: result)
     case "getGeospatialAccuracy":   getGeospatialAccuracy(result: result)
     case "checkVpsAvailability":    checkVpsAvailability(result: result)
@@ -204,6 +209,8 @@ class ARPlatformView: NSObject,
 
     // Ensure any previous run is fully stopped before re-starting.
     teardownSession()
+    // `teardownSession` clears `garSession`; recreate it before ARKit runs again.
+    setupGARSession()
 
     let config: ARConfiguration
 
@@ -406,20 +413,121 @@ class ARPlatformView: NSObject,
     result(["anchorId": anchorId])
   }
 
+  // MARK: - placeTerrainAnchor
+
+  /// Places a billboard sphere at the given WGS-84 coordinate using ARCore's
+  /// terrain-relative anchor API (`GARSession.createAnchorOnTerrain`).
+  ///
+  /// Unlike [placeAnchor] (ARKit's `ARGeoAnchor`, limited to Apple's metro
+  /// location-anchor coverage), this works globally wherever the Google
+  /// Geospatial API is available.
+  ///
+  /// The billboard is created immediately (hidden) and named `placeId`, so the
+  /// existing tap handler forwards the real Place ID back to Flutter without
+  /// any extra plumbing.  Each frame, the frame-feed timer copies the resolved
+  /// `GARAnchor.transform` onto the node and reveals it once tracking is live.
+  private func placeTerrainAnchor(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard
+      let args    = call.arguments as? [String: Any],
+      let placeId = args["placeId"]  as? String,
+      let lat     = args["latitude"]  as? Double,
+      let lng     = args["longitude"] as? Double
+    else {
+      result(FlutterError(code: "BAD_ARGS",
+                          message: "placeId, latitude and longitude are required",
+                          details: nil))
+      return
+    }
+
+    let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 1.5
+
+    guard let garSess = garSession else {
+      result(FlutterError(code: "GAR_NOT_READY",
+                          message: "GARSession is not initialised",
+                          details: nil))
+      return
+    }
+
+    // Pre-spawn the billboard node so we have something to update each frame
+    // once the terrain resolution completes.  Hidden until first tracking pose.
+    let node      = makeBillboardNode()
+    node.name     = placeId
+    node.isHidden = true
+    arSCNView.scene.rootNode.addChildNode(node)
+    terrainAnchorNodes[placeId] = node
+
+    let coord  = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    let identityRot = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+
+    do {
+      _ = try garSess.createAnchorOnTerrain(
+        coordinate: coord,
+        altitudeAboveTerrain: altitudeAboveTerrain,
+        eastUpSouthQAnchor: identityRot,
+        completionHandler: { [weak self] anchor, terrainState in
+          guard let self else { return }
+          DispatchQueue.main.async {
+            if let anchor = anchor, terrainState == .success {
+              self.terrainAnchorMap[placeId] = anchor
+              print("[ARPlatformView] ✅ placeTerrainAnchor placeId=\(placeId) resolved (state=\(terrainState.rawValue))")
+            } else {
+              // Resolution failed — drop the placeholder node.
+              self.terrainAnchorNodes
+                .removeValue(forKey: placeId)?
+                .removeFromParentNode()
+              print("[ARPlatformView] ❌ placeTerrainAnchor placeId=\(placeId) failed (state=\(terrainState.rawValue))")
+            }
+          }
+        }
+      )
+      print("[ARPlatformView] placeTerrainAnchor placeId=\(placeId) lat=\(lat) lng=\(lng) altAbove=\(altitudeAboveTerrain) submitted")
+      result(["anchorId": placeId])
+    } catch {
+      // Roll back the placeholder node if submission throws.
+      terrainAnchorNodes.removeValue(forKey: placeId)?.removeFromParentNode()
+      print("[ARPlatformView] ❌ placeTerrainAnchor submit failed: \(error.localizedDescription)")
+      result(FlutterError(code: "TERRAIN_ANCHOR_FAILED",
+                          message: error.localizedDescription,
+                          details: nil))
+    }
+  }
+
   // MARK: - removeAnchor
 
   private func removeAnchor(call: FlutterMethodCall, result: FlutterResult) {
     guard
       let args     = call.arguments as? [String: Any],
-      let anchorId = args["anchorId"] as? String,
-      let anchor   = anchorMap.removeValue(forKey: anchorId)
+      let anchorId = args["anchorId"] as? String
     else {
-      result(FlutterError(code: "NOT_FOUND", message: "Anchor not found", details: nil))
+      result(FlutterError(code: "BAD_ARGS", message: "anchorId is required", details: nil))
       return
     }
-    arSCNView.session.remove(anchor: anchor)
-    print("[ARPlatformView] Removed anchor id=\(anchorId)")
-    result(nil)
+
+    // Terrain anchor path — owned by GARSession + a manually-placed SCNNode.
+    if let garAnchor = terrainAnchorMap.removeValue(forKey: anchorId) {
+      garSession?.remove(garAnchor)
+      terrainAnchorNodes.removeValue(forKey: anchorId)?.removeFromParentNode()
+      print("[ARPlatformView] Removed terrain anchor id=\(anchorId)")
+      result(nil)
+      return
+    }
+    // Terrain node may also exist alone if resolution is still pending.
+    if let pendingNode = terrainAnchorNodes.removeValue(forKey: anchorId) {
+      pendingNode.removeFromParentNode()
+      print("[ARPlatformView] Removed pending terrain node id=\(anchorId)")
+      result(nil)
+      return
+    }
+
+    // ARKit ARGeoAnchor path.
+    if let anchor = anchorMap.removeValue(forKey: anchorId) {
+      arSCNView.session.remove(anchor: anchor)
+      print("[ARPlatformView] Removed anchor id=\(anchorId)")
+      result(nil)
+      return
+    }
+
+    result(FlutterError(code: "NOT_FOUND", message: "Anchor not found", details: nil))
   }
 
   // MARK: - checkVpsAvailability
@@ -496,11 +604,12 @@ class ARPlatformView: NSObject,
         let frame   = self.arSCNView.session.currentFrame
       else { return }
       do {
-        try garSess.update(frame)
+        let garFrame = try garSess.update(frame)
         self.frameCount += 1
         if self.frameCount == 1 || self.frameCount % 100 == 0 {
           print("[ARPlatformView] GARSession frame #\(self.frameCount) delivered")
         }
+        self.refreshTerrainAnchorNodes(using: garFrame)
       } catch {
         if self.frameCount < 5 {
           print("[ARPlatformView] GARSession.update (non-fatal): \(error.localizedDescription)")
@@ -508,6 +617,33 @@ class ARPlatformView: NSObject,
       }
     }
     print("[ARPlatformView] Frame-feed timer started at 10 Hz")
+  }
+
+  /// Walks `garFrame.anchors`, finds each tracked terrain anchor we placed,
+  /// and copies its transform onto the matching SceneKit node.  Hides nodes
+  /// whose anchor is not yet tracking so they don't flicker at the origin.
+  private func refreshTerrainAnchorNodes(using garFrame: GARFrame) {
+    guard !terrainAnchorMap.isEmpty else { return }
+
+    // Build a quick identifier→GARAnchor lookup from the frame snapshot.
+    var byIdentifier: [UUID: GARAnchor] = [:]
+    for anchor in garFrame.anchors {
+      byIdentifier[anchor.identifier] = anchor
+    }
+
+    for (placeId, tracked) in terrainAnchorMap {
+      guard
+        let live = byIdentifier[tracked.identifier],
+        let node = terrainAnchorNodes[placeId]
+      else { continue }
+
+      if live.trackingState == .tracking {
+        node.simdTransform = live.transform
+        node.isHidden = false
+      } else {
+        node.isHidden = true
+      }
+    }
   }
 
   // MARK: - Session teardown
@@ -527,6 +663,13 @@ class ARPlatformView: NSObject,
       }
     }
     anchorMap.removeAll()
+
+    // Drop any in-flight terrain anchors and their billboards.
+    for node in terrainAnchorNodes.values {
+      node.removeFromParentNode()
+    }
+    terrainAnchorMap.removeAll()
+    terrainAnchorNodes.removeAll()
 
     arSCNView.session.pause()
     garSession = nil

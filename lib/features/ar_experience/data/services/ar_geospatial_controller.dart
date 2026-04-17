@@ -134,6 +134,52 @@ class ARGeospatialController {
     return AnchorResult(anchorId: anchorId);
   }
 
+  /// Places a billboard sphere at the given WGS-84 coordinate using ARCore's
+  /// terrain-relative anchor API (`GARSession.createAnchorOnTerrain`).
+  ///
+  /// Unlike [placeAnchor] (which uses ARKit's `ARGeoAnchor`, limited to
+  /// Apple's location-anchor metros), this works globally wherever the
+  /// Google Geospatial API is available.
+  ///
+  /// [placeId] — Google Place ID.  Used as the anchor ID **and** as the
+  ///   SceneKit node name so tap events flow back through
+  ///   [nodeTapStream] with the real Place ID.
+  /// [altitudeAboveTerrain] — vertical offset above the resolved ground
+  ///   elevation (metres).  Defaults to 1.5 m (eye level).
+  ///
+  /// Returns the [placeId] as an [AnchorResult] so the caller can later
+  /// [removeAnchor] it.  The native side resolves terrain asynchronously —
+  /// the billboard may remain hidden for a few frames while Google's
+  /// terrain data is fetched.
+  Future<AnchorResult> placeTerrainAnchor({
+    required String placeId,
+    required double latitude,
+    required double longitude,
+    double altitudeAboveTerrain = 1.5,
+  }) async {
+    final raw = await _channel
+        .invokeMethod<Map<Object?, Object?>>('placeTerrainAnchor', {
+          'placeId': placeId,
+          'latitude': latitude,
+          'longitude': longitude,
+          'altitudeAboveTerrain': altitudeAboveTerrain,
+        });
+
+    final anchorId = raw?['anchorId'] as String?;
+    if (anchorId == null) {
+      throw PlatformException(
+        code: 'NULL_RESULT',
+        message: 'Native placeTerrainAnchor returned no anchorId',
+      );
+    }
+
+    debugPrint(
+      '[ARGeospatialController] placed terrain anchor $anchorId '
+      'lat=$latitude lng=$longitude altAboveTerrain=$altitudeAboveTerrain',
+    );
+    return AnchorResult(anchorId: anchorId);
+  }
+
   // ── Anchor removal ─────────────────────────────────────────────────────────
 
   /// Removes the anchor and its sphere node from the scene.

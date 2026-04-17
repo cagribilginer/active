@@ -6,12 +6,15 @@ import 'package:active/features/voice/data/repositories/gemini_tts_repository_im
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/voice/data/repositories/voice_repository_impl.dart';
 import 'package:active/features/voice/domain/repositories/voice_repository.dart';
 import 'package:http/http.dart' as http;
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
 import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
+import 'package:active/features/places/data/services/places_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
 import 'package:active/features/companion/domain/repositories/companion_repository.dart';
@@ -46,6 +49,9 @@ Future<void> setupServiceLocator() async {
   // Feature Repositories
   _setupArRepository();
   debugPrint('✅ [DI] ArRepository registered');
+
+  await _setupPoiCacheAndNearby();
+  debugPrint('✅ [DI] PoiCache + NearbyPoiService registered');
 
   _setupRoutingService();
   debugPrint('✅ [DI] RoutingService registered');
@@ -105,6 +111,27 @@ void _setupArRepository() {
   );
 
   debugPrint('✅ [DI] ArRepository + Geospatial use cases registered');
+}
+
+/// Register the POI cache + live Places lookup used by the AR layer.
+///
+/// Web builds skip this — Hive is not initialised on web (AR is iOS-only).
+Future<void> _setupPoiCacheAndNearby() async {
+  if (kIsWeb) {
+    debugPrint('[DI] POI cache skipped on web');
+    return;
+  }
+
+  final cache = PoiCache();
+  await cache.init();
+  getIt.registerSingleton<PoiCache>(cache);
+
+  final places = PlacesService(apiKey: resolveRoutesApiKey());
+  getIt.registerSingleton<PlacesService>(places);
+
+  getIt.registerSingleton<NearbyPoiService>(
+    NearbyPoiService(places: places, cache: cache),
+  );
 }
 
 /// Register Navigation routing service.

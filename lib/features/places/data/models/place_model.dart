@@ -7,6 +7,8 @@ class PlaceModel {
     required this.rating,
     required this.userRatingsTotal,
     required this.openNow,
+    this.types = const [],
+    this.priceLevel,
     this.distanceKm,
   });
 
@@ -17,6 +19,12 @@ class PlaceModel {
   final double rating;
   final int userRatingsTotal;
   final bool openNow;
+
+  /// Google Place types — used by AR layer to derive a category label.
+  final List<String> types;
+
+  /// Google "price_level" 0–4, when present.
+  final int? priceLevel;
 
   /// Distance from the user's location, populated after fetching.
   final double? distanceKm;
@@ -29,6 +37,8 @@ class PlaceModel {
         rating: rating,
         userRatingsTotal: userRatingsTotal,
         openNow: openNow,
+        types: types,
+        priceLevel: priceLevel,
         distanceKm: km,
       );
 
@@ -45,6 +55,8 @@ class PlaceModel {
       rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
       userRatingsTotal: (json['user_ratings_total'] as num?)?.toInt() ?? 0,
       openNow: openingHours?['open_now'] as bool? ?? false,
+      types: (json['types'] as List<dynamic>?)?.cast<String>() ?? const [],
+      priceLevel: (json['price_level'] as num?)?.toInt(),
     );
   }
 

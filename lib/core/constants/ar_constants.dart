@@ -63,7 +63,7 @@ const double kMinBeaconScale = 0.1;
 ///   • The native terrain anchor call is skipped (no VPS needed at home).
 ///   • [_placeBeacon] verifies the GPS-offset math gives ≈5.0 m and falls
 ///     back to [Vector3(0, 1.2, -5.0)] if the result is unexpected.
-const bool kHomeTestMode = true; // ← FLIP THIS FOR PRODUCTION
+const bool kHomeTestMode = false; // ← FLIP THIS FOR PRODUCTION
 
 /// Mock device position: exactly 5 m due-south of Mutlu Market.
 ///

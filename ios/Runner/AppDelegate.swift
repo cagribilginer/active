@@ -29,31 +29,23 @@ import UIKit
       print("[AppDelegate] AVAudioSession configuration failed: \(error)")
     }
 
+    // Keys come from `.env` bundled as a Flutter asset (see pubspec.yaml), not xcconfig.
+    IOSDotEnv.loadIfNeeded()
+
     // ── Google Maps — must run BEFORE GeneratedPluginRegistrant ─────────────
     // google_maps_flutter crashes at first use if GMSServices is not primed.
-    if let key = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
-       !key.isEmpty {
+    if let key = IOSDotEnv.googleMapsIosApiKey {
       GMSServices.provideAPIKey(key)
       print("[AppDelegate] ✅ GMSServices initialised (len=\(key.count))")
     } else {
-      print("[AppDelegate] ⚠️ GoogleMapsAPIKey missing from Info.plist — map will not load")
+      print("[AppDelegate] ⚠️ GOOGLE_MAPS_IOS_API_KEY missing from bundled .env — map will not load")
     }
 
-    // ── ARCore Geospatial API key — pre-flight check ──────────────────────
-    // The key is injected via the AR_GEOSPATIAL_API_KEY xcconfig variable into
-    // Info.plist as "ARCoreAPIKey".  If the key is absent or empty the GARSession
-    // will fail silently and Google Cloud usage will stay at 0.
-    // This check fires at launch so problems are visible before any AR screen opens.
-    //
-    // IMPORTANT: The key must be restricted to bundle ID com.ku.activeapp in
-    // Google Cloud Console → Credentials.  Any other restriction (HTTP referrer,
-    // IP address) will make GARSession reject every frame silently.
-    if let arKey = Bundle.main.object(forInfoDictionaryKey: "ARCoreAPIKey") as? String,
-       !arKey.isEmpty {
-      print("[AppDelegate] ✅ ARCoreAPIKey present (len=\(arKey.count)) — GARSession will use com.ku.activeapp restriction")
+    // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
+    if let arKey = IOSDotEnv.arGeospatialApiKey {
+      print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arKey.count)) — GARSession will use com.ku.activeapp restriction")
     } else {
-      print("[AppDelegate] ❌ ARCoreAPIKey missing or empty — GARSession WILL FAIL, Geospatial API usage will stay at 0")
-      print("[AppDelegate]    Check: Configs/Debug.xcconfig and Release.xcconfig contain AR_GEOSPATIAL_API_KEY")
+      print("[AppDelegate] ❌ AR_GEOSPATIAL_API_KEY missing from bundled .env — GARSession will fail")
     }
 
     GeneratedPluginRegistrant.register(with: self)

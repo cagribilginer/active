@@ -64,6 +64,22 @@ String resolveWebMapsApiKey() {
   return fromDefine;
 }
 
+/// iOS Google Maps SDK key (same `GOOGLE_MAPS_IOS_API_KEY` as native `GMSServices`, read from `.env`).
+String resolveGoogleMapsIosApiKey() {
+  final fromDot = _dot('GOOGLE_MAPS_IOS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GOOGLE_MAPS_IOS_API_KEY');
+  return fromDefine;
+}
+
+/// ARCore Geospatial / GARSession API key (`AR_GEOSPATIAL_API_KEY` in `.env`).
+String resolveArGeospatialApiKey() {
+  final fromDot = _dot('AR_GEOSPATIAL_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
+  return fromDefine;
+}
+
 /// Gemini API key for direct LLM calls from the Flutter client.
 /// Read from `.env` `GEMINI_API_KEY` or `--dart-define=GEMINI_API_KEY=...`.
 String resolveGeminiApiKey() {

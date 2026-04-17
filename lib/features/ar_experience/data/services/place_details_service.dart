@@ -19,6 +19,13 @@ class PlaceDetails {
   final bool?   isOpen;
   final String? placeId;
 
+  /// Google "price_level" 0–4, when present.  Rendered as `$$$$`.
+  final int? priceLevel;
+
+  /// Weekly opening-hours strings (one per weekday) returned by the Places
+  /// Details endpoint.  Empty list when not provided by the source.
+  final List<String> openingWeekdayText;
+
   /// Estimated crowd level shown in the bottom info pill ("Low", "Moderate", "High").
   final String? crowdLevel;
 
@@ -32,6 +39,8 @@ class PlaceDetails {
     this.types = const [],
     this.isOpen,
     this.placeId,
+    this.priceLevel,
+    this.openingWeekdayText = const [],
     this.crowdLevel,
     this.recommendedPath,
   });
@@ -70,18 +79,22 @@ class PlaceDetails {
     List<String>? types,
     bool?         isOpen,
     String?       placeId,
+    int?          priceLevel,
+    List<String>? openingWeekdayText,
     String?       crowdLevel,
     String?       recommendedPath,
   }) {
     return PlaceDetails(
-      name             : name             ?? this.name,
-      rating           : rating           ?? this.rating,
-      userRatingsTotal : userRatingsTotal ?? this.userRatingsTotal,
-      types            : types            ?? this.types,
-      isOpen           : isOpen           ?? this.isOpen,
-      placeId          : placeId          ?? this.placeId,
-      crowdLevel       : crowdLevel       ?? this.crowdLevel,
-      recommendedPath  : recommendedPath  ?? this.recommendedPath,
+      name               : name               ?? this.name,
+      rating             : rating             ?? this.rating,
+      userRatingsTotal   : userRatingsTotal   ?? this.userRatingsTotal,
+      types              : types              ?? this.types,
+      isOpen             : isOpen             ?? this.isOpen,
+      placeId            : placeId            ?? this.placeId,
+      priceLevel         : priceLevel         ?? this.priceLevel,
+      openingWeekdayText : openingWeekdayText ?? this.openingWeekdayText,
+      crowdLevel         : crowdLevel         ?? this.crowdLevel,
+      recommendedPath    : recommendedPath    ?? this.recommendedPath,
     );
   }
 
@@ -138,7 +151,7 @@ class PlaceDetailsService {
         {
           'input'       : query,
           'inputtype'   : 'textquery',
-          'fields'      : 'name,rating,user_ratings_total,types,opening_hours,place_id',
+          'fields'      : 'name,rating,user_ratings_total,types,opening_hours,price_level,place_id',
           'locationbias': 'circle:300@$lat,$lng',
           'key'         : apiKey,
         },
@@ -202,13 +215,17 @@ class PlaceDetailsService {
 
   /// Converts a raw candidate / result map into a [PlaceDetails] object.
   static PlaceDetails _parseCandidate(Map<String, dynamic> c, String fallbackName) {
+    final hours = c['opening_hours'] as Map<String, dynamic>?;
     return PlaceDetails(
-      name            : (c['name'] as String?)        ?? fallbackName,
-      rating          : (c['rating'] as num?)?.toDouble(),
-      userRatingsTotal: (c['user_ratings_total'] as int?),
-      types           : (c['types'] as List<dynamic>?)?.cast<String>() ?? [],
-      isOpen          : (c['opening_hours'] as Map<String, dynamic>?)?['open_now'] as bool?,
-      placeId         : c['place_id'] as String?,
+      name              : (c['name'] as String?)        ?? fallbackName,
+      rating            : (c['rating'] as num?)?.toDouble(),
+      userRatingsTotal  : (c['user_ratings_total'] as num?)?.toInt(),
+      types             : (c['types'] as List<dynamic>?)?.cast<String>() ?? const [],
+      isOpen            : hours?['open_now'] as bool?,
+      placeId           : c['place_id'] as String?,
+      priceLevel        : (c['price_level'] as num?)?.toInt(),
+      openingWeekdayText:
+          (hours?['weekday_text'] as List<dynamic>?)?.cast<String>() ?? const [],
     );
   }
 

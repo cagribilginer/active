@@ -96,9 +96,8 @@ import Flutter
     // MARK: – GARSession setup
 
     private func setupGarSession() {
-        guard let apiKey = Bundle.main.object(forInfoDictionaryKey: "ARCoreAPIKey") as? String,
-              !apiKey.isEmpty else {
-            print("[AR_NATIVE_DEBUG] ❌ ARCoreAPIKey missing from Info.plist — Geospatial API will NOT register usage")
+        guard let apiKey = IOSDotEnv.arGeospatialApiKey else {
+            print("[AR_NATIVE_DEBUG] ❌ AR_GEOSPATIAL_API_KEY missing from bundled .env — Geospatial API will NOT register usage")
             currentSessionState = "Failed"
             return
         }
