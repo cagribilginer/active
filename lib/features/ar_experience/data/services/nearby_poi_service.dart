@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:active/features/ar_experience/data/models/cached_poi.dart';
 import 'package:active/features/ar_experience/data/services/poi_cache.dart';
+import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/places/data/models/place_model.dart';
 import 'package:active/features/places/data/services/places_service.dart';
 
@@ -80,7 +81,9 @@ class NearbyPoiService {
   static const String defaultType = 'point_of_interest';
 
   /// Search radius in metres — matches the spec's "walkable AR scene" scope.
-  static const int defaultRadiusMeters = 200;
+  /// Kept intentionally tight so the Places query only returns POIs the AR
+  /// layer could actually render (see [kMaxBeaconRenderMeters]).
+  static const int defaultRadiusMeters = 100;
 
   /// Max billboards per session.  SceneKit handles more, but past ~15 the
   /// tap hit-testing and battery cost start to bite.
@@ -120,7 +123,10 @@ class NearbyPoiService {
     );
     if (cached.isNotEmpty) {
       debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
-      return cached.take(maxPois).map(ArPoi.fromCache).toList();
+      return cached.take(maxPois).map((c) {
+        final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
+        return ArPoi.fromCache(c, distanceKm: km);
+      }).toList();
     }
 
     debugPrint('[NearbyPoiService] cache miss — calling Places Nearby Search');

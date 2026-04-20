@@ -176,12 +176,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     if (!mounted) return;
     // Real-world path: look up from the service's active POI map.
     final realPoi = _arSessionService.activePoiById(anchorId);
-    final displayName = realPoi?.name
-        ?? _activePois
+    final displayName =
+        realPoi?.name ??
+        _activePois
             .where((p) => p.id == anchorId)
             .map((p) => p.name)
-            .firstOrNull
-        ?? 'Beacon';
+            .firstOrNull ??
+        'Beacon';
 
     _anchorBannerTimer?.cancel();
     setState(() => _anchorPlacedBannerName = displayName);
@@ -201,7 +202,9 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     if (realPois.isEmpty) return;
 
     _activePois = realPois.values.map(_arPoiToPoiData).toList();
-    ref.read(geospatialProvider.notifier).setAnchors(
+    ref
+        .read(geospatialProvider.notifier)
+        .setAnchors(
           _activePois
               .map(
                 (poi) => ArAnchorEntity(
@@ -223,13 +226,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   /// Bridges [ArPoi] (from NearbyPoiService) to [PoiData] (for compass overlay).
   static PoiData _arPoiToPoiData(ArPoi p) => PoiData(
-        id: p.placeId,
-        name: p.name,
-        latitude: p.lat,
-        longitude: p.lng,
-        altitude: 0,
-        description: p.types.join(', '),
-      );
+    id: p.placeId,
+    name: p.name,
+    latitude: p.lat,
+    longitude: p.lng,
+    altitude: 0,
+    description: p.types.join(', '),
+  );
 
   Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
     debugPrint(
@@ -441,7 +444,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.view_in_ar,
                             size: 80,
                             color: AppColors.secondary,
@@ -1368,15 +1371,15 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
   }
 
   PlaceDetails _seedFromArPoi(ArPoi p) => PlaceDetails(
-        name: p.name,
-        rating: p.rating,
-        userRatingsTotal: p.userRatingsTotal,
-        types: p.types,
-        isOpen: p.openNow,
-        placeId: p.placeId,
-        priceLevel: p.priceLevel,
-        crowdLevel: p.estimatedCrowdLevel,
-      );
+    name: p.name,
+    rating: p.rating,
+    userRatingsTotal: p.userRatingsTotal,
+    types: p.types,
+    isOpen: p.openNow,
+    placeId: p.placeId,
+    priceLevel: p.priceLevel,
+    crowdLevel: p.estimatedCrowdLevel,
+  );
 
   Future<void> _enrich() async {
     try {
@@ -1393,9 +1396,7 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
       }
       setState(() {
         // Keep the locally-derived crowd estimate; let the API fill the rest.
-        _details = fresh.copyWith(
-          crowdLevel: _details?.crowdLevel,
-        );
+        _details = fresh.copyWith(crowdLevel: _details?.crowdLevel);
         _enriching = false;
       });
     } catch (_) {
@@ -1410,16 +1411,12 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
     final priceLabel = d.priceLevel == null
         ? null
         : (d.priceLevel! <= 0 ? 'Free' : '\$' * d.priceLevel!.clamp(1, 4));
-    final categoryLabel = d.types.isEmpty
-        ? '—'
-        : d.categoryLabel;
-    final openLabel = d.isOpen == null
-        ? '—'
-        : (d.isOpen! ? 'Open' : 'Closed');
+    final categoryLabel = d.types.isEmpty ? '—' : d.categoryLabel;
+    final openLabel = d.isOpen == null ? '—' : (d.isOpen! ? 'Open' : 'Closed');
     final ratingLabel = d.rating == null
         ? '—'
         : '${d.rating!.toStringAsFixed(1)}'
-            '${d.userRatingsTotal == null ? '' : ' (${d.userRatingsTotal})'}';
+              '${d.userRatingsTotal == null ? '' : ' (${d.userRatingsTotal})'}';
 
     return Container(
       decoration: const BoxDecoration(
@@ -1462,10 +1459,9 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
               Expanded(
                 child: Text(
                   d.name,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w700),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               if (_enriching)
@@ -1477,13 +1473,10 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
             ],
           ),
           const SizedBox(height: 16),
-          _InfoRow(label: 'Status',   value: openLabel),
-          _InfoRow(label: 'Rating',   value: ratingLabel),
+          _InfoRow(label: 'Status', value: openLabel),
+          _InfoRow(label: 'Rating', value: ratingLabel),
           _InfoRow(label: 'Category', value: categoryLabel),
-          _InfoRow(
-            label: 'Crowd',
-            value: d.crowdLevel ?? '—',
-          ),
+          _InfoRow(label: 'Crowd', value: d.crowdLevel ?? '—'),
           if (priceLabel != null) _InfoRow(label: 'Price', value: priceLabel),
           if (widget.poi.distanceKm != null)
             _InfoRow(

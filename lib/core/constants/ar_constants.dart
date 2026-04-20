@@ -4,12 +4,12 @@
 const String kArGeospatialChannel = 'com.ku.activeapp/ar_geospatial';
 
 // ── Method names ─────────────────────────────────────────────────────────────
-const String kMethodInitSession            = 'initArSession';
+const String kMethodInitSession = 'initArSession';
 const String kMethodCheckGeospatialSupport = 'checkGeospatialSupport';
-const String kMethodCheckVpsAvailability   = 'checkVpsAvailability';
-const String kMethodPlaceGeospatialAnchor  = 'placeGeospatialAnchor';
-const String kMethodRemoveAnchor           = 'removeAnchor';
-const String kMethodGetGeospatialAccuracy  = 'getGeospatialAccuracy';
+const String kMethodCheckVpsAvailability = 'checkVpsAvailability';
+const String kMethodPlaceGeospatialAnchor = 'placeGeospatialAnchor';
+const String kMethodRemoveAnchor = 'removeAnchor';
+const String kMethodGetGeospatialAccuracy = 'getGeospatialAccuracy';
 
 // ── VPS thresholds ───────────────────────────────────────────────────────────
 
@@ -37,6 +37,16 @@ const String kMethodGetAnchorPose = 'getAnchorPose';
 /// Re-resolve the terrain anchor when horizontal accuracy improves by at
 /// least this many metres since the last placement.
 const double kReanchorImprovementThreshold = 5.0;
+
+/// Max distance (metres) from the device at which a real-world POI is
+/// rendered as an AR sphere. POIs beyond this cutoff are skipped during
+/// placement and removed during proximity refresh, so the scene only shows
+/// beacons that feel connected to the user's immediate surroundings.
+const double kMaxBeaconRenderMeters = 80.0;
+
+/// Device drift (metres) from the last placement position that triggers a
+/// proximity refresh — far beacons removed, newly-nearby POIs added.
+const double kProximityRefreshMeters = 40.0;
 
 /// Constant visual-size factor.
 ///

@@ -315,7 +315,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           await _pauseAr();
           if (mounted) _resumeAr();
         },
-        child:           Stack(
+        child: Stack(
           fit: StackFit.expand,
           children: [
             // Always in the tree with a static GlobalKey so the native ARKit
@@ -516,9 +516,9 @@ class _CameraOffPlaceholder extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      child: Column(
+      child: const Column(
         mainAxisSize: MainAxisSize.min,
-        children: const [
+        children: [
           Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 72),
           SizedBox(height: 14),
           Text(
