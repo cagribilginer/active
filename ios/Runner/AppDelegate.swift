@@ -55,9 +55,7 @@ import UIKit
     // The view type id must match the Dart side:
     //   UiKitView(viewType: "ar_geospatial_view")
     //
-    // The factory also owns the MethodChannel ("com.ku.activeapp/ar_geospatial")
-    // so there is no separate GeospatialPlugin registration needed.
-    // GeospatialPlugin.swift can be deleted once you've verified the new bridge.
+    // The factory also owns the MethodChannel ("com.ku.activeapp/ar_geospatial").
     let arRegistrar = self.registrar(forPlugin: "ARPlatformViewPlugin")!
     arRegistrar.register(
       ARPlatformViewFactory(messenger: arRegistrar.messenger()),

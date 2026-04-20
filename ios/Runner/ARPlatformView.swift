@@ -258,6 +258,7 @@ class ARPlatformView: NSObject,
       .removeFromParentNode()
 
     let node    = makeBillboardNode()
+    node.name   = "test_sphere"  // identifiable for removal on re-spawn
     let worldPos = pov.convertPosition(SCNVector3(0, 0, -1.5), to: nil)
     node.position = worldPos
     arSCNView.scene.rootNode.addChildNode(node)
@@ -440,6 +441,7 @@ class ARPlatformView: NSObject,
     }
 
     let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 1.5
+    let displayName         = args["name"] as? String
 
     guard let garSess = garSession else {
       result(FlutterError(code: "GAR_NOT_READY",
@@ -450,7 +452,12 @@ class ARPlatformView: NSObject,
 
     // Pre-spawn the billboard node so we have something to update each frame
     // once the terrain resolution completes.  Hidden until first tracking pose.
-    let node      = makeBillboardNode()
+    let node: SCNNode
+    if let name = displayName {
+      node = makeLabeledBillboardNode(name: name)
+    } else {
+      node = makeBillboardNode()
+    }
     node.name     = placeId
     node.isHidden = true
     arSCNView.scene.rootNode.addChildNode(node)
@@ -699,13 +706,78 @@ class ARPlatformView: NSObject,
     plane.materials      = [mat]
 
     let node      = SCNNode(geometry: plane)
-    node.name     = "test_sphere"  // used for tap hit-testing
+    node.name     = "billboard"  // callers rename to placeId
 
     let bb        = SCNBillboardConstraint()
     bb.freeAxes   = [.X, .Y, .Z]  // full billboard — always faces camera
     node.constraints = [bb]
 
     return node
+  }
+
+  /// A billboard circle with a text label underneath showing the POI name.
+  /// Used for terrain anchors so users can identify POIs before tapping.
+  private func makeLabeledBillboardNode(name: String) -> SCNNode {
+    let container = SCNNode()
+
+    // ── Cyan circle ──────────────────────────────────────────────────────────
+    let circlePlane = SCNPlane(width: 0.25, height: 0.25)
+    let circleMat   = SCNMaterial()
+    circleMat.diffuse.contents = makeCyanCircleImage()
+    circleMat.isDoubleSided    = true
+    circleMat.lightingModel    = .constant
+    circlePlane.materials      = [circleMat]
+    let circleNode = SCNNode(geometry: circlePlane)
+    container.addChildNode(circleNode)
+
+    // ── Name label below the circle ──────────────────────────────────────────
+    let displayName = name.count > 22
+        ? String(name.prefix(20)) + "…"
+        : name
+    let text = SCNText(string: displayName, extrusionDepth: 0)
+    text.font = UIFont.systemFont(ofSize: 3, weight: .semibold)
+    text.flatness = 0.3
+    text.alignmentMode = CATextLayerAlignmentMode.center.rawValue
+
+    let textMat = SCNMaterial()
+    textMat.diffuse.contents = UIColor.white
+    textMat.lightingModel    = .constant
+    textMat.isDoubleSided    = true
+    text.materials           = [textMat]
+
+    let textNode = SCNNode(geometry: text)
+    // SCNText origin is bottom-left; centre it horizontally.
+    let (minBound, maxBound) = textNode.boundingBox
+    let textWidth  = maxBound.x - minBound.x
+    let unitScale: Float = 0.015  // ~1.5 cm per font-unit
+    textNode.scale    = SCNVector3(unitScale, unitScale, unitScale)
+    textNode.position = SCNVector3(
+      -textWidth * unitScale / 2,
+      -0.18,  // just below the circle
+      0
+    )
+    container.addChildNode(textNode)
+
+    // ── Background pill behind the label ─────────────────────────────────────
+    let pillWidth  = CGFloat(textWidth) * CGFloat(unitScale) + 0.06
+    let pillHeight: CGFloat = 0.06
+    let pill = SCNPlane(width: pillWidth, height: pillHeight)
+    let pillMat = SCNMaterial()
+    pillMat.diffuse.contents = UIColor.black.withAlphaComponent(0.55)
+    pillMat.lightingModel    = .constant
+    pillMat.isDoubleSided    = true
+    pill.materials           = [pillMat]
+    pill.cornerRadius        = 0.02
+    let pillNode = SCNNode(geometry: pill)
+    pillNode.position = SCNVector3(0, -0.18, -0.001)  // behind the text
+    container.addChildNode(pillNode)
+
+    // ── Billboard constraint on the container ────────────────────────────────
+    let bb = SCNBillboardConstraint()
+    bb.freeAxes = [.X, .Y, .Z]
+    container.constraints = [bb]
+
+    return container
   }
 
   /// Renders a high-contrast cyan circle on a transparent background.

@@ -516,6 +516,7 @@ class ArSessionService {
           placeId:  poi.placeId,
           latitude: poi.lat,
           longitude: poi.lng,
+          name:     poi.name,
         );
         _activePois[result.anchorId] = poi;
         firstId ??= result.anchorId;

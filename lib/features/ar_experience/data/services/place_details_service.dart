@@ -7,7 +7,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:flutter_dotenv/flutter_dotenv.dart';
+
+import 'package:active/core/config/app_env.dart';
 
 // ── Model ─────────────────────────────────────────────────────────────────────
 
@@ -98,17 +99,6 @@ class PlaceDetails {
     );
   }
 
-  /// Seed data used when the API call fails or is skipped.
-  static const PlaceDetails mutluFallback = PlaceDetails(
-    name             : 'Mutlu Mini Market',
-    rating           : 5.0,
-    userRatingsTotal : 1,
-    types            : ['convenience_store', 'store', 'establishment'],
-    isOpen           : true,
-    placeId          : null,
-    crowdLevel       : 'Low',
-    recommendedPath  : 'Straight & Safe',
-  );
 }
 
 // ── Service ───────────────────────────────────────────────────────────────────
@@ -124,23 +114,23 @@ class PlaceDetailsService {
   /// Strategy (two-step with automatic fallback):
   ///   1. **Find Place** — `findplacefromtext` with a 300 m circle bias.
   ///      Works well when the business is indexed under the exact query string.
-  ///   2. **Nearby Search** — `nearbysearch` with keyword + type hint.
+  ///   2. **Nearby Search** — `nearbysearch` with keyword match (50 m radius).
   ///      More reliable for small local shops that may be listed under a
   ///      slightly different name or only discoverable by proximity.
   ///
   /// Returns cached data if a previous call succeeded this session, or
-  /// [PlaceDetails.mutluFallback] if both calls fail.
-  static Future<PlaceDetails> fetch({
+  /// `null` if both API calls fail (so the caller keeps its seed data).
+  static Future<PlaceDetails?> fetch({
     required String query,
     required double lat,
     required double lng,
   }) async {
     if (_cache.containsKey(query)) return _cache[query]!;
 
-    final apiKey = dotenv.env['WEB_MAPS_API_KEY'] ?? '';
+    final apiKey = resolveRoutesApiKey();
     if (apiKey.isEmpty) {
-      debugPrint('[PlaceDetails] No WEB_MAPS_API_KEY — using fallback data');
-      return PlaceDetails.mutluFallback;
+      debugPrint('[PlaceDetails] No Places API key — skipping enrichment');
+      return null;
     }
 
     try {
@@ -183,7 +173,6 @@ class PlaceDetailsService {
           'location': '$lat,$lng',
           'radius'  : '50',
           'keyword' : query,
-          'type'    : 'convenience_store',
           'key'     : apiKey,
         },
       );
@@ -201,15 +190,15 @@ class PlaceDetailsService {
           _cache[query] = details;
           return details;
         }
-        debugPrint('[PlaceDetails] nearbysearch: no results — using fallback');
+        debugPrint('[PlaceDetails] nearbysearch: no results');
       } else {
-        debugPrint('[PlaceDetails] nearbysearch HTTP ${nearbyResp.statusCode} — using fallback');
+        debugPrint('[PlaceDetails] nearbysearch HTTP ${nearbyResp.statusCode}');
       }
 
-      return PlaceDetails.mutluFallback;
+      return null;
     } catch (e) {
       debugPrint('[PlaceDetails] fetch error (non-fatal): $e');
-      return PlaceDetails.mutluFallback;
+      return null;
     }
   }
 

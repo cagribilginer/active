@@ -134,7 +134,7 @@ class ARGeospatialController {
     return AnchorResult(anchorId: anchorId);
   }
 
-  /// Places a billboard sphere at the given WGS-84 coordinate using ARCore's
+  /// Places a billboard at the given WGS-84 coordinate using ARCore's
   /// terrain-relative anchor API (`GARSession.createAnchorOnTerrain`).
   ///
   /// Unlike [placeAnchor] (which uses ARKit's `ARGeoAnchor`, limited to
@@ -144,6 +144,8 @@ class ARGeospatialController {
   /// [placeId] — Google Place ID.  Used as the anchor ID **and** as the
   ///   SceneKit node name so tap events flow back through
   ///   [nodeTapStream] with the real Place ID.
+  /// [name] — Human-readable POI name.  When provided, the native side
+  ///   renders a labeled billboard (circle + text) instead of a plain circle.
   /// [altitudeAboveTerrain] — vertical offset above the resolved ground
   ///   elevation (metres).  Defaults to 1.5 m (eye level).
   ///
@@ -155,6 +157,7 @@ class ARGeospatialController {
     required String placeId,
     required double latitude,
     required double longitude,
+    String? name,
     double altitudeAboveTerrain = 1.5,
   }) async {
     final raw = await _channel
@@ -163,6 +166,7 @@ class ARGeospatialController {
           'latitude': latitude,
           'longitude': longitude,
           'altitudeAboveTerrain': altitudeAboveTerrain,
+          if (name != null) 'name': name,
         });
 
     final anchorId = raw?['anchorId'] as String?;

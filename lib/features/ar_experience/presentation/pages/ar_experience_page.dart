@@ -27,9 +27,9 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 /// Flow:
 ///   1. User taps "Start AR" → ARView initialises, native session configured.
 ///   2. [ArSessionService] polls horizontal accuracy every 2 s.
-///   3. When hAcc ≤ 10 m, the service auto-places the Neon Beacon at Mutlu
-///      Market's coordinates — no manual tap required.
-///   4. The beacon is placed exactly once per AR session.
+///   3. When hAcc ≤ 10 m, the service auto-places terrain anchors for nearby
+///      real-world POIs (production) or a local sphere (home-test).
+///   4. Beacons are placed exactly once per AR session.
 class ArExperiencePage extends ConsumerStatefulWidget {
   const ArExperiencePage({super.key});
 
@@ -47,12 +47,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   StreamSubscription<GeospatialConfidence>? _planeTapSub;
   StreamSubscription<String>? _firstAnchorSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
+  StreamSubscription<List<ArAnchorInfo>>? _anchorUpdateSub;
 
   // ── Anchor-placed banner ──────────────────────────────────────────────────
   String? _anchorPlacedBannerName;
   Timer? _anchorBannerTimer;
 
-  /// Mutlu Mini Market POI — resolved once and kept for the compass overlay.
+  /// POIs shown on the compass overlay. Populated from real-world service
+  /// data (production) or mock POIs (home-test). Kept for the session lifetime.
   List<PoiData> _activePois = const [];
 
   // ── Scan-hint toast ───────────────────────────────────────────────────────
@@ -81,6 +83,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       _onFirstAnchorPlaced,
     );
     _vpsBlockSub = _arSessionService.vpsBlockStream.listen(_onVpsBlockEvent);
+    _anchorUpdateSub = _arSessionService.anchorUpdates.listen(_onAnchorUpdate);
   }
 
   @override
@@ -90,6 +93,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     _planeTapSub?.cancel();
     _firstAnchorSub?.cancel();
     _vpsBlockSub?.cancel();
+    _anchorUpdateSub?.cancel();
     _scanHintTimer?.cancel();
     _scanHintHideTimer?.cancel();
     _anchorBannerTimer?.cancel();
@@ -170,12 +174,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   void _onFirstAnchorPlaced(String anchorId) {
     if (!mounted) return;
-    final displayName =
-        _activePois
+    // Real-world path: look up from the service's active POI map.
+    final realPoi = _arSessionService.activePoiById(anchorId);
+    final displayName = realPoi?.name
+        ?? _activePois
             .where((p) => p.id == anchorId)
             .map((p) => p.name)
-            .firstOrNull ??
-        'Beacon';
+            .firstOrNull
+        ?? 'Beacon';
 
     _anchorBannerTimer?.cancel();
     setState(() => _anchorPlacedBannerName = displayName);
@@ -183,6 +189,47 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       if (mounted) setState(() => _anchorPlacedBannerName = null);
     });
   }
+
+  // ── Anchor update handler ────────────────────────────────────────────────
+
+  /// Called when the session service emits an anchor update (real-world
+  /// beacons finished placing). Populates [_activePois] for the compass
+  /// overlay and Riverpod state.
+  void _onAnchorUpdate(List<ArAnchorInfo> anchors) {
+    if (!mounted || kHomeTestMode) return;
+    final realPois = _arSessionService.activePois;
+    if (realPois.isEmpty) return;
+
+    _activePois = realPois.values.map(_arPoiToPoiData).toList();
+    ref.read(geospatialProvider.notifier).setAnchors(
+          _activePois
+              .map(
+                (poi) => ArAnchorEntity(
+                  id: poi.id,
+                  poiId: poi.id,
+                  poiName: poi.name,
+                  latitude: poi.latitude,
+                  longitude: poi.longitude,
+                  altitude: poi.altitude,
+                  description: poi.description,
+                  metadata: {'altitudeAboveTerrain': poi.altitudeAboveTerrain},
+                  createdAt: DateTime.now(),
+                ),
+              )
+              .toList(),
+        );
+    if (mounted) setState(() {});
+  }
+
+  /// Bridges [ArPoi] (from NearbyPoiService) to [PoiData] (for compass overlay).
+  static PoiData _arPoiToPoiData(ArPoi p) => PoiData(
+        id: p.placeId,
+        name: p.name,
+        latitude: p.lat,
+        longitude: p.lng,
+        altitude: 0,
+        description: p.types.join(', '),
+      );
 
   Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
     debugPrint(
@@ -265,11 +312,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       if (_arSessionService.isVpsLocalized && !_showLocationVerified) {
         _showLocationVerifiedBanner();
       }
-      if (_activePois.isEmpty) {
+      // Home-test: seed compass overlay with mock POI.
+      // Real-world: _onAnchorUpdate populates _activePois once beacons are placed.
+      if (kHomeTestMode && _activePois.isEmpty) {
         _activePois = fetchMockPOIs()
             .where((p) => p.id == 'poi_mutlu_mini_market')
             .toList();
-        // Sync Riverpod so the compass overlay has entity data.
         ref
             .read(geospatialProvider.notifier)
             .setAnchors(
@@ -1338,6 +1386,11 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
         lng: widget.poi.lng,
       );
       if (!mounted) return;
+      if (fresh == null) {
+        // API unavailable — keep the seed data from ArPoi.
+        setState(() => _enriching = false);
+        return;
+      }
       setState(() {
         // Keep the locally-derived crowd estimate; let the API fill the rest.
         _details = fresh.copyWith(

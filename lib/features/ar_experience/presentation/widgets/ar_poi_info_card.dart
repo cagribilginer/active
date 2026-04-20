@@ -79,7 +79,7 @@ class _CardBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final d = details ?? PlaceDetails.mutluFallback;
+    final d = details ?? const PlaceDetails(name: 'Unknown Place');
 
     final crowdLevel      = d.crowdLevel;
     final recommendedPath = d.recommendedPath;

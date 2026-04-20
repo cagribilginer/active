@@ -120,7 +120,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _poiDetails = details.copyWith(
+        _poiDetails = details?.copyWith(
           crowdLevel: 'Low',
           recommendedPath: 'Straight & Safe',
         );
