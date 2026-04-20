@@ -20,6 +20,10 @@ import 'package:active/features/main_companion/presentation/widgets/status_bar_p
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
+import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
+import 'package:active/features/companion/presentation/controllers/location_provider.dart';
+import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
@@ -273,13 +277,85 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     await NearbyPlacesSheet.show(context);
   }
 
-  Future<void> _handleSend(String text) async {
+  /// Handles every outbound user message — typed or transcribed.
+  ///
+  /// [modality] is `'voice'` when called from the STT auto-send timer and
+  /// `'text'` (default) when called from the keyboard send button.
+  ///
+  /// The AI-agent context-packet dispatch is launched fire-and-forget so it
+  /// never delays or blocks the Gemini companion chat stream.
+  Future<void> _handleSend(String text, {String modality = 'text'}) async {
     if (text.trim().isEmpty) return;
 
     FocusManager.instance.primaryFocus?.unfocus();
     _inputController.clear();
 
+    // Dispatch the ContextPacket to the FastAPI backend in parallel.
+    // Errors inside _dispatchToAIAgent are caught and logged — they must
+    // never crash or stall the companion chat.
+    unawaited(_dispatchToAIAgent(text.trim(), modality));
+
     await MainCompanionMessageController.sendMessage(ref: ref, text: text);
+  }
+
+  /// Fetches live sensor + weather data and posts a [ContextPacketModel] to
+  /// the AI-agent backend via [AIAgentRepository].
+  ///
+  /// Intentionally fire-and-forget: the companion chat must keep working even
+  /// if the backend is down, slow, or returns an error.
+  ///
+  /// ## Data-fetch strategy
+  /// 1. Location + device status are fetched concurrently (both are required).
+  /// 2. Weather is fetched after location succeeds (needs real lat/lon).
+  ///    If the Open-Meteo call fails, [processInteraction] receives `null`
+  ///    and the repository substitutes its own safe placeholder — the packet
+  ///    is **always** sent regardless of weather-fetch outcome.
+  Future<void> _dispatchToAIAgent(String text, String modality) async {
+    debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
+    try {
+      // Step 1 — Refresh location + device status concurrently.
+      await Future.wait([
+        ref.read(locationNotifierProvider.notifier).fetch(),
+        ref.read(deviceStatusNotifierProvider.notifier).fetch(),
+      ]);
+
+      final location = ref.read(locationNotifierProvider).valueOrNull;
+      final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
+
+      if (location == null) {
+        debugPrint('[AIAgent] ⚠ Location unavailable — context packet skipped.');
+        return;
+      }
+      if (status == null) {
+        debugPrint('[AIAgent] ⚠ Device status unavailable — context packet skipped.');
+        return;
+      }
+
+      // Step 2 — Fetch live weather using the real GPS coordinates.
+      // Returns null on any failure; the repository will use its fallback.
+      final weather = await ref
+          .read(weatherNotifierProvider.notifier)
+          .fetchWeather(location.latitude, location.longitude);
+
+      if (weather == null) {
+        debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
+      }
+
+      // Step 3 — Assemble and POST the ContextPacket.
+      await GetIt.instance<AIAgentRepository>().processInteraction(
+        text:     text,
+        modality: modality,
+        location: location,
+        status:   status,
+        weather:  weather, // null → repository substitutes safe placeholder
+      );
+
+      // Confirms the call returned without freezing.
+      debugPrint('[AIAgent] ✅ processInteraction completed — packet delivered.');
+    } catch (e) {
+      // Non-fatal: log and continue.  The companion chat is unaffected.
+      debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
+    }
   }
 
   @override
@@ -294,7 +370,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          if (mounted) _handleSend(_inputController.text.trim());
+          // modality: 'voice' — this path is only reached after STT transcription.
+          if (mounted) _handleSend(_inputController.text.trim(), modality: 'voice');
         });
       }
     });
@@ -404,10 +481,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               bottom: keyboardInset,
               child: SafeArea(
                 top: false,
-                child: CompanionInputBar(
-                  controller: _inputController,
-                  onSend: _handleSend,
-                ),
+                  child: CompanionInputBar(
+                    controller: _inputController,
+                    // Lambda wrapper: onSend is ValueChanged<String> (void Function(String))
+                    // and can't accept a named param tearoff directly.
+                    // Default modality is 'text' for keyboard input.
+                    onSend: (text) => _handleSend(text),
+                  ),
               ),
             ),
 
@@ -516,9 +596,9 @@ class _CameraOffPlaceholder extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      child: Column(
+      child: const Column(
         mainAxisSize: MainAxisSize.min,
-        children: const [
+        children: [
           Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 72),
           SizedBox(height: 14),
           Text(

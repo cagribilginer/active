@@ -92,3 +92,28 @@ String resolveGoogleCloudSttApiKey() {
   const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
   return fromDefine;
 }
+
+/// FastAPI (or any backend) base URL.
+///
+/// Reads `BASE_URL` from `.env` first, then `--dart-define=BASE_URL=...`.
+/// Automatically prepends `http://` when no scheme is present so that bare
+/// emulator addresses like `172.17.0.1:8000` work without manual editing.
+/// Returns an empty string when the key is absent — callers must guard
+/// against an empty URL before making network requests.
+String resolveBaseUrl() {
+  final fromDot = _dot('BASE_URL');
+  if (fromDot.isNotEmpty) return _normalizeBaseUrl(fromDot);
+  const fromDefine = String.fromEnvironment('BASE_URL');
+  if (fromDefine.isNotEmpty) return _normalizeBaseUrl(fromDefine);
+  return '';
+}
+
+/// Ensures [raw] has an `http://` or `https://` scheme and no trailing slash.
+String _normalizeBaseUrl(String raw) {
+  var url = raw.trim();
+  if (url.isEmpty) return url;
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = 'http://$url';
+  }
+  return url.replaceAll(RegExp(r'/+$'), '');
+}

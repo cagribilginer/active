@@ -1,43 +1,14 @@
+import 'package:active/features/companion/domain/entities/device_status_entity.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-// ---------------------------------------------------------------------------
-// DeviceStatusData — plain immutable value object
-// ---------------------------------------------------------------------------
-
-/// Snapshot of the device state fields needed by [PhysicalModel].
-///
-/// ## Mapping to [PhysicalModel]
-/// ```dart
-/// final status = ref.read(deviceStatusNotifierProvider).valueOrNull;
-/// if (status != null) {
-///   final physical = PhysicalModel(
-///     timeOfDay:    status.timeOfDay,
-///     batteryLevel: status.batteryLevel,
-///     weather:      weatherModel,   // assembled separately
-///     // stepCount defaults to 0 via @Default(0) on PhysicalModel
-///   );
-/// }
-/// ```
-class DeviceStatusData {
-  const DeviceStatusData({
-    required this.batteryLevel,
-    required this.timeOfDay,
-  });
-
-  /// Battery charge fraction from 0.0 (empty) to 1.0 (full).
-  final double batteryLevel;
-
-  /// Current local time in HH:MM 24-hour format, e.g. "14:05".
-  final String timeOfDay;
-
-  @override
-  String toString() =>
-      'DeviceStatusData(battery: ${(batteryLevel * 100).toStringAsFixed(0)}%, '
-      'time: $timeOfDay)';
-}
+// DeviceStatusData is defined in:
+//   lib/features/companion/domain/entities/device_status_entity.dart
+// Re-exported here for widgets that only import this provider file.
+export 'package:active/features/companion/domain/entities/device_status_entity.dart'
+    show DeviceStatusData;
 
 // ---------------------------------------------------------------------------
 // DeviceStatusNotifier
