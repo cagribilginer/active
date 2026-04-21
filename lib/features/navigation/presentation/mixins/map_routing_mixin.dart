@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
@@ -9,6 +10,7 @@ import 'package:active/core/theme/app_colors.dart';
 import 'package:active/features/navigation/data/models/poi_data_model.dart';
 import 'package:active/features/navigation/data/models/route_result.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 
 /// Shared map-routing state and methods for screens that display a Google Map
 /// with Istanbul POI markers and in-app route calculation.
@@ -38,6 +40,7 @@ mixin MapRoutingMixin<T extends StatefulWidget> on State<T> {
       activeRoute = null;
       routeError = null;
     });
+    _readActiveRouteNotifier()?.clear();
 
     if (selectedPoiIndex == -1) return;
 
@@ -82,6 +85,7 @@ mixin MapRoutingMixin<T extends StatefulWidget> on State<T> {
         activeRoute = result;
         routeLoading = false;
       });
+      _readActiveRouteNotifier()?.set(result);
       await fitRouteBounds();
     } catch (e) {
       if (!mounted) return;
@@ -126,6 +130,18 @@ mixin MapRoutingMixin<T extends StatefulWidget> on State<T> {
       activeRoute = null;
       routeError = null;
     });
+    _readActiveRouteNotifier()?.clear();
+  }
+
+  /// Returns the [ActiveRouteNotifier] from the ambient [ProviderScope] so
+  /// non-Consumer hosts can still publish route updates. Returns null if no
+  /// scope is mounted (e.g., during dispose); callers should no-op in that case.
+  ActiveRouteNotifier? _readActiveRouteNotifier() {
+    if (!mounted) return null;
+    return ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(activeRouteProvider.notifier);
   }
 
   // ── Map overlay builders ───────────────────────────────────────────────────
