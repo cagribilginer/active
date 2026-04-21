@@ -148,6 +148,65 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     return _RouteSplit(travelled: travelled, remaining: remaining);
   }
 
+  /// Initial great-circle bearing from [a] to [b] in radians (0 = north,
+  /// clockwise positive — matches Flutter's Transform.rotate convention so an
+  /// upward-pointing chevron icon rotates correctly).
+  double _bearingRadians(LatLng a, LatLng b) {
+    final lat1 = a.latitude * math.pi / 180.0;
+    final lat2 = b.latitude * math.pi / 180.0;
+    final dLon = (b.longitude - a.longitude) * math.pi / 180.0;
+    final y = math.sin(dLon) * math.cos(lat2);
+    final x =
+        math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+    return math.atan2(y, x);
+  }
+
+  /// Walks the remaining polyline and drops a direction chevron every
+  /// [spacingMeters] along the path. Each chevron rotates by the bearing of
+  /// its host segment so it points toward the destination.
+  List<Marker> _buildDirectionChevrons(
+    List<LatLng> points, {
+    double spacingMeters = 12.0,
+  }) {
+    if (points.length < 2) return const [];
+    const distance = Distance();
+    final markers = <Marker>[];
+    // Skip the first spacing so the chevron doesn't sit on top of the user.
+    var carry = spacingMeters;
+    for (var i = 0; i < points.length - 1; i++) {
+      final a = points[i];
+      final b = points[i + 1];
+      final segLen = distance.as(LengthUnit.Meter, a, b);
+      if (segLen <= 0) continue;
+      final bearing = _bearingRadians(a, b);
+      while (carry <= segLen) {
+        final t = carry / segLen;
+        final lat = a.latitude + (b.latitude - a.latitude) * t;
+        final lng = a.longitude + (b.longitude - a.longitude) * t;
+        markers.add(
+          Marker(
+            point: LatLng(lat, lng),
+            width: 14,
+            height: 14,
+            alignment: Alignment.center,
+            child: Transform.rotate(
+              angle: bearing,
+              child: const Icon(
+                Icons.keyboard_arrow_up,
+                size: 14,
+                color: Color(0xFF00E5FF),
+              ),
+            ),
+          ),
+        );
+        carry += spacingMeters;
+      }
+      carry -= segLen;
+    }
+    return markers;
+  }
+
   void _maybeRecenter(LatLng next) {
     final prev = _lastRecentredAt;
     if (prev != null) {
@@ -266,6 +325,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                                 color: const Color(0xFF4FC3F7),
                               ),
                           ],
+                        ),
+                      if (remainingPoints != null &&
+                          remainingPoints.length >= 2)
+                        MarkerLayer(
+                          markers: _buildDirectionChevrons(remainingPoints),
                         ),
                       if (hasFix)
                         CircleLayer(
