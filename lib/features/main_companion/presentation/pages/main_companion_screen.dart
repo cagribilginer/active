@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +25,8 @@ import 'package:active/features/companion/domain/repositories/ai_agent_repositor
 import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
 import 'package:active/features/companion/presentation/controllers/location_provider.dart';
 import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
-import 'package:active/features/voice/data/services/tts_service.dart';
+import 'package:active/features/voice/domain/models/gemini_voice.dart';
+import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
 class MainCompanionScreen extends ConsumerStatefulWidget {
@@ -90,7 +92,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
     _voiceNotifier.reset();
-    GetIt.instance<TtsService>().stop().ignore();
+    ref.read(ttsProvider.notifier).stop().ignore();
     _autoSendTimer?.cancel();
     _inputController.dispose();
 
@@ -298,6 +300,79 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     await MainCompanionMessageController.sendMessage(ref: ref, text: text);
   }
 
+  // ── [TEMP] Mock-backend TTS test ─────────────────────────────────────────
+  // Remove this method and its FAB once the real backend integration is verified.
+
+  /// Simulates a backend JSON response and feeds the extracted text to the TTS
+  /// pipeline.  Useful for validating the end-to-end audio path without a live
+  /// server.
+  ///
+  /// Mock payload mirrors the shape the backend will eventually return:
+  ///   { "ai_response": "<spoken text>", "voice_mode": "<voice label>" }
+  ///
+  /// [voice_mode] → [GeminiVoice] mapping:
+  ///   "friendly"       → Kore   (warm, clear)
+  ///   "authoritative"  → Charon (deep, confident)
+  ///   "playful"        → Puck   (upbeat)
+  ///   "calm"           → Fenrir (steady)
+  ///   "warm"           → Aoede  (melodic)
+  ///   <anything else>  → Kore   (default)
+  Future<void> _testMockBackendTTS() async {
+    final mockJsonResponse = '''{
+    "ai_response": "Hi, I'm your assistant! It's so nice talking to you.",
+      "voice_mode": "friendly"
+      }''';
+
+    debugPrint('[TTS Mock] Raw mock JSON → $mockJsonResponse');
+
+    final Map<String, dynamic> parsed;
+    try {
+      parsed = jsonDecode(mockJsonResponse) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[TTS Mock] ❌ JSON parse error: $e');
+      return;
+    }
+
+    final aiResponse = (parsed['ai_response'] as String? ?? '').trim();
+    final voiceMode  = (parsed['voice_mode']  as String? ?? '').toLowerCase();
+
+    debugPrint('[TTS Mock] ai_response : "$aiResponse"');
+    debugPrint('[TTS Mock] voice_mode  : "$voiceMode"');
+
+    if (aiResponse.isEmpty) {
+      debugPrint('[TTS Mock] ai_response is empty — skipping TTS.');
+      return;
+    }
+
+    final voice = switch (voiceMode) {
+      'friendly'      => GeminiVoice.kore,
+      'authoritative' => GeminiVoice.charon,
+      'playful'       => GeminiVoice.puck,
+      'calm'          => GeminiVoice.fenrir,
+      'warm'          => GeminiVoice.aoede,
+      _               => GeminiVoice.defaultVoice,
+    };
+
+    debugPrint('[TTS Mock] Mapped voice_mode "$voiceMode" → ${voice.apiName}');
+
+    try {
+      await ref.read(ttsProvider.notifier).speak(aiResponse, voice: voice);
+      debugPrint('[TTS Mock] ✅ TTS speak() completed successfully.');
+    } catch (e) {
+      debugPrint('[TTS Mock] ❌ TTS error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('TTS error: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  // ── end [TEMP] ────────────────────────────────────────────────────────────
+
   /// Fetches live sensor + weather data and posts a [ContextPacketModel] to
   /// the AI-agent backend via [AIAgentRepository].
   ///
@@ -453,6 +528,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // ── [TEMP] TTS mock-test button — remove after verification ──
+                    FloatingActionButton.small(
+                      heroTag: 'debug_tts_mock',
+                      backgroundColor: Colors.green.shade600,
+                      onPressed: _testMockBackendTTS,
+                      tooltip: '[TEMP] Test TTS with mock backend response',
+                      child: const Icon(Icons.record_voice_over_outlined),
+                    ),
+                    const SizedBox(height: 12),
+                    // ── end [TEMP] ───────────────────────────────────────────────
                     FloatingActionButton.small(
                       heroTag: 'open_map',
                       onPressed: _openMapPage,
