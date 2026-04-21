@@ -578,6 +578,7 @@ class ArSessionService {
           latitude: poi.lat,
           longitude: poi.lng,
           name: poi.name,
+          colorHex: poi.category.colorHex,
         );
         _activePois[result.anchorId] = poi;
         firstId ??= result.anchorId;
@@ -676,6 +677,7 @@ class ArSessionService {
                 latitude: poi.lat,
                 longitude: poi.lng,
                 name: poi.name,
+                colorHex: poi.category.colorHex,
               );
               _activePois[result.anchorId] = poi;
               added++;

@@ -5,6 +5,7 @@ import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/places/data/models/place_model.dart';
 import 'package:active/features/places/data/services/places_service.dart';
+import 'package:active/features/places/domain/place_category.dart';
 
 /// Light-weight AR-ready POI record.  Built from either a fresh Places result
 /// or a cached [CachedPoi] record — the AR layer doesn't care which.
@@ -58,6 +59,8 @@ class ArPoi {
         priceLevel: c.priceLevel,
         distanceKm: distanceKm,
       );
+
+  PlaceCategory get category => PlaceCategory.fromTypes(types);
 
   /// Very rough proxy — Places doesn't expose live crowd density, so we
   /// approximate from `userRatingsTotal` as a popularity signal.

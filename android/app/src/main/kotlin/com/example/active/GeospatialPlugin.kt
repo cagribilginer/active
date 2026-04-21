@@ -201,6 +201,14 @@ class GeospatialPlugin(
         val heading           = (call.argument<Any>("heading")              as Number).toDouble()
         val altAboveTerrain   = (call.argument<Any>("altitudeAboveTerrain") as? Number)?.toDouble() ?: 0.0
         val label             = call.argument<String?>("label")
+        // Category-Driven Discovery tint (#RRGGBB). Wire-protocol parity with
+        // iOS `placeTerrainAnchor`; this plugin currently owns anchor resolution
+        // only — billboard rendering still needs to be wired up on Android
+        // before the tint can be applied visually.
+        val colorHex          = call.argument<String?>("colorHex")
+        if (colorHex != null) {
+            Log.d(TAG, "[Geo] category tint received (pending Android renderer): $colorHex")
+        }
 
         val session = arSession ?: run {
             result.error("NO_SESSION", "AR session not initialised.", null)

@@ -14,10 +14,12 @@ import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
+import 'package:active/features/ar_experience/presentation/controllers/poi_category_filter_provider.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_debug_test_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compass_overlay.dart';
+import 'package:active/features/ar_experience/presentation/widgets/category_filter_bar.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
@@ -232,6 +234,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     longitude: p.lng,
     altitude: 0,
     description: p.types.join(', '),
+    category: p.category,
   );
 
   Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
@@ -535,8 +538,27 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               left: 0,
               right: 0,
               child: ArPoiCompassOverlay(
-                pois: _activePois,
+                pois: _activePois
+                    .where((p) => ref
+                        .watch(poiCategoryFilterProvider)
+                        .contains(p.category))
+                    .toList(),
                 arSessionService: _arSessionService,
+              ),
+            ),
+
+          // ── Category filter bar ───────────────────────────────────────────
+          if (_isArActive)
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: CategoryFilterBar(),
+                ),
               ),
             ),
 
@@ -1450,10 +1472,10 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: Colors.blue.withValues(alpha: 0.15),
+                  color: d.category.color.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.place, color: Colors.blue, size: 22),
+                child: Icon(d.category.icon, color: d.category.color, size: 22),
               ),
               const SizedBox(width: 12),
               Expanded(

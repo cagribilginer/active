@@ -442,6 +442,7 @@ class ARPlatformView: NSObject,
 
     let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 1.5
     let displayName         = args["name"] as? String
+    let tintColor           = (args["colorHex"] as? String).flatMap(UIColor.fromHex) ?? .cyan
 
     guard let garSess = garSession else {
       result(FlutterError(code: "GAR_NOT_READY",
@@ -454,9 +455,9 @@ class ARPlatformView: NSObject,
     // once the terrain resolution completes.  Hidden until first tracking pose.
     let node: SCNNode
     if let name = displayName {
-      node = makeLabeledBillboardNode(name: name)
+      node = makeLabeledBillboardNode(name: name, tint: tintColor)
     } else {
-      node = makeBillboardNode()
+      node = makeBillboardNode(tint: tintColor)
     }
     node.name     = placeId
     node.isHidden = true
@@ -697,10 +698,10 @@ class ARPlatformView: NSObject,
   /// A flat, camera-facing 2-D circle rendered as an SCNPlane with a cyan
   /// circular texture.  Full billboard (all axes free) so it always faces the
   /// camera regardless of orientation.
-  private func makeBillboardNode() -> SCNNode {
+  private func makeBillboardNode(tint: UIColor = .cyan) -> SCNNode {
     let plane = SCNPlane(width: 0.25, height: 0.25)
     let mat   = SCNMaterial()
-    mat.diffuse.contents = makeCyanCircleImage()
+    mat.diffuse.contents = makeCircleImage(fill: tint)
     mat.isDoubleSided    = true
     mat.lightingModel    = .constant  // unlit — stays bright in any lighting
     plane.materials      = [mat]
@@ -717,13 +718,13 @@ class ARPlatformView: NSObject,
 
   /// A billboard circle with a text label underneath showing the POI name.
   /// Used for terrain anchors so users can identify POIs before tapping.
-  private func makeLabeledBillboardNode(name: String) -> SCNNode {
+  private func makeLabeledBillboardNode(name: String, tint: UIColor = .cyan) -> SCNNode {
     let container = SCNNode()
 
-    // ── Cyan circle ──────────────────────────────────────────────────────────
+    // ── Tinted circle ────────────────────────────────────────────────────────
     let circlePlane = SCNPlane(width: 0.25, height: 0.25)
     let circleMat   = SCNMaterial()
-    circleMat.diffuse.contents = makeCyanCircleImage()
+    circleMat.diffuse.contents = makeCircleImage(fill: tint)
     circleMat.isDoubleSided    = true
     circleMat.lightingModel    = .constant
     circlePlane.materials      = [circleMat]
@@ -780,8 +781,10 @@ class ARPlatformView: NSObject,
     return container
   }
 
-  /// Renders a high-contrast cyan circle on a transparent background.
-  private func makeCyanCircleImage() -> UIImage {
+  /// Renders a high-contrast filled circle on a transparent background.
+  /// Used for POI billboards — [fill] encodes the Category-Driven Discovery
+  /// pillar (e.g. Royal Gold for landmarks, Warm Terracotta for dining).
+  private func makeCircleImage(fill: UIColor = .cyan) -> UIImage {
     let size: CGFloat = 128
     let rect  = CGRect(origin: .zero, size: CGSize(width: size, height: size))
     let inset = rect.insetBy(dx: 5, dy: 5)
@@ -790,11 +793,10 @@ class ARPlatformView: NSObject,
     defer { UIGraphicsEndImageContext() }
     guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
 
-    // Cyan disc
-    ctx.setFillColor(UIColor.cyan.cgColor)
+    ctx.setFillColor(fill.cgColor)
     ctx.fillEllipse(in: inset)
 
-    // White ring
+    // White ring — kept for contrast against any tint.
     ctx.setStrokeColor(UIColor.white.cgColor)
     ctx.setLineWidth(5)
     ctx.strokeEllipse(in: inset.insetBy(dx: 3, dy: 3))
@@ -1004,5 +1006,21 @@ class ARPlatformView: NSObject,
     @unknown default:
       return "unknown(\(availability.rawValue))"
     }
+  }
+}
+
+// MARK: - UIColor hex parsing
+
+extension UIColor {
+  /// Parses a `#RRGGBB` (or `RRGGBB`) hex string into a `UIColor`.
+  /// Returns `nil` on malformed input so the caller can fall back to a default.
+  static func fromHex(_ hex: String) -> UIColor? {
+    var s = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    if s.hasPrefix("#") { s.removeFirst() }
+    guard s.count == 6, let rgb = UInt32(s, radix: 16) else { return nil }
+    let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+    let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+    let b = CGFloat(rgb & 0xFF) / 255.0
+    return UIColor(red: r, green: g, blue: b, alpha: 1.0)
   }
 }

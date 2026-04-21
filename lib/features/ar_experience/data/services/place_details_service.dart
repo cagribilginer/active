@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:active/core/config/app_env.dart';
+import 'package:active/features/places/domain/place_category.dart';
 
 // ── Model ─────────────────────────────────────────────────────────────────────
 
@@ -46,32 +47,11 @@ class PlaceDetails {
     this.recommendedPath,
   });
 
-  /// Maps the first recognised Google Place type to a human-readable category.
-  String get categoryLabel {
-    const typeMap = {
-      'grocery_or_supermarket': 'Bakkal',
-      'convenience_store'     : 'Bakkal',
-      'supermarket'           : 'Süpermarket',
-      'food'                  : 'Yiyecek & İçecek',
-      'store'                 : 'Mağaza',
-      'bakery'                : 'Fırın',
-      'cafe'                  : 'Kafe',
-      'restaurant'            : 'Restoran',
-    };
-    for (final t in types) {
-      final label = typeMap[t];
-      if (label != null) return label;
-    }
-    // Last-resort: prettify the first non-generic type.
-    final meaningful = types.where((t) => t != 'establishment' && t != 'point_of_interest');
-    if (meaningful.isNotEmpty) {
-      return meaningful.first
-          .split('_')
-          .map((w) => w[0].toUpperCase() + w.substring(1))
-          .join(' ');
-    }
-    return 'İşletme';
-  }
+  /// Category-Driven Discovery pillar for this place.
+  PlaceCategory get category => PlaceCategory.fromTypes(types);
+
+  /// Human-readable category label (delegates to [PlaceCategory.label]).
+  String get categoryLabel => category.label;
 
   PlaceDetails copyWith({
     String?       name,

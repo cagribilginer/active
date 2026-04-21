@@ -1,5 +1,7 @@
 import 'package:hive/hive.dart';
 
+import 'package:active/features/places/domain/place_category.dart';
+
 /// Persisted POI record keyed by Google [placeId].
 ///
 /// A single Hive row holds both Nearby-Search fields (name, lat/lng, rating,
@@ -59,6 +61,8 @@ class CachedPoi {
 
   bool isFresh({Duration ttl = const Duration(hours: 24)}) =>
       DateTime.now().difference(cachedAt) < ttl;
+
+  PlaceCategory get category => PlaceCategory.fromTypes(types);
 }
 
 /// Origin of the last Nearby-Search sweep — used to detect when the user has

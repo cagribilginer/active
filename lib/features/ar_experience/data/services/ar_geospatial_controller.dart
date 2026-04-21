@@ -159,6 +159,7 @@ class ARGeospatialController {
     required double longitude,
     String? name,
     double altitudeAboveTerrain = 1.5,
+    String? colorHex,
   }) async {
     final raw = await _channel
         .invokeMethod<Map<Object?, Object?>>('placeTerrainAnchor', {
@@ -167,6 +168,7 @@ class ARGeospatialController {
           'longitude': longitude,
           'altitudeAboveTerrain': altitudeAboveTerrain,
           if (name != null) 'name': name,
+          if (colorHex != null) 'colorHex': colorHex,
         });
 
     final anchorId = raw?['anchorId'] as String?;

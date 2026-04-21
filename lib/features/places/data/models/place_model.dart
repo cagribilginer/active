@@ -1,3 +1,5 @@
+import 'package:active/features/places/domain/place_category.dart';
+
 class PlaceModel {
   const PlaceModel({
     required this.placeId,
@@ -28,6 +30,8 @@ class PlaceModel {
 
   /// Distance from the user's location, populated after fetching.
   final double? distanceKm;
+
+  PlaceCategory get category => PlaceCategory.fromTypes(types);
 
   PlaceModel withDistance(double km) => PlaceModel(
         placeId: placeId,

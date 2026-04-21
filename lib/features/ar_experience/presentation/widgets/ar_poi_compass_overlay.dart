@@ -13,6 +13,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
+import 'package:active/features/places/domain/place_category.dart';
 
 class ArPoiCompassOverlay extends StatefulWidget {
   const ArPoiCompassOverlay({
@@ -110,7 +111,9 @@ class _PoiDirectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, _, color) = _directionInfo(relativeBearing);
+    final PlaceCategory category = poi.category;
+    final Color categoryColor = category.color;
+    final (label, _, _) = _directionInfo(relativeBearing);
     final distText = distanceMeters < 1000
         ? '${distanceMeters.toStringAsFixed(0)} m'
         : '${(distanceMeters / 1000).toStringAsFixed(1)} km';
@@ -120,15 +123,12 @@ class _PoiDirectionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color:        const Color(0xCC1A1A2E),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.7)),
+        border: Border.all(color: categoryColor.withValues(alpha: 0.85), width: 1.5),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Transform.rotate(
-            angle: relativeBearing * 3.14159265 / 180.0,
-            child: Icon(Icons.navigation, color: color, size: 22),
-          ),
+          Icon(category.icon, color: categoryColor, size: 20),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -148,13 +148,18 @@ class _PoiDirectionCard extends StatelessWidget {
                 Text(
                   '$distText  •  $label',
                   style: TextStyle(
-                    color:      color,
+                    color:      categoryColor,
                     fontSize:   11,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 6),
+          Transform.rotate(
+            angle: relativeBearing * 3.14159265 / 180.0,
+            child: Icon(Icons.navigation, color: categoryColor, size: 18),
           ),
         ],
       ),

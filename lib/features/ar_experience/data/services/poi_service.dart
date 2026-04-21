@@ -1,6 +1,8 @@
 // lib/features/ar_experience/data/services/poi_service.dart
 import 'dart:math' as math;
 
+import 'package:active/features/places/domain/place_category.dart';
+
 /// A single Point of Interest with full geospatial data for AR anchoring.
 ///
 /// [altitude] is the WGS84 ellipsoidal height used by the native ARCore/ARKit
@@ -26,6 +28,10 @@ class PoiData {
 
   final String description;
 
+  /// Category-Driven Discovery pillar. Defaults to [PlaceCategory.other] for
+  /// mock POIs that carry no Google Places types.
+  final PlaceCategory category;
+
   const PoiData({
     required this.id,
     required this.name,
@@ -34,6 +40,7 @@ class PoiData {
     required this.altitude,
     this.altitudeAboveTerrain = 1.5,
     required this.description,
+    this.category = PlaceCategory.other,
   });
 }
 
