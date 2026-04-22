@@ -1,4 +1,7 @@
 import 'package:active/core/config/app_env.dart';
+import 'package:active/features/companion/data/repositories/ai_agent_repository_impl.dart';
+import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
 import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
@@ -45,6 +48,7 @@ Future<void> setupServiceLocator() async {
   
   // Core Services
   _setupCoreServices();
+  _setupDio();
 
   // Feature Repositories
   _setupArRepository();
@@ -60,6 +64,7 @@ Future<void> setupServiceLocator() async {
   _setupCompanionRepository();
   _setupGeminiTts();
   _setupVoiceRepository();
+  _setupAIAgentRepository();
   _setupUserProfileRepository();
   _setupAdaptiveUiRepository();
 
@@ -78,6 +83,59 @@ void _setupCoreServices() {
   // getIt.registerSingletonAsync<LocalStorageService>(
   //   () async => await LocalStorageService().init(),
   // );
+}
+
+/// Register a shared [Dio] instance pre-configured with [BASE_URL].
+///
+/// All backend-bound repositories should inject this singleton rather than
+/// creating their own [Dio] objects, so interceptors, timeouts, and base URL
+/// changes only need to be made in one place.
+///
+/// ⚠️  When [BASE_URL] is absent from `.env` (e.g. during development without
+/// a running server) we default to `http://localhost:8000` so Dio can at
+/// least instantiate.  Requests will fail with a connection error, which
+/// surfaces as an [AIAgentException] with a clear message.
+void _setupDio() {
+  getIt.registerLazySingleton<Dio>(() {
+    final baseUrl = resolveBaseUrl();
+    final effectiveBaseUrl =
+        baseUrl.isNotEmpty ? baseUrl : 'http://localhost:8000';
+
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: effectiveBaseUrl,
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        headers: {'Content-Type': 'application/json'},
+      ),
+    );
+
+    // Development logging interceptor — stripped in release builds.
+    if (kDebugMode) {
+      dio.interceptors.add(
+        LogInterceptor(
+          requestBody: false,  // full body already printed by AIAgentRepositoryImpl
+          responseBody: true,
+          logPrint: (o) => debugPrint('[Dio] $o'),
+        ),
+      );
+    }
+
+    debugPrint('✅ [DI] Dio registered (baseUrl: $effectiveBaseUrl)');
+    return dio;
+  });
+}
+
+/// Register [AIAgentRepository] as a lazy singleton backed by
+/// [AIAgentRepositoryImpl].
+///
+/// Depends on the shared [Dio] instance registered in [_setupDio] — call
+/// this AFTER [_setupDio].
+void _setupAIAgentRepository() {
+  getIt.registerLazySingleton<AIAgentRepository>(
+    () => AIAgentRepositoryImpl(dio: getIt<Dio>()),
+  );
+  debugPrint('✅ [DI] AIAgentRepository registered');
 }
 
 /// Register AR feature repositories

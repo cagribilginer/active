@@ -105,6 +105,31 @@ String resolveGeminiApiKey() {
   return fromDefine;
 }
 
+/// Gemini API key dedicated to the TTS pipeline.
+///
+/// Looks for `TTS_GEMINI_API_KEY` in `.env` first, then the generic
+/// `GEMINI_API_KEY` as a fallback so projects that share a single key
+/// still work without duplication.
+String resolveTtsGeminiApiKey() {
+  final specific = _dot('TTS_GEMINI_API_KEY');
+  if (specific.isNotEmpty) return specific;
+  const specificDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
+  if (specificDefine.isNotEmpty) return specificDefine;
+  return resolveGeminiApiKey();
+}
+
+/// Gemini API key dedicated to the Companion / chat LLM pipeline.
+///
+/// Looks for `COMPANION_GEMINI_API_KEY` in `.env` first, then the generic
+/// `GEMINI_API_KEY` as a fallback.
+String resolveCompanionGeminiApiKey() {
+  final specific = _dot('COMPANION_GEMINI_API_KEY');
+  if (specific.isNotEmpty) return specific;
+  const specificDefine = String.fromEnvironment('COMPANION_GEMINI_API_KEY');
+  if (specificDefine.isNotEmpty) return specificDefine;
+  return resolveGeminiApiKey();
+}
+
 /// Google Cloud Text-to-Speech API key.
 /// Read from `.env` `GOOGLE_TTS_API_KEY` or `--dart-define=GOOGLE_TTS_API_KEY=...`.
 /// Returns an empty string when absent — TtsService treats that as "disabled".
@@ -123,4 +148,29 @@ String resolveGoogleCloudSttApiKey() {
   if (fromDot.isNotEmpty) return fromDot;
   const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
   return fromDefine;
+}
+
+/// FastAPI (or any backend) base URL.
+///
+/// Reads `BASE_URL` from `.env` first, then `--dart-define=BASE_URL=...`.
+/// Automatically prepends `http://` when no scheme is present so that bare
+/// emulator addresses like `172.17.0.1:8000` work without manual editing.
+/// Returns an empty string when the key is absent — callers must guard
+/// against an empty URL before making network requests.
+String resolveBaseUrl() {
+  final fromDot = _dot('BASE_URL');
+  if (fromDot.isNotEmpty) return _normalizeBaseUrl(fromDot);
+  const fromDefine = String.fromEnvironment('BASE_URL');
+  if (fromDefine.isNotEmpty) return _normalizeBaseUrl(fromDefine);
+  return '';
+}
+
+/// Ensures [raw] has an `http://` or `https://` scheme and no trailing slash.
+String _normalizeBaseUrl(String raw) {
+  var url = raw.trim();
+  if (url.isEmpty) return url;
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = 'http://$url';
+  }
+  return url.replaceAll(RegExp(r'/+$'), '');
 }

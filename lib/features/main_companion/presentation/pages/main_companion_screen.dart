@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +21,12 @@ import 'package:active/features/main_companion/presentation/widgets/status_bar_p
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
-import 'package:active/features/voice/data/services/tts_service.dart';
+import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
+import 'package:active/features/companion/presentation/controllers/location_provider.dart';
+import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
+import 'package:active/features/voice/domain/models/gemini_voice.dart';
+import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
 
@@ -87,7 +93,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
     _voiceNotifier.reset();
-    GetIt.instance<TtsService>().stop().ignore();
+    ref.read(ttsProvider.notifier).stop().ignore();
     _autoSendTimer?.cancel();
     _inputController.dispose();
 
@@ -274,13 +280,158 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     await NearbyPlacesSheet.show(context);
   }
 
-  Future<void> _handleSend(String text) async {
+  /// Handles every outbound user message — typed or transcribed.
+  ///
+  /// [modality] is `'voice'` when called from the STT auto-send timer and
+  /// `'text'` (default) when called from the keyboard send button.
+  ///
+  /// The AI-agent context-packet dispatch is launched fire-and-forget so it
+  /// never delays or blocks the Gemini companion chat stream.
+  Future<void> _handleSend(String text, {String modality = 'text'}) async {
     if (text.trim().isEmpty) return;
 
     FocusManager.instance.primaryFocus?.unfocus();
     _inputController.clear();
 
+    // Dispatch the ContextPacket to the FastAPI backend in parallel.
+    // Errors inside _dispatchToAIAgent are caught and logged — they must
+    // never crash or stall the companion chat.
+    unawaited(_dispatchToAIAgent(text.trim(), modality));
+
     await MainCompanionMessageController.sendMessage(ref: ref, text: text);
+  }
+
+  // ── [TEMP] Mock-backend TTS test ─────────────────────────────────────────
+  // Remove this method and its FAB once the real backend integration is verified.
+
+  /// Simulates a backend JSON response and feeds the extracted text to the TTS
+  /// pipeline.  Useful for validating the end-to-end audio path without a live
+  /// server.
+  ///
+  /// Mock payload mirrors the shape the backend will eventually return:
+  ///   { "ai_response": "<spoken text>", "voice_mode": "<voice label>" }
+  ///
+  /// [voice_mode] → [GeminiVoice] mapping:
+  ///   "friendly"       → Kore   (warm, clear)
+  ///   "authoritative"  → Charon (deep, confident)
+  ///   "playful"        → Puck   (upbeat)
+  ///   "calm"           → Fenrir (steady)
+  ///   "warm"           → Aoede  (melodic)
+  ///   <anything else>  → Kore   (default)
+  Future<void> _testMockBackendTTS() async {
+    final mockJsonResponse = '''{
+    "ai_response": "Hi, I'm your assistant! It's so nice talking to you.",
+      "voice_mode": "friendly"
+      }''';
+
+    debugPrint('[TTS Mock] Raw mock JSON → $mockJsonResponse');
+
+    final Map<String, dynamic> parsed;
+    try {
+      parsed = jsonDecode(mockJsonResponse) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[TTS Mock] ❌ JSON parse error: $e');
+      return;
+    }
+
+    final aiResponse = (parsed['ai_response'] as String? ?? '').trim();
+    final voiceMode  = (parsed['voice_mode']  as String? ?? '').toLowerCase();
+
+    debugPrint('[TTS Mock] ai_response : "$aiResponse"');
+    debugPrint('[TTS Mock] voice_mode  : "$voiceMode"');
+
+    if (aiResponse.isEmpty) {
+      debugPrint('[TTS Mock] ai_response is empty — skipping TTS.');
+      return;
+    }
+
+    final voice = switch (voiceMode) {
+      'friendly'      => GeminiVoice.kore,
+      'authoritative' => GeminiVoice.charon,
+      'playful'       => GeminiVoice.puck,
+      'calm'          => GeminiVoice.fenrir,
+      'warm'          => GeminiVoice.aoede,
+      _               => GeminiVoice.defaultVoice,
+    };
+
+    debugPrint('[TTS Mock] Mapped voice_mode "$voiceMode" → ${voice.apiName}');
+
+    try {
+      await ref.read(ttsProvider.notifier).speak(aiResponse, voice: voice);
+      debugPrint('[TTS Mock] ✅ TTS speak() completed successfully.');
+    } catch (e) {
+      debugPrint('[TTS Mock] ❌ TTS error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('TTS error: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  // ── end [TEMP] ────────────────────────────────────────────────────────────
+
+  /// Fetches live sensor + weather data and posts a [ContextPacketModel] to
+  /// the AI-agent backend via [AIAgentRepository].
+  ///
+  /// Intentionally fire-and-forget: the companion chat must keep working even
+  /// if the backend is down, slow, or returns an error.
+  ///
+  /// ## Data-fetch strategy
+  /// 1. Location + device status are fetched concurrently (both are required).
+  /// 2. Weather is fetched after location succeeds (needs real lat/lon).
+  ///    If the Open-Meteo call fails, [processInteraction] receives `null`
+  ///    and the repository substitutes its own safe placeholder — the packet
+  ///    is **always** sent regardless of weather-fetch outcome.
+  Future<void> _dispatchToAIAgent(String text, String modality) async {
+    debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
+    try {
+      // Step 1 — Refresh location + device status concurrently.
+      await Future.wait([
+        ref.read(locationNotifierProvider.notifier).fetch(),
+        ref.read(deviceStatusNotifierProvider.notifier).fetch(),
+      ]);
+
+      final location = ref.read(locationNotifierProvider).valueOrNull;
+      final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
+
+      if (location == null) {
+        debugPrint('[AIAgent] ⚠ Location unavailable — context packet skipped.');
+        return;
+      }
+      if (status == null) {
+        debugPrint('[AIAgent] ⚠ Device status unavailable — context packet skipped.');
+        return;
+      }
+
+      // Step 2 — Fetch live weather using the real GPS coordinates.
+      // Returns null on any failure; the repository will use its fallback.
+      final weather = await ref
+          .read(weatherNotifierProvider.notifier)
+          .fetchWeather(location.latitude, location.longitude);
+
+      if (weather == null) {
+        debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
+      }
+
+      // Step 3 — Assemble and POST the ContextPacket.
+      await GetIt.instance<AIAgentRepository>().processInteraction(
+        text:     text,
+        modality: modality,
+        location: location,
+        status:   status,
+        weather:  weather, // null → repository substitutes safe placeholder
+      );
+
+      // Confirms the call returned without freezing.
+      debugPrint('[AIAgent] ✅ processInteraction completed — packet delivered.');
+    } catch (e) {
+      // Non-fatal: log and continue.  The companion chat is unaffected.
+      debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
+    }
   }
 
   @override
@@ -295,7 +446,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          if (mounted) _handleSend(_inputController.text.trim());
+          // modality: 'voice' — this path is only reached after STT transcription.
+          if (mounted) _handleSend(_inputController.text.trim(), modality: 'voice');
         });
       }
     });
@@ -386,6 +538,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // ── [TEMP] TTS mock-test button — remove after verification ──
+                    FloatingActionButton.small(
+                      heroTag: 'debug_tts_mock',
+                      backgroundColor: Colors.green.shade600,
+                      onPressed: _testMockBackendTTS,
+                      tooltip: '[TEMP] Test TTS with mock backend response',
+                      child: const Icon(Icons.record_voice_over_outlined),
+                    ),
+                    const SizedBox(height: 12),
+                    // ── end [TEMP] ───────────────────────────────────────────────
                     FloatingActionButton.small(
                       heroTag: 'open_map',
                       onPressed: _openMapPage,
@@ -414,10 +576,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               bottom: keyboardInset,
               child: SafeArea(
                 top: false,
-                child: CompanionInputBar(
-                  controller: _inputController,
-                  onSend: _handleSend,
-                ),
+                  child: CompanionInputBar(
+                    controller: _inputController,
+                    // Lambda wrapper: onSend is ValueChanged<String> (void Function(String))
+                    // and can't accept a named param tearoff directly.
+                    // Default modality is 'text' for keyboard input.
+                    onSend: (text) => _handleSend(text),
+                  ),
               ),
             ),
 
