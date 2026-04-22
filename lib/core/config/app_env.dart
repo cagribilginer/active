@@ -174,3 +174,13 @@ String _normalizeBaseUrl(String raw) {
   }
   return url.replaceAll(RegExp(r'/+$'), '');
 }
+
+/// Stadia Maps API key used by the AR mini-map raster tile layer.
+/// Read from `.env` `STADIA_MAPS_API_KEY` or
+/// `--dart-define=STADIA_MAPS_API_KEY=...`.
+String resolveStadiaMapsApiKey() {
+  final fromDot = _dot('STADIA_MAPS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('STADIA_MAPS_API_KEY');
+  return fromDefine;
+}

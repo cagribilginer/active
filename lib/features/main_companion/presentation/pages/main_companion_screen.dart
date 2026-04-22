@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -8,7 +9,9 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/presentation/pages/ar_mini_map_debug_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
@@ -565,10 +568,31 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                       onPressed: _openChatPage,
                       child: const Icon(Icons.chat_bubble_outline),
                     ),
+                    if (kDebugMode) ...[
+                      const SizedBox(height: 12),
+                      FloatingActionButton.small(
+                        heroTag: 'mini_map_debug',
+                        onPressed: () => ArMiniMapDebugPage.push(context),
+                        tooltip: 'Mini-Map Debug',
+                        child: const Icon(Icons.bug_report_outlined),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
+
+            // ── 2D mini-map (heading-up, OSM tiles) ───────────────────────────
+            if (_isArActive)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: keyboardInset + 90,
+                child: const SafeArea(
+                  top: false,
+                  child: Center(child: ArMiniMap()),
+                ),
+              ),
 
             Positioned(
               left: 0,
