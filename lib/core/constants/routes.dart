@@ -12,6 +12,7 @@ class Routes {
   static const String tripSummary = '/trip-summary';
   static const String onboarding = '/onboarding';
   static const String mainCompanion = '/main-companion';
+  static const String auth = '/auth';
 }
 
 /// Navigation argument classes

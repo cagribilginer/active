@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:active/core/constants/routes.dart';
+import 'package:active/features/auth/presentation/pages/auth_screen.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_experience_page.dart';
 import 'package:active/features/companion/presentation/pages/companion_chat_page.dart';
@@ -14,6 +15,7 @@ class AppRouter {
 
   /// Define all named routes
   static final Map<String, WidgetBuilder> routes = {
+    Routes.auth: (context) => const AuthScreen(),
     Routes.home: (context) => const HomePage(),
     Routes.navigation: (context) => const NavigationPage(),
     Routes.arExperience: (context) => const ArExperiencePage(),
@@ -26,6 +28,8 @@ class AppRouter {
   /// Handle onGenerateRoute for dynamic route generation
   static Route<dynamic>? onGenerateRoute(RouteSettings settings) {
     switch (settings.name) {
+      case Routes.auth:
+        return _buildPageRoute(const AuthScreen());
       case Routes.home:
         return _buildPageRoute(const HomePage());
       case Routes.navigation:

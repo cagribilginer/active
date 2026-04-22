@@ -13,7 +13,19 @@ class ProfileIconButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sessionAsync = ref.watch(authStateProvider);
+    final isGuest = ref.watch(isGuestProvider);
     final profile = ref.watch(profileProvider);
+
+    // Guest users tapping the profile icon are sent back to AuthScreen.
+    // We reset the guest flag so AppGate reactively switches to AuthScreen
+    // rather than pushing a new route on top (keeps the nav stack clean).
+    void onProfileTap() {
+      if (isGuest) {
+        ref.read(isGuestProvider.notifier).state = false;
+        return;
+      }
+      Navigator.pushNamed(context, Routes.userProfile);
+    }
 
     return sessionAsync.when(
       data: (session) {
@@ -25,15 +37,17 @@ class ProfileIconButton extends ConsumerWidget {
         if (!isLoggedIn) {
           return FloatingActionButton.small(
             heroTag: null,
-            onPressed: () => Navigator.pushNamed(context, Routes.userProfile),
+            onPressed: onProfileTap,
             backgroundColor: Theme.of(context).colorScheme.secondary,
             foregroundColor: Colors.white,
-            child: const Icon(Icons.person_outline_rounded),
+            child: isGuest
+                ? const Icon(Icons.person_off_outlined)
+                : const Icon(Icons.person_outline_rounded),
           );
         }
 
         return InkResponse(
-          onTap: () => Navigator.pushNamed(context, Routes.userProfile),
+          onTap: onProfileTap,
           radius: size,
           child: CircleAvatar(
             radius: size / 2,
@@ -57,16 +71,12 @@ class ProfileIconButton extends ConsumerWidget {
         height: size,
         child: const CircularProgressIndicator(strokeWidth: 2),
       ),
-      error: (_, __) => InkResponse(
-        onTap: () => Navigator.pushNamed(context, Routes.userProfile),
-        radius: size,
-        child: FloatingActionButton.small(
-          heroTag: null,
-          onPressed: () => Navigator.pushNamed(context, Routes.userProfile),
-          backgroundColor: Theme.of(context).colorScheme.secondary,
-          foregroundColor: Colors.white,
-          child: const Icon(Icons.person_outline_rounded),
-        ),
+      error: (_, __) => FloatingActionButton.small(
+        heroTag: null,
+        onPressed: onProfileTap,
+        backgroundColor: Theme.of(context).colorScheme.secondary,
+        foregroundColor: Colors.white,
+        child: const Icon(Icons.person_outline_rounded),
       ),
     );
   }

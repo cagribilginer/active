@@ -1,0 +1,88 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+/// Neo-Brutalist design tokens for the Auth screens.
+///
+/// Palette: warm cream background, lime-yellow accent, solid black borders
+/// and hard-drop shadows — zero blur radius throughout.
+class NeoColors {
+  static const Color cream      = Color(0xFFFFFBEA);
+  static const Color limeYellow = Color(0xFFE8FF57);
+  static const Color black      = Color(0xFF0D0D0D);
+  static const Color white      = Color(0xFFFFFFFF);
+  static const Color cardBg     = Color(0xFFFFFFFF);
+  static const Color textPrimary   = Color(0xFF0D0D0D);
+  static const Color textSecondary = Color(0xFF555555);
+  static const Color textHint      = Color(0xFF999999);
+  static const Color error  = Color(0xFFFF3B30);
+  static const Color success = Color(0xFF34C759);
+}
+
+class NeoDimensions {
+  static const double borderWidth   = 2.0;
+  static const double shadowOffset  = 4.0;
+  static const double pressedOffset = 1.5;
+}
+
+class NeoShadows {
+  static BoxShadow get hard => const BoxShadow(
+    color: NeoColors.black,
+    offset: Offset(NeoDimensions.shadowOffset, NeoDimensions.shadowOffset),
+    blurRadius: 0,
+  );
+
+  static BoxShadow get pressed => const BoxShadow(
+    color: NeoColors.black,
+    offset: Offset(NeoDimensions.pressedOffset, NeoDimensions.pressedOffset),
+    blurRadius: 0,
+  );
+}
+
+class NeoTextStyles {
+  static TextStyle get displayLg => GoogleFonts.spaceGrotesk(
+    fontSize: 36,
+    fontWeight: FontWeight.w800,
+    color: NeoColors.textPrimary,
+    letterSpacing: -1.0,
+    height: 1.1,
+  );
+
+  static TextStyle get titleMd => GoogleFonts.spaceGrotesk(
+    fontSize: 22,
+    fontWeight: FontWeight.w700,
+    color: NeoColors.textPrimary,
+    letterSpacing: -0.5,
+  );
+
+  static TextStyle get labelLg => GoogleFonts.spaceGrotesk(
+    fontSize: 16,
+    fontWeight: FontWeight.w700,
+    color: NeoColors.textPrimary,
+    letterSpacing: 0.2,
+  );
+
+  static TextStyle get bodyMd => GoogleFonts.inter(
+    fontSize: 14,
+    fontWeight: FontWeight.w400,
+    color: NeoColors.textSecondary,
+    height: 1.5,
+  );
+
+  static TextStyle get bodySm => GoogleFonts.inter(
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+    color: NeoColors.textHint,
+  );
+
+  static TextStyle get hintSm => GoogleFonts.inter(
+    fontSize: 14,
+    fontWeight: FontWeight.w400,
+    color: NeoColors.textHint,
+  );
+
+  static TextStyle get tabLabel => GoogleFonts.spaceGrotesk(
+    fontSize: 15,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 0.1,
+  );
+}
