@@ -34,6 +34,10 @@ const Duration kAccuracyPollInterval = Duration(seconds: 2);
 /// Method name for querying an anchor's current AR world-space pose.
 const String kMethodGetAnchorPose = 'getAnchorPose';
 
+/// Toggles the LiDAR-based per-pixel occlusion shader on iPhone Pro /
+/// iPad Pro devices. Silently ignored on hardware without scene depth.
+const String kMethodSetSceneDepthOcclusion = 'setSceneDepthOcclusion';
+
 /// Re-resolve the terrain anchor when horizontal accuracy improves by at
 /// least this many metres since the last placement.
 const double kReanchorImprovementThreshold = 5.0;

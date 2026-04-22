@@ -2,7 +2,9 @@ import ARCoreGARSession
 import ARCoreGeospatial
 import ARKit
 import CoreLocation
+import CoreVideo
 import Flutter
+import Metal
 import SceneKit
 import UIKit
 
@@ -59,6 +61,26 @@ class ARPlatformView: NSObject,
   /// Cached result from the last `checkVpsAvailability` call.
   private var vpsAvailability: String = "Unknown"
 
+  // MARK: - LiDAR SceneDepth occlusion
+
+  /// True when the running ARConfiguration accepted `.smoothedSceneDepth`
+  /// (LiDAR-equipped devices only: iPhone 12 Pro and later, iPad Pro).
+  private var sceneDepthSupported: Bool = false
+
+  /// Runtime switch. Auto-enabled on supported hardware; Flutter can override
+  /// via `setSceneDepthOcclusion` for debug A/B comparison.
+  private var sceneDepthOcclusionEnabled: Bool = false
+
+  /// CVMetalTextureCache-backed depth texture, refreshed each ARFrame.
+  /// Held as a strong ref so the MTLTexture stays valid for SceneKit sampling.
+  private var depthTextureCache: CVMetalTextureCache?
+  private var currentDepthTextureRef: CVMetalTexture?
+  private var depthMaterialProperty: SCNMaterialProperty?
+
+  /// Latest 4x4 affine (viewport-UV → depth-buffer-UV) derived from
+  /// ARFrame.displayTransform. Pushed to each POI material every frame.
+  private var currentDisplayTransform: SCNMatrix4 = SCNMatrix4Identity
+
   // MARK: - VPS pre-session check
 
   /// Timer that monitors earth tracking state after session init.
@@ -105,6 +127,18 @@ class ARPlatformView: NSObject,
     // ARKit resets pointOfView on session start, so we also re-apply in
     // session(_:cameraDidChangeTrackingState:).
     applyDepthRange()
+
+    if let device = arSCNView.device ?? MTLCreateSystemDefaultDevice() {
+      var cache: CVMetalTextureCache?
+      let status = CVMetalTextureCacheCreate(
+        kCFAllocatorDefault, nil, device, nil, &cache
+      )
+      if status == kCVReturnSuccess {
+        depthTextureCache = cache
+      } else {
+        print("[ARPlatformView] ⚠️ CVMetalTextureCacheCreate failed (status=\(status)) — occlusion disabled")
+      }
+    }
 
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
     arSCNView.addGestureRecognizer(tap)
@@ -196,6 +230,7 @@ class ARPlatformView: NSObject,
     case "getGeospatialAccuracy":   getGeospatialAccuracy(result: result)
     case "checkVpsAvailability":    checkVpsAvailability(result: result)
     case "setShowFeaturePoints":    setShowFeaturePoints(call: call, result: result)
+    case "setSceneDepthOcclusion":  setSceneDepthOcclusion(call: call, result: result)
     case "spawnLocalSphere":        spawnLocalSphere(result: result)
     default:                        result(FlutterMethodNotImplemented)
     }
@@ -227,6 +262,22 @@ class ARPlatformView: NSObject,
       world.planeDetection = [.horizontal, .vertical]
       config = world
       print("[ARPlatformView] Starting ARWorldTrackingConfiguration (gravity+heading fallback)")
+    }
+
+    // LiDAR gate: request smoothedSceneDepth only if the chosen configuration
+    // supports it (iPhone 12 Pro / iPad Pro and later). supportsFrameSemantics
+    // is a class method on ARConfiguration, so probing via `type(of: config)`
+    // works for both ARGeoTrackingConfiguration and ARWorldTrackingConfiguration.
+    let wantedSemantics: ARConfiguration.FrameSemantics = [.smoothedSceneDepth]
+    if type(of: config).supportsFrameSemantics(wantedSemantics) {
+      config.frameSemantics.insert(.smoothedSceneDepth)
+      sceneDepthSupported = true
+      sceneDepthOcclusionEnabled = true
+      print("[ARPlatformView] ✅ LiDAR smoothedSceneDepth enabled — occlusion ON")
+    } else {
+      sceneDepthSupported = false
+      sceneDepthOcclusionEnabled = false
+      print("[ARPlatformView] LiDAR smoothedSceneDepth unsupported on this device — occlusion OFF")
     }
 
     arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
@@ -601,6 +652,18 @@ class ARPlatformView: NSObject,
     result(nil)
   }
 
+  // MARK: - setSceneDepthOcclusion
+
+  /// Flutter-side toggle for the LiDAR depth-based occlusion shader.
+  /// Silently ignored on devices where `sceneDepthSupported == false` —
+  /// the Dart layer is expected to gate the UI, this is just a safety clamp.
+  private func setSceneDepthOcclusion(call: FlutterMethodCall, result: FlutterResult) {
+    let requested = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
+    sceneDepthOcclusionEnabled = requested && sceneDepthSupported
+    print("[ARPlatformView] sceneDepthOcclusion → \(sceneDepthOcclusionEnabled) (requested=\(requested), supported=\(sceneDepthSupported))")
+    result(nil)
+  }
+
   // MARK: - GARSession frame feed
 
   private func startFrameFeedTimer() {
@@ -683,6 +746,15 @@ class ARPlatformView: NSObject,
     garSession = nil
     vpsAvailability = "Unknown"
 
+    sceneDepthSupported = false
+    sceneDepthOcclusionEnabled = false
+    currentDepthTextureRef = nil
+    depthMaterialProperty = nil
+    currentDisplayTransform = SCNMatrix4Identity
+    if let cache = depthTextureCache {
+      CVMetalTextureCacheFlush(cache, 0)
+    }
+
     print("[ARPlatformView] Session teardown complete")
   }
 
@@ -704,6 +776,7 @@ class ARPlatformView: NSObject,
     mat.diffuse.contents = makeCircleImage(fill: tint)
     mat.isDoubleSided    = true
     mat.lightingModel    = .constant  // unlit — stays bright in any lighting
+    applyDepthOcclusionModifier(to: mat)
     plane.materials      = [mat]
 
     let node      = SCNNode(geometry: plane)
@@ -727,6 +800,7 @@ class ARPlatformView: NSObject,
     circleMat.diffuse.contents = makeCircleImage(fill: tint)
     circleMat.isDoubleSided    = true
     circleMat.lightingModel    = .constant
+    applyDepthOcclusionModifier(to: circleMat)
     circlePlane.materials      = [circleMat]
     let circleNode = SCNNode(geometry: circlePlane)
     container.addChildNode(circleNode)
@@ -744,6 +818,7 @@ class ARPlatformView: NSObject,
     textMat.diffuse.contents = UIColor.white
     textMat.lightingModel    = .constant
     textMat.isDoubleSided    = true
+    applyDepthOcclusionModifier(to: textMat)
     text.materials           = [textMat]
 
     let textNode = SCNNode(geometry: text)
@@ -767,6 +842,7 @@ class ARPlatformView: NSObject,
     pillMat.diffuse.contents = UIColor.black.withAlphaComponent(0.55)
     pillMat.lightingModel    = .constant
     pillMat.isDoubleSided    = true
+    applyDepthOcclusionModifier(to: pillMat)
     pill.materials           = [pillMat]
     pill.cornerRadius        = 0.02
     let pillNode = SCNNode(geometry: pill)
@@ -804,12 +880,196 @@ class ARPlatformView: NSObject,
     return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
   }
 
+  // MARK: - LiDAR depth occlusion shader
+
+  /// Attaches the fragment-stage occlusion modifier to a SCNMaterial, but
+  /// only when the running configuration reports LiDAR depth support.
+  /// On non-LiDAR devices the material is returned unchanged — zero
+  /// shader overhead, so the fallback codepath stays at parity with main.
+  private func applyDepthOcclusionModifier(to material: SCNMaterial) {
+    guard sceneDepthSupported else { return }
+    material.shaderModifiers = [.fragment: Self.occlusionFragmentModifier]
+
+    // Seed the uniforms so the material renders cleanly even before the
+    // first ARFrame arrives (u_occlusionEnabled = 0 → passthrough).
+    material.setValue(NSNumber(value: 0.0),
+                      forKey: "u_occlusionEnabled")
+    material.setValue(NSValue(scnMatrix4: SCNMatrix4Identity),
+                      forKey: "u_displayTransform")
+  }
+
+  /// Fragment shader modifier that discards the POI billboard fragment when
+  /// the LiDAR depth buffer reports a closer physical surface at the same
+  /// screen pixel. Runs entirely on the GPU — pixel-accurate at 60 fps.
+  ///
+  /// Convention notes:
+  ///   • `_surface.position` is camera-space. In SceneKit + Metal, Z is
+  ///     negative in front of the camera, so positive distance = -z.
+  ///   • `scn_frame.projectionTransform` is the current frame's projection
+  ///     matrix — available to every SceneKit shader modifier.
+  ///   • ARKit displayTransform maps normalized image → normalized viewport.
+  ///     We upload its inverse so we can sample the depth buffer at the
+  ///     same on-screen pixel our fragment lives at.
+  ///   • 5 cm bias absorbs residual LiDAR jitter and avoids z-acne when a
+  ///     billboard is anchored flush against a wall surface.
+  private static let occlusionFragmentModifier: String = """
+  #pragma arguments
+  texture2d<float, access::sample> u_depthTex;
+  float4x4 u_displayTransform;
+  float u_occlusionEnabled;
+
+  #pragma body
+  if (u_occlusionEnabled > 0.5) {
+      float4 clip = scn_frame.projectionTransform * float4(_surface.position, 1.0);
+      if (clip.w > 0.0) {
+          float2 ndc = clip.xy / clip.w;
+          float2 screenUV = ndc * 0.5 + 0.5;
+          screenUV.y = 1.0 - screenUV.y;
+
+          float4 mapped = u_displayTransform * float4(screenUV, 0.0, 1.0);
+          float2 depthUV = mapped.xy;
+
+          if (depthUV.x >= 0.0 && depthUV.x <= 1.0 &&
+              depthUV.y >= 0.0 && depthUV.y <= 1.0) {
+              constexpr sampler s(mag_filter::linear,
+                                  min_filter::linear,
+                                  address::clamp_to_edge);
+              float realDepth = u_depthTex.sample(s, depthUV).r;
+              float fragDepth = -_surface.position.z;
+              if (realDepth > 0.0 && fragDepth > realDepth + 0.05) {
+                  discard_fragment();
+              }
+          }
+      }
+  }
+  """
+
   // MARK: - ARSessionDelegate
 
   func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
     // Re-apply depth range each time ARKit rebuilds the camera node.
     applyDepthRange()
     print("[ARPlatformView] Tracking state: \(camera.trackingState)")
+  }
+
+  // MARK: - ARSessionDelegate — LiDAR depth pump
+
+  /// Per-frame callback. When LiDAR depth is available, converts the
+  /// CVPixelBuffer into a Metal texture (via CVMetalTextureCache, zero-copy
+  /// on Apple silicon), recomputes the viewport→depth-buffer UV transform,
+  /// and pushes both as uniforms on every POI material.
+  ///
+  /// Cost is a handful of pointer rebinds per frame — the heavy lifting
+  /// (depth sampling + per-fragment discard) happens in the shader modifier.
+  func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    guard
+      sceneDepthOcclusionEnabled,
+      sceneDepthSupported,
+      let cache = depthTextureCache
+    else { return }
+
+    guard let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else {
+      return
+    }
+    let depthMap = sceneDepth.depthMap  // kCVPixelFormatType_DepthFloat32
+
+    let width  = CVPixelBufferGetWidth(depthMap)
+    let height = CVPixelBufferGetHeight(depthMap)
+
+    var cvTex: CVMetalTexture?
+    let status = CVMetalTextureCacheCreateTextureFromImage(
+      kCFAllocatorDefault,
+      cache,
+      depthMap,
+      nil,
+      .r32Float,
+      width,
+      height,
+      0,
+      &cvTex
+    )
+
+    guard status == kCVReturnSuccess,
+          let cvTex,
+          let mtlTex = CVMetalTextureGetTexture(cvTex)
+    else { return }
+
+    // Hold the CVMetalTexture ref so the MTLTexture doesn't get recycled
+    // back into the cache before SceneKit samples it this frame.
+    currentDepthTextureRef = cvTex
+
+    // Build viewport-UV → depth-buffer-UV mapping.
+    //
+    // ARFrame.displayTransform(for:viewportSize:) returns a CGAffineTransform
+    // that maps normalized image coords (0..1 of the captured buffer) into
+    // normalized viewport coords for the given orientation. We want the
+    // inverse: viewport → image.
+    let viewportSize = arSCNView.bounds.size
+    if viewportSize.width > 0 && viewportSize.height > 0 {
+      let orientation = Self.currentUIInterfaceOrientation()
+      let dt = frame.displayTransform(for: orientation, viewportSize: viewportSize)
+      let inv = dt.inverted()
+      currentDisplayTransform = Self.affineToSCNMatrix(inv)
+    }
+
+    // Lazy-create (or update) the shared SCNMaterialProperty that carries
+    // the depth texture into every POI material's shader modifier.
+    if depthMaterialProperty == nil {
+      depthMaterialProperty = SCNMaterialProperty(contents: mtlTex)
+    } else {
+      depthMaterialProperty?.contents = mtlTex
+    }
+
+    propagateOcclusionUniforms()
+  }
+
+  /// Walks every POI node and pushes the current depth texture / transform /
+  /// enable flag onto each material's shader modifier uniforms.
+  ///
+  /// Setting the same `SCNMaterialProperty` on many materials is cheap —
+  /// SceneKit diffs the property pointer before rebinding on the GPU.
+  private func propagateOcclusionUniforms() {
+    guard let depthProp = depthMaterialProperty else { return }
+
+    let enabledNum = NSNumber(value: sceneDepthOcclusionEnabled ? 1.0 : 0.0)
+    let xformValue = NSValue(scnMatrix4: currentDisplayTransform)
+
+    for node in terrainAnchorNodes.values {
+      node.enumerateHierarchy { child, _ in
+        guard let materials = child.geometry?.materials else { return }
+        for mat in materials {
+          guard mat.shaderModifiers?[.fragment] != nil else { continue }
+          mat.setValue(depthProp,   forKey: "u_depthTex")
+          mat.setValue(xformValue,  forKey: "u_displayTransform")
+          mat.setValue(enabledNum,  forKey: "u_occlusionEnabled")
+        }
+      }
+    }
+  }
+
+  /// Embeds a 2D CGAffineTransform into a 4x4 SCNMatrix for shader upload.
+  /// Columns 0/1 carry the 2x2 rotation/scale, column 3 carries the translation.
+  private static func affineToSCNMatrix(_ t: CGAffineTransform) -> SCNMatrix4 {
+    var m = SCNMatrix4Identity
+    m.m11 = Float(t.a);  m.m12 = Float(t.b);  m.m13 = 0; m.m14 = 0
+    m.m21 = Float(t.c);  m.m22 = Float(t.d);  m.m23 = 0; m.m24 = 0
+    m.m31 = 0;           m.m32 = 0;           m.m33 = 1; m.m34 = 0
+    m.m41 = Float(t.tx); m.m42 = Float(t.ty); m.m43 = 0; m.m44 = 1
+    return m
+  }
+
+  /// ARFrame.displayTransform is orientation-sensitive. We query the
+  /// currently active window's interfaceOrientation so the mapping is correct
+  /// whether the user is in portrait, portrait-upside-down, or either landscape.
+  private static func currentUIInterfaceOrientation() -> UIInterfaceOrientation {
+    if let scene = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .first(where: { $0.activationState == .foregroundActive })
+        ?? UIApplication.shared.connectedScenes
+          .compactMap({ $0 as? UIWindowScene }).first {
+      return scene.interfaceOrientation
+    }
+    return .portrait
   }
 
   func session(_ session: ARSession, didFailWithError error: Error) {
@@ -905,17 +1165,18 @@ class ARPlatformView: NSObject,
     if let h = latestHeading { hdgAcc = h.headingAccuracy }
 
     result([
-      "horizontalAccuracy" : hAcc,
-      "verticalAccuracy"   : vAcc,
-      "headingAccuracy"    : hdgAcc,
-      "heading"            : heading,
-      "latitude"           : loc.coordinate.latitude,
-      "longitude"          : loc.coordinate.longitude,
-      "altitude"           : loc.altitude,
-      "trackingMode"       : trackingMode,
-      "sessionState"       : sessionState,
-      "vpsAvailability"    : vpsAvailability,
-      "earthState"         : earthState,
+      "horizontalAccuracy"  : hAcc,
+      "verticalAccuracy"    : vAcc,
+      "headingAccuracy"     : hdgAcc,
+      "heading"             : heading,
+      "latitude"            : loc.coordinate.latitude,
+      "longitude"           : loc.coordinate.longitude,
+      "altitude"            : loc.altitude,
+      "trackingMode"        : trackingMode,
+      "sessionState"        : sessionState,
+      "vpsAvailability"     : vpsAvailability,
+      "earthState"          : earthState,
+      "sceneDepthSupported" : sceneDepthSupported,
     ] as [String: Any])
   }
 

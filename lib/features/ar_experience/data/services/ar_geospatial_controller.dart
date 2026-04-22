@@ -14,6 +14,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/constants/ar_constants.dart';
+
 class AnchorResult {
   final String anchorId;
   const AnchorResult({required this.anchorId});
@@ -249,6 +251,25 @@ class ARGeospatialController {
       });
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] setShowFeaturePoints: ${e.message}');
+    }
+  }
+
+  // ── LiDAR SceneDepth occlusion ────────────────────────────────────────────
+
+  /// Runtime toggle for the LiDAR-backed occlusion shader. Only has effect on
+  /// iPhone Pro / iPad Pro. Gate the UI with
+  /// `ArSessionService.sceneDepthSupported` to avoid offering the switch on
+  /// devices where it can't take effect.
+  Future<void> setSceneDepthOcclusion(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>(
+        kMethodSetSceneDepthOcclusion,
+        {'enabled': enabled},
+      );
+    } on PlatformException catch (e) {
+      debugPrint(
+        '[ARGeospatialController] setSceneDepthOcclusion: ${e.message}',
+      );
     }
   }
 

@@ -165,6 +165,15 @@ class ArSessionService {
   String _earthState = 'Disabled';
   String get earthState => _earthState;
 
+  // ── LiDAR SceneDepth capability ──────────────────────────────────────────
+  //
+  // Populated from the native accuracy-poll response. True only when the
+  // running ARConfiguration accepted `.smoothedSceneDepth` (iPhone 12 Pro
+  // class hardware and later). UI should gate the occlusion toggle on this
+  // so the switch doesn't appear on non-LiDAR devices.
+  bool _sceneDepthSupported = false;
+  bool get sceneDepthSupported => _sceneDepthSupported;
+
   /// True only when VPS is geographically available **and** the device has
   /// achieved sub-10 m horizontal accuracy through visual localization.
   bool get isVpsLocalized =>
@@ -357,6 +366,7 @@ class ArSessionService {
         _vpsAvailability = VpsAvailabilityX.fromString(vpsStr);
       }
       _earthState = (raw['earthState'] as String?) ?? 'Disabled';
+      _sceneDepthSupported = (raw['sceneDepthSupported'] as bool?) ?? false;
 
       // Re-check VPS availability when still unknown (server may not have
       // responded yet on first poll).
@@ -791,6 +801,24 @@ class ArSessionService {
     await _pollGeospatialAccuracy();
   }
 
+  // ── LiDAR occlusion toggle ──────────────────────────────────────────────────
+
+  /// Forwards the runtime occlusion toggle to native. Exposed through the
+  /// service so UI code can keep using the injected `_arSessionService`
+  /// singleton instead of instantiating a fresh `ARGeospatialController`.
+  Future<void> setSceneDepthOcclusion(bool enabled) async {
+    if (_controller == null) return;
+    await _controller!.setSceneDepthOcclusion(enabled);
+  }
+
+  /// Forwards the feature-point debug toggle to the injected controller,
+  /// keeping the service-owned singleton as the single source of channel
+  /// traffic.
+  Future<void> setShowFeaturePoints(bool enabled) async {
+    if (_controller == null) return;
+    await _controller!.setShowFeaturePoints(enabled);
+  }
+
   // ── Pause ─────────────────────────────────────────────────────────────────────
 
   /// Stops polling and releases the controller reference.
@@ -812,6 +840,7 @@ class ArSessionService {
     _confidence = GeospatialConfidence.none;
     _vpsAvailability = VpsAvailability.unknown;
     _earthState = 'Disabled';
+    _sceneDepthSupported = false;
     _beaconPlaced = false;
     _placingBeacon = false;
     _placementHAcc = double.infinity;

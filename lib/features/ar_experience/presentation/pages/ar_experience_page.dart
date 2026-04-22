@@ -71,6 +71,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   // ── Debug overlay ─────────────────────────────────────────────────────
   bool _showDebugOverlay = false;
   bool _featurePointsEnabled = false;
+  // Matches the native auto-on default for LiDAR-capable devices. The
+  // toggle is still only rendered when `sceneDepthSupported` is true, so
+  // this flag is inert on non-Pro hardware.
+  bool _occlusionEnabled = true;
   bool _isVpsBlockingDialogShown = false;
 
   @override
@@ -374,7 +378,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   void _toggleFeaturePoints() {
     final next = !_featurePointsEnabled;
     _featurePointsEnabled = next;
-    ARGeospatialController().setShowFeaturePoints(next);
+    _arSessionService.setShowFeaturePoints(next);
+    setState(() {});
+  }
+
+  void _toggleSceneDepthOcclusion() {
+    final next = !_occlusionEnabled;
+    _occlusionEnabled = next;
+    _arSessionService.setSceneDepthOcclusion(next);
     setState(() {});
   }
 
@@ -1146,6 +1157,29 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 ],
               ),
             ),
+            if (_arSessionService.sceneDepthSupported) ...[
+              const SizedBox(height: 6),
+              GestureDetector(
+                onTap: _toggleSceneDepthOcclusion,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _occlusionEnabled
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank,
+                      color: Colors.cyanAccent,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'LiDAR Occlusion',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             SizedBox(
               width: 170,
