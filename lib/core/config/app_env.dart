@@ -49,6 +49,28 @@ String resolveRoutesApiKey() {
   }
 }
 
+/// Google Places Web Service API key used for Nearby Search / Details HTTP APIs.
+///
+/// Preference order:
+/// 1) `PLACES_API_KEY` (recommended dedicated server/web-service key)
+/// 2) `AR_GEOSPATIAL_API_KEY` (project fallback when Places is enabled there)
+/// 3) `GOOGLE_MAPS_ANDROID_API_KEY` / `GOOGLE_MAPS_IOS_API_KEY` (fallback)
+/// 4) `ROUTES_API_KEY` (legacy fallback)
+///
+/// Note: Nearby Search is an HTTP web service call, so if you use platform map
+/// keys here, they must also be authorized for Places Web Service usage.
+String resolvePlacesApiKey() {
+  final fromDot = _dot('PLACES_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('PLACES_API_KEY');
+  if (fromDefine.isNotEmpty) return fromDefine;
+  final fromArDot = _dot('AR_GEOSPATIAL_API_KEY');
+  if (fromArDot.isNotEmpty) return fromArDot;
+  const fromArDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
+  if (fromArDefine.isNotEmpty) return fromArDefine;
+  return resolveRoutesApiKey();
+}
+
 String _legacyRoutesKey() {
   final fromDot = _dot('ROUTES_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;

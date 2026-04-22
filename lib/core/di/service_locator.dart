@@ -184,7 +184,7 @@ Future<void> _setupPoiCacheAndNearby() async {
   await cache.init();
   getIt.registerSingleton<PoiCache>(cache);
 
-  final places = PlacesService(apiKey: resolveRoutesApiKey());
+  final places = PlacesService(apiKey: resolvePlacesApiKey());
   getIt.registerSingleton<PlacesService>(places);
 
   getIt.registerSingleton<NearbyPoiService>(
