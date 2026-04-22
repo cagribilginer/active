@@ -244,6 +244,10 @@ class ArSessionService {
   // ── Timer ─────────────────────────────────────────────────────────────────────
   Timer? _accuracyPollTimer;
 
+  /// Stopwatch gating the heavier VPS re-check work so it doesn't fire on
+  /// every 33 ms pose tick. Reset whenever the heavy branch runs.
+  final Stopwatch _transitionGate = Stopwatch()..start();
+
   // ── Entry point ───────────────────────────────────────────────────────────────
 
   /// Called by [ARGeospatialView.onViewCreated] once the native UiKitView is
@@ -369,8 +373,13 @@ class ArSessionService {
       _sceneDepthSupported = (raw['sceneDepthSupported'] as bool?) ?? false;
 
       // Re-check VPS availability when still unknown (server may not have
-      // responded yet on first poll).
-      if (_vpsAvailability == VpsAvailability.unknown) {
+      // responded yet on first poll). Gated so the pose tick running at ~30 Hz
+      // doesn't fire a fresh platform-channel call every frame.
+      if (_vpsAvailability == VpsAvailability.unknown &&
+          _transitionGate.elapsed >= kAccuracyTransitionInterval) {
+        _transitionGate
+          ..reset()
+          ..start();
         _checkVpsAvailability();
       }
 

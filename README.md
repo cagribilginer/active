@@ -8,6 +8,7 @@ Adaptive Context-aware Travel Intelligent Virtual Explorer — a Flutter applica
 
 - Flutter SDK 3.9+
 - A Google Cloud project with billing enabled
+- A Supabase project for profile auth and cloud sync
 
 ### Google Maps API Setup
 
@@ -46,6 +47,15 @@ Use **one key per platform**, with **both** the Maps SDK for that platform **and
 1. Copy `.env.example` to `.env` in the project root.
 2. Set `GOOGLE_MAPS_ANDROID_API_KEY`, `GOOGLE_MAPS_IOS_API_KEY`, and `WEB_MAPS_API_KEY` as above.
 3. Optional legacy fallback: `ROUTES_API_KEY` is used only if the platform-specific key for the current platform is empty.
+
+### Supabase setup (`.env`)
+
+Add these values to `.env` for profile auth and cloud sync:
+
+- `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
+
+The profile feature uses Supabase Auth plus a `profiles` table with `id` and `profile_data` columns.
 
 `.env` is gitignored. Flutter loads it via `flutter_dotenv` (listed under `assets` in `pubspec.yaml`). Android Gradle reads the same file when building.
 

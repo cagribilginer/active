@@ -192,13 +192,34 @@ class _ErrorState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isAuthError =
+        message.contains('REQUEST_DENIED') || message.contains('not authorized');
+    final helpText = isAuthError
+        ? 'Check your Google Cloud key setup: enable Places API and set '
+            'PLACES_API_KEY in .env (or authorize your existing key for '
+            'Places web service use).'
+        : null;
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Text(
-          message,
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            if (helpText != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                helpText,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
         ),
       ),
     );

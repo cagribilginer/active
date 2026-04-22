@@ -29,7 +29,14 @@ const double kVpsCalibratingHAccThreshold = 15.0;
 const double kPlacementHAccThreshold = 10.0;
 
 /// How often to poll the native layer for geospatial accuracy data.
-const Duration kAccuracyPollInterval = Duration(seconds: 2);
+/// The tick drives pose/heading freshness for the AR mini-map, so it runs at
+/// ~30 Hz. Confidence-transition logic (logs, VPS re-checks) is gated
+/// internally by [kAccuracyTransitionInterval] to avoid spam.
+const Duration kAccuracyPollInterval = Duration(milliseconds: 33);
+
+/// Minimum gap between the heavier confidence/VPS bookkeeping passes inside
+/// the accuracy poll loop — see [ArSessionService._pollGeospatialAccuracy].
+const Duration kAccuracyTransitionInterval = Duration(seconds: 2);
 
 /// Method name for querying an anchor's current AR world-space pose.
 const String kMethodGetAnchorPose = 'getAnchorPose';

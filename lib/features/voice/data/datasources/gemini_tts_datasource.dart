@@ -12,7 +12,8 @@ import 'package:http/http.dart' as http;
 /// This class converts that payload to a standard RIFF/WAV container so
 /// [just_audio] can play it on both native and web without any temp-file I/O.
 ///
-/// API key is read via [resolveGeminiApiKey] (`.env` → `GEMINI_API_KEY`).
+/// API key is read via [resolveTtsGeminiApiKey] (`.env` → `TTS_GEMINI_API_KEY`,
+/// fallback `GEMINI_API_KEY`).
 /// When the key is absent, [synthesize] returns `null` silently — TTS is
 /// considered optional and must never crash the app.
 class GeminiTtsDatasource {
@@ -47,9 +48,9 @@ class GeminiTtsDatasource {
     String text, {
     GeminiVoice voice = GeminiVoice.defaultVoice,
   }) async {
-    final apiKey = resolveGeminiApiKey();
+    final apiKey = resolveTtsGeminiApiKey();
     if (apiKey.isEmpty) {
-      debugPrint('[GeminiTTS] GEMINI_API_KEY not configured — skipping TTS.');
+      debugPrint('[GeminiTTS] TTS_GEMINI_API_KEY not configured — skipping TTS.');
       return null;
     }
 

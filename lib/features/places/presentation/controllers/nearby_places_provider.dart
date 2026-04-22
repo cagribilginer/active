@@ -19,7 +19,7 @@ class NearbyPlacesNotifier
     state = const AsyncValue.loading();
     try {
       final position = await _currentPosition();
-      final service = PlacesService(apiKey: resolveRoutesApiKey());
+      final service = PlacesService(apiKey: resolvePlacesApiKey());
       final places = await service.fetchNearby(
         lat: position.latitude,
         lng: position.longitude,
