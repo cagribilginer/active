@@ -22,6 +22,7 @@ import 'package:active/features/places/presentation/controllers/nearby_places_pr
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
+import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
 
 class MainCompanionScreen extends ConsumerStatefulWidget {
   const MainCompanionScreen({super.key});
@@ -355,15 +356,24 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               right: 16,
               child: SafeArea(
                 bottom: false,
-                child: FloatingActionButton.small(
-                  heroTag: 'camera_toggle',
-                  onPressed: _toggleCameraFeed,
-                  tooltip: _isArActive ? 'Turn Camera Off' : 'Turn Camera On',
-                  child: Icon(
-                    _isArActive
-                        ? Icons.videocam_rounded
-                        : Icons.videocam_off_rounded,
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const ProfileIconButton(size: 38),
+                    const SizedBox(height: 12),
+                    FloatingActionButton.small(
+                      heroTag: 'camera_toggle',
+                      onPressed: _toggleCameraFeed,
+                      tooltip:
+                          _isArActive ? 'Turn Camera Off' : 'Turn Camera On',
+                      child: Icon(
+                        _isArActive
+                            ? Icons.videocam_rounded
+                            : Icons.videocam_off_rounded,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

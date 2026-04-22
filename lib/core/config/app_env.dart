@@ -56,6 +56,22 @@ String _legacyRoutesKey() {
   return fromDefine;
 }
 
+/// Supabase project URL read from `.env` or `--dart-define=SUPABASE_URL=...`.
+String resolveSupabaseUrl() {
+  final fromDot = _dot('SUPABASE_URL');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('SUPABASE_URL');
+  return fromDefine;
+}
+
+/// Supabase anonymous key read from `.env` or `--dart-define=SUPABASE_ANON_KEY=...`.
+String resolveSupabaseAnonKey() {
+  final fromDot = _dot('SUPABASE_ANON_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('SUPABASE_ANON_KEY');
+  return fromDefine;
+}
+
 /// Web Maps JavaScript API: `.env` `WEB_MAPS_API_KEY`, else `--dart-define=WEB_MAPS_API_KEY=...`.
 String resolveWebMapsApiKey() {
   final fromDot = _dot('WEB_MAPS_API_KEY');

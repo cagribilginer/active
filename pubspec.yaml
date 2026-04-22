@@ -41,6 +41,11 @@ dependencies:
   hive: ^2.2.3
   hive_flutter: ^1.1.0
 
+  # Backend & local cache for profile sync
+  supabase_flutter: ^2.8.0
+  shared_preferences: ^2.2.3
+  image_picker: ^1.1.2
+
   # Utilities
   equatable: ^2.0.5
   dartz: ^0.10.1
