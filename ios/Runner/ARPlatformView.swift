@@ -494,6 +494,12 @@ class ARPlatformView: NSObject,
     let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 1.5
     let displayName         = args["name"] as? String
     let tintColor           = (args["colorHex"] as? String).flatMap(UIColor.fromHex) ?? .cyan
+    // Category-Driven Discovery: Flutter forwards IconData.codePoint + fontFamily
+    // so the native billboard can draw the Material Icon glyph on top of the
+    // tinted disc. Nil-safe — omitting both falls back to the plain tinted
+    // circle used by the legacy path.
+    let iconCodePoint   = args["iconCodePoint"] as? Int
+    let iconFontFamily  = args["iconFontFamily"] as? String ?? "MaterialIcons"
 
     guard let garSess = garSession else {
       result(FlutterError(code: "GAR_NOT_READY",
@@ -504,12 +510,12 @@ class ARPlatformView: NSObject,
 
     // Pre-spawn the billboard node so we have something to update each frame
     // once the terrain resolution completes.  Hidden until first tracking pose.
-    let node: SCNNode
-    if let name = displayName {
-      node = makeLabeledBillboardNode(name: name, tint: tintColor)
-    } else {
-      node = makeBillboardNode(tint: tintColor)
-    }
+    let node = makeCategoryBillboardNode(
+      name: displayName,
+      tint: tintColor,
+      iconCodePoint: iconCodePoint,
+      iconFontFamily: iconFontFamily
+    )
     node.name     = placeId
     node.isHidden = true
     arSCNView.scene.rootNode.addChildNode(node)
@@ -789,12 +795,24 @@ class ARPlatformView: NSObject,
     return node
   }
 
-  /// A billboard circle with a text label underneath showing the POI name.
-  /// Used for terrain anchors so users can identify POIs before tapping.
-  private func makeLabeledBillboardNode(name: String, tint: UIColor = .cyan) -> SCNNode {
+  /// Composes the full Category-Driven Discovery billboard:
+  ///   • tinted disc (pillar colour — see `makeCircleImage`)
+  ///   • white Material-Icons glyph drawn on top via Core Text
+  ///   • optional SCN text label + dark pill below the disc
+  ///
+  /// One `SCNBillboardConstraint` is installed on the container so every child
+  /// always faces the camera. Children intentionally leave `name == nil` so
+  /// the tap handler's walk-up in `handleTap` still resolves to the container's
+  /// `placeId`.
+  private func makeCategoryBillboardNode(
+    name: String?,
+    tint: UIColor,
+    iconCodePoint: Int?,
+    iconFontFamily: String?
+  ) -> SCNNode {
     let container = SCNNode()
 
-    // ── Tinted circle ────────────────────────────────────────────────────────
+    // ── Tinted disc ──────────────────────────────────────────────────────────
     let circlePlane = SCNPlane(width: 0.25, height: 0.25)
     let circleMat   = SCNMaterial()
     circleMat.diffuse.contents = makeCircleImage(fill: tint)
@@ -805,56 +823,119 @@ class ARPlatformView: NSObject,
     let circleNode = SCNNode(geometry: circlePlane)
     container.addChildNode(circleNode)
 
-    // ── Name label below the circle ──────────────────────────────────────────
-    let displayName = name.count > 22
-        ? String(name.prefix(20)) + "…"
-        : name
-    let text = SCNText(string: displayName, extrusionDepth: 0)
-    text.font = UIFont.systemFont(ofSize: 3, weight: .semibold)
-    text.flatness = 0.3
-    text.alignmentMode = CATextLayerAlignmentMode.center.rawValue
+    // ── Material-Icons glyph on top of the disc ──────────────────────────────
+    // Drawn as a small SCNPlane slightly in front (+z) of the disc so the
+    // billboard composite reads as "pillar colour + white glyph".
+    if let codePoint = iconCodePoint {
+      let iconPlane = SCNPlane(width: 0.14, height: 0.14)
+      let iconMat   = SCNMaterial()
+      iconMat.diffuse.contents = makeGlyphImage(
+        codePoint: codePoint,
+        fontFamily: iconFontFamily ?? "MaterialIcons",
+        color: .white
+      )
+      iconMat.isDoubleSided = true
+      iconMat.lightingModel = .constant
+      applyDepthOcclusionModifier(to: iconMat)
+      iconPlane.materials   = [iconMat]
+      let iconNode = SCNNode(geometry: iconPlane)
+      iconNode.position = SCNVector3(0, 0, 0.001)   // sits 1 mm in front of the disc
+      container.addChildNode(iconNode)
+    }
 
-    let textMat = SCNMaterial()
-    textMat.diffuse.contents = UIColor.white
-    textMat.lightingModel    = .constant
-    textMat.isDoubleSided    = true
-    applyDepthOcclusionModifier(to: textMat)
-    text.materials           = [textMat]
+    // ── Name label + dark pill beneath the disc (optional) ───────────────────
+    if let displayNameRaw = name {
+      let displayName = displayNameRaw.count > 22
+          ? String(displayNameRaw.prefix(20)) + "…"
+          : displayNameRaw
+      let text = SCNText(string: displayName, extrusionDepth: 0)
+      text.font = UIFont.systemFont(ofSize: 3, weight: .semibold)
+      text.flatness = 0.3
+      text.alignmentMode = CATextLayerAlignmentMode.center.rawValue
 
-    let textNode = SCNNode(geometry: text)
-    // SCNText origin is bottom-left; centre it horizontally.
-    let (minBound, maxBound) = textNode.boundingBox
-    let textWidth  = maxBound.x - minBound.x
-    let unitScale: Float = 0.015  // ~1.5 cm per font-unit
-    textNode.scale    = SCNVector3(unitScale, unitScale, unitScale)
-    textNode.position = SCNVector3(
-      -textWidth * unitScale / 2,
-      -0.18,  // just below the circle
-      0
-    )
-    container.addChildNode(textNode)
+      let textMat = SCNMaterial()
+      textMat.diffuse.contents = UIColor.white
+      textMat.lightingModel    = .constant
+      textMat.isDoubleSided    = true
+      applyDepthOcclusionModifier(to: textMat)
+      text.materials           = [textMat]
 
-    // ── Background pill behind the label ─────────────────────────────────────
-    let pillWidth  = CGFloat(textWidth) * CGFloat(unitScale) + 0.06
-    let pillHeight: CGFloat = 0.06
-    let pill = SCNPlane(width: pillWidth, height: pillHeight)
-    let pillMat = SCNMaterial()
-    pillMat.diffuse.contents = UIColor.black.withAlphaComponent(0.55)
-    pillMat.lightingModel    = .constant
-    pillMat.isDoubleSided    = true
-    applyDepthOcclusionModifier(to: pillMat)
-    pill.materials           = [pillMat]
-    pill.cornerRadius        = 0.02
-    let pillNode = SCNNode(geometry: pill)
-    pillNode.position = SCNVector3(0, -0.18, -0.001)  // behind the text
-    container.addChildNode(pillNode)
+      let textNode = SCNNode(geometry: text)
+      // SCNText origin is bottom-left; centre it horizontally.
+      let (minBound, maxBound) = textNode.boundingBox
+      let textWidth  = maxBound.x - minBound.x
+      let unitScale: Float = 0.015  // ~1.5 cm per font-unit
+      textNode.scale    = SCNVector3(unitScale, unitScale, unitScale)
+      textNode.position = SCNVector3(
+        -textWidth * unitScale / 2,
+        -0.18,  // just below the disc
+        0
+      )
+      container.addChildNode(textNode)
 
-    // ── Billboard constraint on the container ────────────────────────────────
+      let pillWidth  = CGFloat(textWidth) * CGFloat(unitScale) + 0.06
+      let pillHeight: CGFloat = 0.06
+      let pill = SCNPlane(width: pillWidth, height: pillHeight)
+      let pillMat = SCNMaterial()
+      pillMat.diffuse.contents = UIColor.black.withAlphaComponent(0.55)
+      pillMat.lightingModel    = .constant
+      pillMat.isDoubleSided    = true
+      applyDepthOcclusionModifier(to: pillMat)
+      pill.materials           = [pillMat]
+      pill.cornerRadius        = 0.02
+      let pillNode = SCNNode(geometry: pill)
+      pillNode.position = SCNVector3(0, -0.18, -0.001)  // behind the text
+      container.addChildNode(pillNode)
+    }
+
+    // ── Full billboard on the container — all children follow the camera ─────
     let bb = SCNBillboardConstraint()
     bb.freeAxes = [.X, .Y, .Z]
     container.constraints = [bb]
 
     return container
+  }
+
+  /// Renders a single Material Icons glyph, centred on a transparent 128×128
+  /// bitmap. Used as the diffuse texture for the icon layer of the category
+  /// billboard.
+  ///
+  /// Font-lookup fallback chain:
+  ///   1. `fontFamily` as provided from Flutter (typically `"MaterialIcons"`).
+  ///   2. `"<fontFamily>-Regular"` — the Material Icons OTF registers under
+  ///      `MaterialIcons-Regular`, so this catches the common mismatch
+  ///      between Flutter's `IconData.fontFamily` and the iOS PostScript name.
+  ///   3. `UIFont.systemFont(ofSize:weight:)` — ultimate fallback so the
+  ///      POI still renders a visible mark instead of a blank plane when the
+  ///      font bundle is missing (e.g. pre-font-registration debug build).
+  private func makeGlyphImage(codePoint: Int, fontFamily: String, color: UIColor) -> UIImage {
+    let size: CGFloat = 128
+    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 0)
+    defer { UIGraphicsEndImageContext() }
+
+    guard let scalar = UnicodeScalar(codePoint) else { return UIImage() }
+    let glyph = String(scalar)
+
+    let fontSize: CGFloat = 96
+    let font = UIFont(name: fontFamily, size: fontSize)
+            ?? UIFont(name: "\(fontFamily)-Regular", size: fontSize)
+            ?? UIFont.systemFont(ofSize: fontSize * 0.65, weight: .bold)
+
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: color,
+      .paragraphStyle: paragraph,
+    ]
+    let bounds = (glyph as NSString).size(withAttributes: attrs)
+    let origin = CGPoint(
+      x: (size - bounds.width)  / 2.0,
+      y: (size - bounds.height) / 2.0
+    )
+    (glyph as NSString).draw(at: origin, withAttributes: attrs)
+
+    return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
   }
 
   /// Renders a high-contrast filled circle on a transparent background.

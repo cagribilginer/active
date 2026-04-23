@@ -1,0 +1,39 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:active/core/di/service_locator.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/presentation/controllers/poi_category_filter_provider.dart';
+
+/// Reactive mirror of [ArSessionService.activePoisStream].
+///
+/// Single source of truth for every UI surface that wants to reflect what is
+/// currently rendered as a 3D AR anchor (compass overlay, Nearby Places
+/// sheet, etc.). Seeded with the service's current snapshot so consumers
+/// don't flash empty while the first event is in flight.
+final activePoisProvider = StreamProvider.autoDispose<List<ArPoi>>((ref) async* {
+  final service = getIt<ArSessionService>();
+
+  // Seed with whatever the service already has placed so the UI never has to
+  // render an empty state while the first stream event is in flight.
+  yield List<ArPoi>.unmodifiable(service.activePois.values);
+
+  await for (final list in service.activePoisStream) {
+    yield List<ArPoi>.unmodifiable(list);
+  }
+});
+
+/// Filtered view of [activePoisProvider] — applies the current
+/// [poiCategoryFilterProvider] set.
+///
+/// Callers that need the already-filtered list (Nearby Places sheet, compass
+/// overlay, etc.) can watch a single provider instead of re-implementing the
+/// filter on every surface.
+final filteredActivePoisProvider = Provider.autoDispose<List<ArPoi>>((ref) {
+  final asyncPois = ref.watch(activePoisProvider);
+  final enabled = ref.watch(poiCategoryFilterProvider);
+  final pois = asyncPois.asData?.value ?? const <ArPoi>[];
+  return List<ArPoi>.unmodifiable(
+    pois.where((p) => enabled.contains(p.category)),
+  );
+});

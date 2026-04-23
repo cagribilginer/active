@@ -4,10 +4,8 @@
 // to find each POI, using live GPS + heading data.
 //
 // Layout: horizontal row of cards, one per POI, placed just above the
-// bottom control panel. Each card shows:
-//   ↖  Mutlu Mini Market   15 m  LEFT
-//
-// The arrow icon rotates to match the relative bearing.
+// bottom control panel. Each card shows an arrow, name, distance, and
+// LEFT/RIGHT/AHEAD direction label.
 
 import 'dart:async';
 import 'package:flutter/material.dart';

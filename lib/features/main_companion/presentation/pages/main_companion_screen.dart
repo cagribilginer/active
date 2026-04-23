@@ -16,13 +16,13 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
+import 'package:active/features/ar_experience/presentation/widgets/category_filter_bar.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
-import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
 import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
@@ -113,29 +113,41 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     debugPrint('[AR] Node tapped: $nodeName');
     if (!mounted) return;
 
-    final isMutlu = nodeName == 'poi_mutlu_mini_market';
+    // Primary path: the tapped node is a real-world POI currently rendered by
+    // the AR session. `activePoiById` also walks the Hive cache so taps still
+    // resolve after a session reset. When this resolves we seed the card with
+    // the POI's own category + name so the user never sees "Unknown Place"
+    // while Places enrichment is in flight.
+    final livePoi = _arSessionService.activePoiById(nodeName);
+    if (livePoi != null) {
+      setState(() {
+        _showPoiCard = true;
+        _loadingDetails = true;
+        _poiDetails = PlaceDetails(
+          name: livePoi.name,
+          types: livePoi.types,
+          rating: livePoi.rating,
+          userRatingsTotal: livePoi.userRatingsTotal,
+          isOpen: livePoi.openNow,
+          placeId: livePoi.placeId,
+          priceLevel: livePoi.priceLevel,
+          crowdLevel: livePoi.estimatedCrowdLevel,
+        );
+      });
 
-    // Show card immediately; only fetch live data for the real geospatial beacon.
-    setState(() {
-      _showPoiCard = true;
-      _loadingDetails = isMutlu;
-      _poiDetails = null;
-    });
-
-    if (isMutlu) {
-      final details = await PlaceDetailsService.fetch(
-        query: 'Mutlu Mini Market',
-        lat: 41.0846294,
-        lng: 29.0024227,
+      final enriched = await PlaceDetailsService.fetch(
+        query: livePoi.name,
+        lat: livePoi.lat,
+        lng: livePoi.lng,
       );
       if (!mounted) return;
       setState(() {
-        _poiDetails = details?.copyWith(
-          crowdLevel: 'Low',
-          recommendedPath: 'Straight & Safe',
+        _poiDetails = (enriched ?? _poiDetails)?.copyWith(
+          crowdLevel: livePoi.estimatedCrowdLevel,
         );
         _loadingDetails = false;
       });
+      return;
     }
   }
 
@@ -277,9 +289,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _openNearbyPlaces() async {
-    // Kick off the fetch, then open the sheet — the sheet reacts to provider state.
-    ref.read(nearbyPlacesProvider.notifier).fetchNearby();
-    if (!mounted) return;
+    // The sheet mirrors the live AR anchor set via [filteredActivePoisProvider]
+    // — no separate Places fetch needed. Just show the sheet.
     await NearbyPlacesSheet.show(context);
   }
 
@@ -505,6 +516,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
             ),
+
+            // Category filter pills — shared with ArExperiencePage, wired to
+            // [poiCategoryFilterProvider] which pushes add/remove anchor
+            // calls into the native AR layer via [ArSessionService].
+            if (_isArActive)
+              const Positioned(
+                top: 56,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: CategoryFilterBar(),
+                ),
+              ),
 
             Positioned(
               top: 12,

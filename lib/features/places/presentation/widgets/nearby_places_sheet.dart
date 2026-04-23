@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:active/features/places/data/models/place_model.dart';
-import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
+import 'package:active/core/di/service_locator.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
+import 'package:active/features/places/domain/place_category.dart';
 
-/// Modal bottom sheet that shows nearby places fetched from the Places API.
+/// Modal bottom sheet that mirrors the set of POIs currently rendered as live
+/// AR anchors.
 ///
-/// Call [NearbyPlacesSheet.show] to display it. The sheet watches
-/// [nearbyPlacesProvider] and reacts to loading / data / error states.
+/// Reads from [filteredActivePoisProvider] so the list is always in lockstep
+/// with the AR scene and the category filter bar — no second Places fetch.
+/// Tapping a tile synthesises an AR node tap via
+/// [ArSessionService.simulateNodeTap], which reuses the same pipeline the 3D
+/// sphere goes through (so the ArPoiInfoCard animation works uniformly).
 class NearbyPlacesSheet extends ConsumerWidget {
   const NearbyPlacesSheet({super.key});
 
@@ -22,7 +29,7 @@ class NearbyPlacesSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(nearbyPlacesProvider);
+    final pois = ref.watch(filteredActivePoisProvider);
 
     return DraggableScrollableSheet(
       initialChildSize: 0.55,
@@ -41,29 +48,44 @@ class NearbyPlacesSheet extends ConsumerWidget {
               Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: Text(
-                  'Nearby Places',
-                  style: Theme.of(context).textTheme.titleLarge,
+                child: Row(
+                  children: [
+                    Text(
+                      'Nearby Places',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${pois.length}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Colors.grey,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ],
                 ),
               ),
               const Divider(height: 1),
               Expanded(
-                child: state.when(
-                  data: (places) => places.isEmpty
-                      ? const _EmptyState()
-                      : ListView.separated(
-                          controller: scrollController,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          itemCount: places.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(indent: 16, endIndent: 16),
-                          itemBuilder: (_, i) => _PlaceTile(place: places[i]),
+                child: pois.isEmpty
+                    ? const _EmptyState()
+                    : ListView.separated(
+                        controller: scrollController,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        itemCount: pois.length,
+                        separatorBuilder: (_, __) =>
+                            const Divider(indent: 72, endIndent: 16),
+                        itemBuilder: (context, i) => _PoiTile(
+                          poi: pois[i],
+                          onTap: () {
+                            // Keep the sheet open; let the AR card surface on
+                            // top via MainCompanionScreen's nodeTaps listener.
+                            Navigator.of(context).pop();
+                            getIt<ArSessionService>()
+                                .simulateNodeTap(pois[i].placeId);
+                          },
                         ),
-                  loading: () => const Center(
-                    child: CircularProgressIndicator(),
-                  ),
-                  error: (e, _) => _ErrorState(message: e.toString()),
-                ),
+                      ),
               ),
             ],
           ),
@@ -90,64 +112,73 @@ class _DragHandle extends StatelessWidget {
   }
 }
 
-class _PlaceTile extends StatelessWidget {
-  const _PlaceTile({required this.place});
+class _PoiTile extends StatelessWidget {
+  const _PoiTile({required this.poi, required this.onTap});
 
-  final PlaceModel place;
+  final ArPoi poi;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final distText = place.distanceKm != null
-        ? '${(place.distanceKm! * 1000).round()} m away'
-        : '';
+    final category = poi.category;
+    final distLabel = poi.distanceKm != null
+        ? '${(poi.distanceKm! * 1000).round()} m'
+        : null;
+    final subtitle = distLabel != null
+        ? '${category.label} · $distLabel away'
+        : category.label;
 
     return ListTile(
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      onTap: onTap,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      leading: _CategoryAvatar(category: category),
       title: Text(
-        place.name,
+        poi.name,
         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               fontWeight: FontWeight.w600,
             ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Row(
-        children: [
-          const Icon(Icons.star_rounded, size: 14, color: Colors.amber),
-          const SizedBox(width: 2),
-          Text(
-            place.rating.toStringAsFixed(1),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          Text(
-            ' (${place.userRatingsTotal})',
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(color: Colors.grey),
-          ),
-          if (distText.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            Text(
-              distText,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Colors.grey),
+      subtitle: Text(
+        subtitle,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Colors.grey.shade600,
             ),
-          ],
-        ],
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
-      trailing: _OpenBadge(isOpen: place.openNow, colorScheme: colorScheme),
+      trailing: poi.openNow == null
+          ? null
+          : _OpenBadge(isOpen: poi.openNow!),
+    );
+  }
+}
+
+class _CategoryAvatar extends StatelessWidget {
+  const _CategoryAvatar({required this.category});
+
+  final PlaceCategory category;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: category.color,
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Icon(category.icon, color: Colors.white, size: 22),
     );
   }
 }
 
 class _OpenBadge extends StatelessWidget {
-  const _OpenBadge({required this.isOpen, required this.colorScheme});
+  const _OpenBadge({required this.isOpen});
 
   final bool isOpen;
-  final ColorScheme colorScheme;
 
   @override
   Widget build(BuildContext context) {
@@ -176,49 +207,35 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
-      child: Padding(
-        padding: EdgeInsets.all(32),
-        child: Text('No places found nearby.'),
-      ),
-    );
-  }
-}
-
-class _ErrorState extends StatelessWidget {
-  const _ErrorState({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final isAuthError =
-        message.contains('REQUEST_DENIED') || message.contains('not authorized');
-    final helpText = isAuthError
-        ? 'Check your Google Cloud key setup: enable Places API and set '
-            'PLACES_API_KEY in .env (or authorize your existing key for '
-            'Places web service use).'
-        : null;
-
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            Icon(
+              Icons.explore_outlined,
+              color: Colors.grey.shade400,
+              size: 48,
             ),
-            if (helpText != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                helpText,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+            const SizedBox(height: 12),
+            Text(
+              'No active POIs nearby.',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Colors.grey.shade600,
+                    fontWeight: FontWeight.w600,
+                  ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Walk outside and wait for the AR session to acquire GPS, or '
+              're-enable a category in the filter bar.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Colors.grey.shade600,
+                  ),
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),
