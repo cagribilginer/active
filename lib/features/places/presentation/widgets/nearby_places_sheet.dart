@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:active/core/di/service_locator.dart';
+import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
@@ -183,85 +184,101 @@ class _DragHandle extends StatelessWidget {
 class _PoiTile extends StatelessWidget {
   const _PoiTile({required this.poi, required this.onTap});
 
-  final ArPoi poi;
+  final ArPoi      poi;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final category = poi.category;
+    final eval      = poi.openingEval;
+
     final distLabel = poi.distanceKm != null
-        ? '${(poi.distanceKm! * 1000).round()} m'
+        ? '${(poi.distanceKm! * 1000).round()} m away'
         : null;
-    final subtitle = distLabel != null
-        ? '${category.label} · $distLabel away'
-        : category.label;
+
+    // Subtitle: prefer today's hours (when available), then category + distance.
+    final hoursLabel = eval.todayHours;
+    final String subtitle;
+    if (hoursLabel != null && distLabel != null) {
+      subtitle = '$hoursLabel · $distLabel';
+    } else if (hoursLabel != null) {
+      subtitle = hoursLabel;
+    } else if (distLabel != null) {
+      subtitle = '${category.label} · $distLabel';
+    } else {
+      subtitle = category.label;
+    }
 
     return ListTile(
       onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      leading: _CategoryAvatar(category: category),
+      leading: _CategoryAvatar(category: category, dim: eval.shouldDim),
       title: Text(
         poi.name,
         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
+          fontWeight: FontWeight.w600,
+          color: eval.shouldDim ? Colors.grey.shade500 : null,
+        ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(
         subtitle,
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Colors.grey.shade600,
-            ),
+          color: Colors.grey.shade600,
+        ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: poi.openNow == null
+      trailing: eval.status == OpeningStatus.unknown
           ? null
-          : _OpenBadge(isOpen: poi.openNow!),
+          : _StatusBadge(eval: eval),
     );
   }
 }
 
 class _CategoryAvatar extends StatelessWidget {
-  const _CategoryAvatar({required this.category});
+  const _CategoryAvatar({required this.category, this.dim = false});
 
   final PlaceCategory category;
+  final bool          dim;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: category.color,
-        shape: BoxShape.circle,
+    return Opacity(
+      opacity: dim ? 0.38 : 1.0,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: dim ? Colors.grey.shade400 : category.color,
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Icon(category.icon, color: Colors.white, size: 22),
       ),
-      alignment: Alignment.center,
-      child: Icon(category.icon, color: Colors.white, size: 22),
     );
   }
 }
 
-class _OpenBadge extends StatelessWidget {
-  const _OpenBadge({required this.isOpen});
+/// Colour-coded opening-status badge for list tiles.
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge({required this.eval});
 
-  final bool isOpen;
+  final OpeningEval eval;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: isOpen
-            ? Colors.green.withAlpha(30)
-            : Colors.red.withAlpha(30),
+        color: eval.status.listBgColor,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
-        isOpen ? 'Open' : 'Closed',
+        eval.status.label,
         style: TextStyle(
-          color: isOpen ? Colors.green.shade700 : Colors.red.shade700,
+          color: eval.status.listColor,
           fontSize: 11,
           fontWeight: FontWeight.w600,
         ),

@@ -67,7 +67,15 @@ final filteredDiscoveredPoisProvider =
   final enabled = ref.watch(poiCategoryFilterProvider);
   final pois = asyncPois.asData?.value ?? const <ArPoi>[];
   final filtered = pois.where((p) => enabled.contains(p.category)).toList()
-    ..sort((a, b) => (a.distanceKm ?? double.infinity)
-        .compareTo(b.distanceKm ?? double.infinity));
+    ..sort((a, b) {
+      // Primary key: opening-status sort weight (Open → ClosingSoon → OpeningSoon
+      // → Closed-soon → Closed-long / unknown).
+      final wA = a.openingEval.sortWeight;
+      final wB = b.openingEval.sortWeight;
+      if (wA != wB) return wA.compareTo(wB);
+      // Secondary key: distance ascending.
+      return (a.distanceKm ?? double.infinity)
+          .compareTo(b.distanceKm ?? double.infinity);
+    });
   return List<ArPoi>.unmodifiable(filtered);
 });

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:active/features/ar_experience/data/models/cached_poi.dart';
+import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/places/data/models/place_model.dart';
@@ -21,6 +22,13 @@ class ArPoi {
   final int? priceLevel;
   final double? distanceKm;
 
+  /// Weekly opening-hours strings returned by the Places Details endpoint,
+  /// e.g. ["Monday: 9:00 AM – 10:00 PM", …].  Empty when the venue was
+  /// sourced from a Nearby Search result (which does not return weekday_text).
+  /// Populated when the record came from [CachedPoi] that was previously
+  /// enriched with details.
+  final List<String> openingWeekdayText;
+
   const ArPoi({
     required this.placeId,
     required this.name,
@@ -32,6 +40,7 @@ class ArPoi {
     this.types = const [],
     this.priceLevel,
     this.distanceKm,
+    this.openingWeekdayText = const [],
   });
 
   factory ArPoi.fromPlaceModel(PlaceModel m) => ArPoi(
@@ -45,6 +54,9 @@ class ArPoi {
     types: m.types,
     priceLevel: m.priceLevel,
     distanceKm: m.distanceKm,
+    // Nearby Search API does not return weekday_text — left empty here;
+    // it is populated from CachedPoi when the record goes through the cache.
+    openingWeekdayText: const [],
   );
 
   factory ArPoi.fromCache(CachedPoi c, {double? distanceKm}) => ArPoi(
@@ -58,9 +70,19 @@ class ArPoi {
     types: c.types,
     priceLevel: c.priceLevel,
     distanceKm: distanceKm,
+    openingWeekdayText: c.openingWeekdayText,
   );
 
   PlaceCategory get category => PlaceCategory.fromTypes(types);
+
+  /// Derives the venue's current [OpeningEval] (status + today's hours).
+  ///
+  /// Uses [openingWeekdayText] for precise 30-minute thresholds when available;
+  /// falls back to the [openNow] boolean otherwise.
+  OpeningEval get openingEval => OpeningStatusHelper.evaluate(
+    weekdayText: openingWeekdayText,
+    openNow: openNow,
+  );
 
   /// Very rough proxy — Places doesn't expose live crowd density, so we
   /// approximate from `userRatingsTotal` as a popularity signal.
@@ -87,11 +109,23 @@ class NearbyPoiService {
   /// of the cafés, restaurants, bars, and museums the Discovery pillars
   /// actually care about. Querying each pillar's anchor types directly
   /// and merging by `placeId` sidesteps that bias.
+  ///
+  /// Food sub-categories (`bakery`, `meal_takeaway`, `meal_delivery`, `food`)
+  /// are queried explicitly so that dense dining areas (e.g. Taksim, Beyoğlu)
+  /// surface the full set of establishments — not just the top-20 restaurants
+  /// returned by the unscoped "restaurant" query.
   static const List<String> pillarTypes = [
+    // Dining & Cafes
     'restaurant',
     'cafe',
+    'bakery',
+    'meal_takeaway',
+    'meal_delivery',
+    'food',
+    // Social & Nightlife
     'bar',
     'night_club',
+    // Cultural Landmarks
     'museum',
     'tourist_attraction',
     'art_gallery',
@@ -103,10 +137,12 @@ class NearbyPoiService {
   /// [ArSessionService]); the full set is what populates the list UI.
   static const int defaultRadiusMeters = 500;
 
-  /// Upper bound on POIs returned per fetch. Sized for a 500 m walkable
-  /// radius; Places Nearby Search paging will typically return fewer. The AR
-  /// layer further caps its on-screen anchors via [kMaxActiveBeacons].
-  static const int maxPois = 60;
+  /// Upper bound on POIs returned per fetch. With 11 queried types and full
+  /// pagination (up to 60 results per type), the merged set can exceed 200
+  /// unique places in a dense area. This cap keeps the list navigable while
+  /// ensuring all nearby dining options are covered. The AR layer further
+  /// reduces on-screen anchors via [kMaxActiveBeacons].
+  static const int maxPois = 120;
 
   /// Movement threshold in km that triggers a full cache wipe.
   static const double invalidateAfterKm = 1.0;
