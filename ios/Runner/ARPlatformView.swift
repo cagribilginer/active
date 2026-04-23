@@ -102,6 +102,7 @@ class ARPlatformView: NSObject,
     setupLocationManager()
     setupGARSession()
     setupMethodChannel(messenger: messenger)
+    verifyBundledFonts()
   }
 
   deinit {
@@ -220,6 +221,27 @@ class ARPlatformView: NSObject,
       DispatchQueue.main.async { self?.handle(call, result: result) }
     }
     methodChannel = channel
+  }
+
+  // MARK: - Font availability check
+
+  /// Verifies that the bundled Material Icons font is registered and can be
+  /// loaded by UIFont.  Logs the resolved PostScript name so we can catch
+  /// bundle-copy failures early — before the first `placeTerrainAnchor` call
+  /// produces silent blank icon planes.
+  private func verifyBundledFonts() {
+    let targetFamily = "MaterialIcons"
+    let postScriptName = "\(targetFamily)-Regular"
+    if UIFont(name: postScriptName, size: 16) != nil {
+      print("[ARPlatformView] ✅ Font '\(postScriptName)' verified — icons will render correctly")
+    } else if UIFont(name: targetFamily, size: 16) != nil {
+      print("[ARPlatformView] ✅ Font '\(targetFamily)' verified (PostScript name matches family name)")
+    } else {
+      print("[ARPlatformView] ⚠️ Font '\(targetFamily)' NOT found in UIFont registry. "
+            + "Confirm 'Fonts/MaterialIcons-Regular.otf' is added to the Xcode target's "
+            + "Copy Bundle Resources phase AND declared in UIAppFonts in Info.plist. "
+            + "Available families: \(UIFont.familyNames.filter { $0.contains("Material") })")
+    }
   }
 
   // MARK: - MethodChannel dispatch
@@ -511,6 +533,17 @@ class ARPlatformView: NSObject,
     // circle used by the legacy path.
     let iconCodePoint   = args["iconCodePoint"] as? Int
     let iconFontFamily  = args["iconFontFamily"] as? String ?? "MaterialIcons"
+
+    // Diagnostic: confirm icon parameters arrived from Flutter intact.
+    if let cp = iconCodePoint {
+      print("[ARPlatformView] placeTerrainAnchor '\(placeId)' "
+            + "— iconCodePoint=0x\(String(cp, radix: 16)) "
+            + "fontFamily='\(iconFontFamily)' "
+            + "colorHex='\(args["colorHex"] as? String ?? "nil")'")
+    } else {
+      print("[ARPlatformView] placeTerrainAnchor '\(placeId)' "
+            + "— no iconCodePoint received (plain disc will be rendered)")
+    }
 
     guard let garSess = garSession else {
       result(FlutterError(code: "GAR_NOT_READY",
@@ -814,14 +847,21 @@ class ARPlatformView: NSObject,
   private func makeBillboardNode(tint: UIColor = .cyan) -> SCNNode {
     let plane = SCNPlane(width: 0.25, height: 0.25)
     let mat   = SCNMaterial()
-    mat.diffuse.contents = makeCircleImage(fill: tint)
-    mat.isDoubleSided    = true
-    mat.lightingModel    = .constant  // unlit — stays bright in any lighting
+    mat.diffuse.contents    = makeCircleImage(fill: tint)
+    mat.isDoubleSided       = true
+    mat.lightingModel       = .constant  // unlit — stays bright in any lighting
+    // Transparent areas of the circle texture must not write to the depth
+    // buffer; without this the squared-off plane corners occlude geometry
+    // that sits behind the transparent alpha region.
+    mat.writesToDepthBuffer = false
+    mat.readsFromDepthBuffer = true
     applyDepthOcclusionModifier(to: mat)
-    plane.materials      = [mat]
+    plane.materials         = [mat]
 
     let node      = SCNNode(geometry: plane)
     node.name     = "billboard"  // callers rename to placeId
+    // Render after opaque scene geometry so alpha blending sorts correctly.
+    node.renderingOrder = 10
 
     let bb        = SCNBillboardConstraint()
     bb.freeAxes   = [.X, .Y, .Z]  // full billboard — always faces camera
@@ -850,11 +890,18 @@ class ARPlatformView: NSObject,
     // ── Tinted disc ──────────────────────────────────────────────────────────
     let circlePlane = SCNPlane(width: 0.25, height: 0.25)
     let circleMat   = SCNMaterial()
-    circleMat.diffuse.contents = makeCircleImage(fill: tint)
-    circleMat.isDoubleSided    = true
-    circleMat.lightingModel    = .constant
+    circleMat.diffuse.contents    = makeCircleImage(fill: tint)
+    circleMat.isDoubleSided       = true
+    circleMat.lightingModel       = .constant
+    // writesToDepthBuffer = false is critical: the transparent corners of the
+    // circle texture must not write to the depth buffer. Without this, the
+    // full squared-off plane occludes geometry behind it even though the
+    // corners appear transparent — producing the "square" instead of "circle"
+    // visual reported in production.
+    circleMat.writesToDepthBuffer  = false
+    circleMat.readsFromDepthBuffer = true
     applyDepthOcclusionModifier(to: circleMat)
-    circlePlane.materials      = [circleMat]
+    circlePlane.materials         = [circleMat]
     let circleNode = SCNNode(geometry: circlePlane)
     container.addChildNode(circleNode)
 
@@ -864,15 +911,17 @@ class ARPlatformView: NSObject,
     if let codePoint = iconCodePoint {
       let iconPlane = SCNPlane(width: 0.14, height: 0.14)
       let iconMat   = SCNMaterial()
-      iconMat.diffuse.contents = makeGlyphImage(
+      iconMat.diffuse.contents     = makeGlyphImage(
         codePoint: codePoint,
         fontFamily: iconFontFamily ?? "MaterialIcons",
         color: .white
       )
-      iconMat.isDoubleSided = true
-      iconMat.lightingModel = .constant
+      iconMat.isDoubleSided        = true
+      iconMat.lightingModel        = .constant
+      iconMat.writesToDepthBuffer  = false
+      iconMat.readsFromDepthBuffer = true
       applyDepthOcclusionModifier(to: iconMat)
-      iconPlane.materials   = [iconMat]
+      iconPlane.materials          = [iconMat]
       let iconNode = SCNNode(geometry: iconPlane)
       iconNode.position = SCNVector3(0, 0, 0.001)   // sits 1 mm in front of the disc
       container.addChildNode(iconNode)
@@ -889,11 +938,13 @@ class ARPlatformView: NSObject,
       text.alignmentMode = CATextLayerAlignmentMode.center.rawValue
 
       let textMat = SCNMaterial()
-      textMat.diffuse.contents = UIColor.white
-      textMat.lightingModel    = .constant
-      textMat.isDoubleSided    = true
+      textMat.diffuse.contents    = UIColor.white
+      textMat.lightingModel       = .constant
+      textMat.isDoubleSided       = true
+      textMat.writesToDepthBuffer  = false
+      textMat.readsFromDepthBuffer = true
       applyDepthOcclusionModifier(to: textMat)
-      text.materials           = [textMat]
+      text.materials              = [textMat]
 
       let textNode = SCNNode(geometry: text)
       // SCNText origin is bottom-left; centre it horizontally.
@@ -912,11 +963,13 @@ class ARPlatformView: NSObject,
       let pillHeight: CGFloat = 0.06
       let pill = SCNPlane(width: pillWidth, height: pillHeight)
       let pillMat = SCNMaterial()
-      pillMat.diffuse.contents = UIColor.black.withAlphaComponent(0.55)
-      pillMat.lightingModel    = .constant
-      pillMat.isDoubleSided    = true
+      pillMat.diffuse.contents    = UIColor.black.withAlphaComponent(0.55)
+      pillMat.lightingModel       = .constant
+      pillMat.isDoubleSided       = true
+      pillMat.writesToDepthBuffer  = false
+      pillMat.readsFromDepthBuffer = true
       applyDepthOcclusionModifier(to: pillMat)
-      pill.materials           = [pillMat]
+      pill.materials              = [pillMat]
       pill.cornerRadius        = 0.02
       let pillNode = SCNNode(geometry: pill)
       pillNode.position = SCNVector3(0, -0.18, -0.001)  // behind the text
@@ -927,6 +980,9 @@ class ARPlatformView: NSObject,
     let bb = SCNBillboardConstraint()
     bb.freeAxes = [.X, .Y, .Z]
     container.constraints = [bb]
+    // Render after opaque scene geometry so alpha blending sorts correctly
+    // (transparent POI planes must not be depth-occluded by earlier draws).
+    container.renderingOrder = 10
 
     return container
   }
@@ -936,39 +992,54 @@ class ARPlatformView: NSObject,
   /// billboard.
   ///
   /// Font-lookup fallback chain:
-  ///   1. `fontFamily` as provided from Flutter (typically `"MaterialIcons"`).
-  ///   2. `"<fontFamily>-Regular"` — the Material Icons OTF registers under
-  ///      `MaterialIcons-Regular`, so this catches the common mismatch
-  ///      between Flutter's `IconData.fontFamily` and the iOS PostScript name.
-  ///   3. `UIFont.systemFont(ofSize:weight:)` — ultimate fallback so the
-  ///      POI still renders a visible mark instead of a blank plane when the
-  ///      font bundle is missing (e.g. pre-font-registration debug build).
+  ///   1. `"<fontFamily>-Regular"` — the bundled OTF registers under the
+  ///      PostScript name `MaterialIcons-Regular`, so this is tried first.
+  ///   2. `fontFamily` as provided from Flutter (typically `"MaterialIcons"`).
+  ///   3. Visible fallback — draws a filled white dot so the icon layer is
+  ///      never an invisible blank plane (which was the previous behaviour
+  ///      when only the system font was available and couldn't render the
+  ///      Material Icons Unicode codepoints).
   private func makeGlyphImage(codePoint: Int, fontFamily: String, color: UIColor) -> UIImage {
     let size: CGFloat = 128
     UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 0)
     defer { UIGraphicsEndImageContext() }
 
-    guard let scalar = UnicodeScalar(codePoint) else { return UIImage() }
-    let glyph = String(scalar)
+    guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
 
     let fontSize: CGFloat = 96
-    let font = UIFont(name: fontFamily, size: fontSize)
-            ?? UIFont(name: "\(fontFamily)-Regular", size: fontSize)
-            ?? UIFont.systemFont(ofSize: fontSize * 0.65, weight: .bold)
+    // Try PostScript name first ("MaterialIcons-Regular"), then the bare
+    // family name Flutter sends ("MaterialIcons"). Both refer to the same OTF
+    // but the system font registry keys on the PostScript name.
+    let resolvedFont = UIFont(name: "\(fontFamily)-Regular", size: fontSize)
+                    ?? UIFont(name: fontFamily, size: fontSize)
 
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = .center
-    let attrs: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: color,
-      .paragraphStyle: paragraph,
-    ]
-    let bounds = (glyph as NSString).size(withAttributes: attrs)
-    let origin = CGPoint(
-      x: (size - bounds.width)  / 2.0,
-      y: (size - bounds.height) / 2.0
-    )
-    (glyph as NSString).draw(at: origin, withAttributes: attrs)
+    if let font = resolvedFont, let scalar = UnicodeScalar(codePoint) {
+      let glyph = String(scalar)
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.alignment = .center
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: color,
+        .paragraphStyle: paragraph,
+      ]
+      let bounds = (glyph as NSString).size(withAttributes: attrs)
+      let origin = CGPoint(
+        x: (size - bounds.width)  / 2.0,
+        y: (size - bounds.height) / 2.0
+      )
+      (glyph as NSString).draw(at: origin, withAttributes: attrs)
+    } else {
+      // Font not available or invalid codepoint — draw a solid dot so the
+      // icon plane is still visually present rather than an invisible blank.
+      print("[ARPlatformView] ⚠️ Font '\(fontFamily)' / '\(fontFamily)-Regular' "
+            + "not found — rendering fallback dot for codepoint 0x\(String(codePoint, radix: 16))")
+      let inset: CGFloat = 28
+      ctx.setFillColor(color.cgColor)
+      ctx.fillEllipse(in: CGRect(
+        x: inset, y: inset,
+        width: size - inset * 2, height: size - inset * 2
+      ))
+    }
 
     return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
   }
@@ -1209,7 +1280,12 @@ class ARPlatformView: NSObject,
   /// Mirrors the GeospatialPlugin.getGeospatialAccuracy response shape so the
   /// Dart service can parse it without any changes.
   ///
-  /// Priority: ARGeoTrackingStatus (VPS) → CLLocation (GPS fallback).
+  /// Priority:
+  ///   1. ARCore GARSession `cameraGeospatialTransform` — the authoritative
+  ///      accuracy for terrain-anchor placement (non-nil only while tracking).
+  ///   2. ARGeoTrackingStatus (Apple VPS) — consulted only when ARCore hasn't
+  ///      provided an accuracy estimate yet.
+  ///   3. CLLocation (GPS) — final fallback when neither AR layer is active.
   private func getGeospatialAccuracy(result: FlutterResult) {
     var hAcc         = 0.0
     var vAcc         = 0.0
@@ -1218,7 +1294,12 @@ class ARPlatformView: NSObject,
     var sessionState = "Initializing"
     var earthState   = "Disabled"
 
-    // ── GARSession earth state ────────────────────────────────────────────
+    // ── GARSession earth state + ARCore accuracy ──────────────────────────
+    // `GAREarth.cameraGeospatialTransform` is non-nil only while
+    // `earth.trackingState == .tracking`, so a nil-check doubles as a
+    // tracking-state check (per the ARCore iOS header docs).
+    // This is the signal that terrain anchors will resolve successfully, so
+    // use it as the primary gate for the Dart-side placement threshold.
     if let garSess = garSession,
        let frame   = arSCNView.session.currentFrame {
       do {
@@ -1235,26 +1316,36 @@ class ARPlatformView: NSObject,
         default:
           earthState = "Disabled"
         }
+        if let geo = garFrame.earth?.cameraGeospatialTransform {
+          hAcc         = geo.horizontalAccuracy
+          vAcc         = geo.verticalAccuracy
+          hdgAcc       = geo.orientationYawAccuracy
+          trackingMode = "ARCore"
+          sessionState = "Tracking"
+        }
       } catch {
         // Non-fatal — earthState stays "Disabled".
       }
     }
 
     // ── ARGeoTrackingStatus (Apple Maps VPS) ──────────────────────────────
-    if #available(iOS 14.0, *),
-       let frame     = arSCNView.session.currentFrame,
-       let geoStatus = frame.geoTrackingStatus {
-      switch geoStatus.state {
-      case .localized:
-        hAcc = 3.0;  vAcc = 2.0
-        trackingMode = "VPS";  sessionState = "Tracking"
-      case .localizing:
-        hAcc = 15.0; vAcc = 8.0
-        sessionState = "Localizing"
-      case .initializing:
-        hAcc = 25.0; vAcc = 12.0
-      default:
-        break
+    // Only used when ARCore earth hasn't provided an accuracy value above.
+    if hAcc == 0 {
+      if #available(iOS 14.0, *),
+         let frame     = arSCNView.session.currentFrame,
+         let geoStatus = frame.geoTrackingStatus {
+        switch geoStatus.state {
+        case .localized:
+          hAcc = 3.0;  vAcc = 2.0
+          trackingMode = "VPS";  sessionState = "Tracking"
+        case .localizing:
+          hAcc = 15.0; vAcc = 8.0
+          sessionState = "Localizing"
+        case .initializing:
+          hAcc = 25.0; vAcc = 12.0
+        default:
+          break
+        }
       }
     }
 
