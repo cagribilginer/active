@@ -27,6 +27,7 @@ class PlacesService {
     required double lat,
     required double lng,
     int radiusMeters = 1000,
+    String? type,
   }) async {
     if (_apiKey.isEmpty) {
       throw Exception(
@@ -44,6 +45,7 @@ class PlacesService {
           'location': '$lat,$lng',
           'radius': radiusMeters,
           'key': _apiKey,
+          if (type != null && type.isNotEmpty) 'type': type,
         },
       );
     } on DioException catch (e) {

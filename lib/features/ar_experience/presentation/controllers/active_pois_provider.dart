@@ -37,3 +37,37 @@ final filteredActivePoisProvider = Provider.autoDispose<List<ArPoi>>((ref) {
     pois.where((p) => enabled.contains(p.category)),
   );
 });
+
+/// Reactive mirror of [ArSessionService.discoveredPoisStream].
+///
+/// Surfaces every POI discovered within the Places fetch radius (see
+/// [NearbyPoiService.defaultRadiusMeters]) — regardless of whether it is
+/// currently rendered as an AR anchor. Feeds the Nearby Places sheet so the
+/// list can show the full walkable set while the AR camera view stays
+/// capped to the closest anchors.
+final discoveredPoisProvider =
+    StreamProvider.autoDispose<List<ArPoi>>((ref) async* {
+  final service = getIt<ArSessionService>();
+  yield List<ArPoi>.unmodifiable(service.discoveredPois.values);
+  await for (final list in service.discoveredPoisStream) {
+    yield List<ArPoi>.unmodifiable(list);
+  }
+});
+
+/// Filtered + distance-sorted view of [discoveredPoisProvider].
+///
+/// Applies [poiCategoryFilterProvider] so the Nearby Places sheet respects
+/// the same global category filter that drives AR anchor placement. Only
+/// entries whose category is one of [PlaceCategory.pillars] are surfaced;
+/// retail and `other` are intentionally hidden to keep the list focused on
+/// the three experiential pillars (culture / dining / nightlife).
+final filteredDiscoveredPoisProvider =
+    Provider.autoDispose<List<ArPoi>>((ref) {
+  final asyncPois = ref.watch(discoveredPoisProvider);
+  final enabled = ref.watch(poiCategoryFilterProvider);
+  final pois = asyncPois.asData?.value ?? const <ArPoi>[];
+  final filtered = pois.where((p) => enabled.contains(p.category)).toList()
+    ..sort((a, b) => (a.distanceKm ?? double.infinity)
+        .compareTo(b.distanceKm ?? double.infinity));
+  return List<ArPoi>.unmodifiable(filtered);
+});

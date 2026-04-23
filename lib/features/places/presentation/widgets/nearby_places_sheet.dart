@@ -5,13 +5,20 @@ import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
+import 'package:active/features/ar_experience/presentation/controllers/poi_category_filter_provider.dart';
 import 'package:active/features/places/domain/place_category.dart';
 
-/// Modal bottom sheet that mirrors the set of POIs currently rendered as live
-/// AR anchors.
+/// Modal bottom sheet that lists every POI discovered within the Places
+/// fetch radius (~500 m), hosting the global category filter chips at the
+/// top.
 ///
-/// Reads from [filteredActivePoisProvider] so the list is always in lockstep
-/// with the AR scene and the category filter bar — no second Places fetch.
+/// Reads from [filteredDiscoveredPoisProvider] so the list shows the full
+/// walkable set (vs. the smaller AR-anchored subset rendered in the camera
+/// view). The chip row mutates [poiCategoryFilterProvider], which is the
+/// single source of truth driving both this list and
+/// [ArSessionService.applyCategoryFilter] — so toggling a chip updates the
+/// list and the AR anchors in lockstep.
+///
 /// Tapping a tile synthesises an AR node tap via
 /// [ArSessionService.simulateNodeTap], which reuses the same pipeline the 3D
 /// sphere goes through (so the ArPoiInfoCard animation works uniformly).
@@ -29,7 +36,7 @@ class NearbyPlacesSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pois = ref.watch(filteredActivePoisProvider);
+    final pois = ref.watch(filteredDiscoveredPoisProvider);
 
     return DraggableScrollableSheet(
       initialChildSize: 0.55,
@@ -65,6 +72,7 @@ class NearbyPlacesSheet extends ConsumerWidget {
                   ],
                 ),
               ),
+              const _CategoryChipRow(),
               const Divider(height: 1),
               Expanded(
                 child: pois.isEmpty
@@ -91,6 +99,66 @@ class NearbyPlacesSheet extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Horizontally scrollable row of category filter chips hosted at the top
+/// of [NearbyPlacesSheet].
+///
+/// Binds directly to [poiCategoryFilterProvider], so tapping a chip updates
+/// both the list below and the AR anchor set in the camera view in lockstep
+/// (global filtering). A trailing "Show all" chip surfaces when at least one
+/// pillar is hidden so the user can quickly reset the filter.
+class _CategoryChipRow extends ConsumerWidget {
+  const _CategoryChipRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final active = ref.watch(poiCategoryFilterProvider);
+    final notifier = ref.read(poiCategoryFilterProvider.notifier);
+    final allOn = active.length >= PlaceCategory.pillars.length;
+
+    return SizedBox(
+      height: 48,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        itemCount: PlaceCategory.pillars.length + (allOn ? 0 : 1),
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          if (i == PlaceCategory.pillars.length) {
+            return ActionChip(
+              avatar: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Show all'),
+              onPressed: notifier.enableAll,
+            );
+          }
+          final category = PlaceCategory.pillars[i];
+          final enabled = active.contains(category);
+          return FilterChip(
+            selected: enabled,
+            onSelected: (_) => notifier.toggle(category),
+            avatar: Icon(
+              category.icon,
+              size: 18,
+              color: enabled ? Colors.white : category.color,
+            ),
+            label: Text(category.label),
+            labelStyle: TextStyle(
+              color: enabled ? Colors.white : null,
+              fontWeight: FontWeight.w600,
+            ),
+            selectedColor: category.color,
+            checkmarkColor: Colors.white,
+            showCheckmark: false,
+            backgroundColor: category.color.withValues(alpha: 0.08),
+            side: BorderSide(
+              color: enabled ? category.color : category.color.withValues(alpha: 0.3),
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -230,7 +298,7 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               'Walk outside and wait for the AR session to acquire GPS, or '
-              're-enable a category in the filter bar.',
+              're-enable a category in the chips above.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Colors.grey.shade600,
                   ),

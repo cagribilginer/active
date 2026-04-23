@@ -18,7 +18,6 @@ import 'package:active/features/ar_experience/presentation/pages/ar_debug_test_p
 import 'package:active/features/ar_experience/presentation/pages/ar_settings_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compass_overlay.dart';
-import 'package:active/features/ar_experience/presentation/widgets/category_filter_bar.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
@@ -462,14 +461,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 pois: compassPois,
                 arSessionService: _arSessionService,
               ),
-            ),
-
-          // ── Category filter FAB ───────────────────────────────────────────
-          if (_isArActive)
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 8,
-              left: 16,
-              child: const CategoryFilterBar(),
             ),
 
           // ── Bottom gradient (decorative, non-interactive) ─────────────────

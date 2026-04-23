@@ -109,12 +109,18 @@ enum PlaceCategory {
     return PlaceCategory.other;
   }
 
-  /// The four user-facing pillars, in display order.
+  /// The user-facing pillars, in display order.
+  ///
+  /// Intentionally excludes [PlaceCategory.retailConvenience] and
+  /// [PlaceCategory.other]: retail adds a lot of low-signal noise
+  /// (every shop, bank, ATM), and `other` is a catch-all fallback with no
+  /// meaningful semantic. Both stay in the enum for classification purposes
+  /// but are hidden from the filter chips and from both the AR scene and
+  /// the Nearby Places list.
   static const List<PlaceCategory> pillars = [
     PlaceCategory.culturalLandmark,
     PlaceCategory.diningCafe,
     PlaceCategory.socialNightlife,
-    PlaceCategory.retailConvenience,
   ];
 }
 

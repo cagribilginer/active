@@ -20,7 +20,7 @@ class ArPoiCompassOverlay extends StatefulWidget {
     required this.arSessionService,
   });
 
-  final List<PoiData>    pois;
+  final List<PoiData> pois;
   final ArSessionService arSessionService;
 
   @override
@@ -45,7 +45,7 @@ class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
   }
 
   void _applyUpdate(ArLocationUpdate u) {
-    _heading   = u.smoothedHeading;
+    _heading = u.smoothedHeading;
     _deviceLat = u.latitude;
     _deviceLng = u.longitude;
   }
@@ -59,20 +59,25 @@ class _ArPoiCompassOverlayState extends State<ArPoiCompassOverlay> {
   @override
   Widget build(BuildContext context) {
     final heading = _heading;
-    final devLat  = _deviceLat;
-    final devLng  = _deviceLng;
+    final devLat = _deviceLat;
+    final devLng = _deviceLng;
 
     if (heading == null || devLat == null || devLng == null) {
       return const SizedBox.shrink();
     }
 
     final cards = widget.pois.map((poi) {
-      final dist = haversineDistance(devLat, devLng, poi.latitude, poi.longitude);
+      final dist = haversineDistance(
+        devLat,
+        devLng,
+        poi.latitude,
+        poi.longitude,
+      );
       final bear = compassBearing(devLat, devLng, poi.latitude, poi.longitude);
-      final rel  = relativeBearing(heading, bear);
+      final rel = relativeBearing(heading, bear);
       return _PoiDirectionCard(
-        poi:             poi,
-        distanceMeters:  dist,
+        poi: poi,
+        distanceMeters: dist,
         relativeBearing: rel,
       );
     }).toList();
@@ -101,7 +106,7 @@ class _PoiDirectionCard extends StatelessWidget {
   });
 
   final PoiData poi;
-  final double  distanceMeters;
+  final double distanceMeters;
 
   /// Degrees relative to current heading:
   ///   > 0 → RIGHT, < 0 → LEFT, ~0 → AHEAD, ±~180 → BEHIND
@@ -119,9 +124,12 @@ class _PoiDirectionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color:        const Color(0xCC1A1A2E),
+        color: const Color(0xCC1A1A2E),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: categoryColor.withValues(alpha: 0.85), width: 1.5),
+        border: Border.all(
+          color: categoryColor.withValues(alpha: 0.85),
+          width: 1.5,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -131,13 +139,13 @@ class _PoiDirectionCard extends StatelessWidget {
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize:       MainAxisSize.min,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   poi.name,
                   style: const TextStyle(
-                    color:      Colors.white,
-                    fontSize:   12,
+                    color: Colors.white,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                   overflow: TextOverflow.ellipsis,
@@ -146,8 +154,8 @@ class _PoiDirectionCard extends StatelessWidget {
                 Text(
                   '$distText  •  $label',
                   style: TextStyle(
-                    color:      categoryColor,
-                    fontSize:   11,
+                    color: categoryColor,
+                    fontSize: 11,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -166,13 +174,19 @@ class _PoiDirectionCard extends StatelessWidget {
 
   (String, IconData, Color) _directionInfo(double rel) {
     final abs = rel.abs();
-    if (abs < 22.5)              return ('AHEAD',        Icons.arrow_upward,   Colors.greenAccent);
-    if (rel > 0 && rel < 67.5)   return ('SLIGHT RIGHT', Icons.arrow_upward,   Colors.lightGreen);
-    if (rel > 0 && rel < 112.5)  return ('RIGHT',        Icons.arrow_forward,  Colors.amber);
-    if (rel > 0 && rel < 157.5)  return ('BEHIND-RIGHT', Icons.arrow_downward, Colors.orange);
-    if (rel < 0 && rel > -67.5)  return ('SLIGHT LEFT',  Icons.arrow_upward,   Colors.lightGreen);
-    if (rel < 0 && rel > -112.5) return ('LEFT',         Icons.arrow_back,     Colors.amber);
-    if (rel < 0 && rel > -157.5) return ('BEHIND-LEFT',  Icons.arrow_downward, Colors.orange);
+    if (abs < 22.5) return ('AHEAD', Icons.arrow_upward, Colors.greenAccent);
+    if (rel > 0 && rel < 67.5)
+      return ('SLIGHT RIGHT', Icons.arrow_upward, Colors.lightGreen);
+    if (rel > 0 && rel < 112.5)
+      return ('RIGHT', Icons.arrow_forward, Colors.amber);
+    if (rel > 0 && rel < 157.5)
+      return ('BEHIND-RIGHT', Icons.arrow_downward, Colors.orange);
+    if (rel < 0 && rel > -67.5)
+      return ('SLIGHT LEFT', Icons.arrow_upward, Colors.lightGreen);
+    if (rel < 0 && rel > -112.5)
+      return ('LEFT', Icons.arrow_back, Colors.amber);
+    if (rel < 0 && rel > -157.5)
+      return ('BEHIND-LEFT', Icons.arrow_downward, Colors.orange);
     return ('BEHIND', Icons.arrow_downward, Colors.redAccent);
   }
 }

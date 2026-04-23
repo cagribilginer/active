@@ -35,30 +35,30 @@ class ArPoi {
   });
 
   factory ArPoi.fromPlaceModel(PlaceModel m) => ArPoi(
-        placeId: m.placeId,
-        name: m.name,
-        lat: m.lat,
-        lng: m.lng,
-        rating: m.rating,
-        userRatingsTotal: m.userRatingsTotal,
-        openNow: m.openNow,
-        types: m.types,
-        priceLevel: m.priceLevel,
-        distanceKm: m.distanceKm,
-      );
+    placeId: m.placeId,
+    name: m.name,
+    lat: m.lat,
+    lng: m.lng,
+    rating: m.rating,
+    userRatingsTotal: m.userRatingsTotal,
+    openNow: m.openNow,
+    types: m.types,
+    priceLevel: m.priceLevel,
+    distanceKm: m.distanceKm,
+  );
 
   factory ArPoi.fromCache(CachedPoi c, {double? distanceKm}) => ArPoi(
-        placeId: c.placeId,
-        name: c.name,
-        lat: c.lat,
-        lng: c.lng,
-        rating: c.rating,
-        userRatingsTotal: c.userRatingsTotal,
-        openNow: c.openNow,
-        types: c.types,
-        priceLevel: c.priceLevel,
-        distanceKm: distanceKm,
-      );
+    placeId: c.placeId,
+    name: c.name,
+    lat: c.lat,
+    lng: c.lng,
+    rating: c.rating,
+    userRatingsTotal: c.userRatingsTotal,
+    openNow: c.openNow,
+    types: c.types,
+    priceLevel: c.priceLevel,
+    distanceKm: distanceKm,
+  );
 
   PlaceCategory get category => PlaceCategory.fromTypes(types);
 
@@ -79,27 +79,41 @@ class NearbyPoiService {
   final PlacesService _places;
   final PoiCache _cache;
 
-  /// Places type filter — "point_of_interest" gives a broad walkable mix
-  /// (shops, cafés, landmarks) without the noise of "establishment".
-  static const String defaultType = 'point_of_interest';
+  /// Places types fanned out in parallel to guarantee each pillar is
+  /// represented in the results.
+  ///
+  /// A single unscoped Places Nearby call ranks by prominence, which in
+  /// many areas surfaces offices / hardware stores / logistics firms ahead
+  /// of the cafés, restaurants, bars, and museums the Discovery pillars
+  /// actually care about. Querying each pillar's anchor types directly
+  /// and merging by `placeId` sidesteps that bias.
+  static const List<String> pillarTypes = [
+    'restaurant',
+    'cafe',
+    'bar',
+    'night_club',
+    'museum',
+    'tourist_attraction',
+    'art_gallery',
+  ];
 
-  /// Search radius in metres — matches the spec's "walkable AR scene" scope.
-  /// Kept intentionally tight so the Places query only returns POIs the AR
-  /// layer could actually render (see [kMaxBeaconRenderMeters]).
-  static const int defaultRadiusMeters = 100;
+  /// Search radius in metres — matches the "walkable neighbourhood" scope
+  /// surfaced in the Nearby Places sheet. The AR layer downselects this set
+  /// to the closest anchors within [kMaxBeaconRenderMeters] (see
+  /// [ArSessionService]); the full set is what populates the list UI.
+  static const int defaultRadiusMeters = 500;
 
-  /// Max billboards per session.  SceneKit handles more, but past ~15 the
-  /// tap hit-testing and battery cost start to bite.
-  static const int maxPois = 15;
+  /// Upper bound on POIs returned per fetch. Sized for a 500 m walkable
+  /// radius; Places Nearby Search paging will typically return fewer. The AR
+  /// layer further caps its on-screen anchors via [kMaxActiveBeacons].
+  static const int maxPois = 60;
 
   /// Movement threshold in km that triggers a full cache wipe.
   static const double invalidateAfterKm = 1.0;
 
-  NearbyPoiService({
-    required PlacesService places,
-    required PoiCache cache,
-  })  : _places = places,
-        _cache = cache;
+  NearbyPoiService({required PlacesService places, required PoiCache cache})
+    : _places = places,
+      _cache = cache;
 
   /// Returns up to [maxPois] POIs around ([lat], [lng]).
   ///
@@ -132,29 +146,55 @@ class NearbyPoiService {
       }).toList();
     }
 
-    debugPrint('[NearbyPoiService] cache miss — calling Places Nearby Search');
-    final List<PlaceModel> fresh;
-    try {
-      fresh = await _places.fetchNearby(
-        lat: lat,
-        lng: lng,
-        radiusMeters: defaultRadiusMeters,
-      );
-    } catch (e) {
-      debugPrint('[NearbyPoiService] Places call failed: $e');
-      rethrow;
+    debugPrint(
+      '[NearbyPoiService] cache miss — fanning out Places Nearby Search '
+      '(${pillarTypes.length} types, radius=$defaultRadiusMeters m)',
+    );
+
+    // Fan out one Places Nearby call per pillar type in parallel. We
+    // swallow individual failures so a single bad request (e.g. 429) doesn't
+    // starve the whole batch; the merged result is whatever succeeded.
+    final batches = await Future.wait(
+      pillarTypes.map((t) async {
+        try {
+          return await _places.fetchNearby(
+            lat: lat,
+            lng: lng,
+            radiusMeters: defaultRadiusMeters,
+            type: t,
+          );
+        } catch (e) {
+          debugPrint('[NearbyPoiService] Places($t) failed: $e');
+          return const <PlaceModel>[];
+        }
+      }),
+      eagerError: false,
+    );
+
+    // Merge by placeId so a POI tagged with two pillar types isn't counted
+    // twice.
+    final merged = <String, PlaceModel>{};
+    for (final batch in batches) {
+      for (final p in batch) {
+        if (p.placeId.isEmpty) continue;
+        merged[p.placeId] = p;
+      }
     }
 
-    final sorted = [...fresh]
+    if (merged.isEmpty) {
+      debugPrint('[NearbyPoiService] fan-out returned 0 POIs');
+      return const [];
+    }
+
+    final sorted = merged.values.toList()
       ..sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
-    final topN = sorted
-        .where((p) => p.placeId.isNotEmpty)
-        .take(maxPois)
-        .toList();
+    final topN = sorted.take(maxPois).toList();
 
     await _cache.updateOrigin(lat, lng);
     final now = DateTime.now();
-    await _cache.putAll(topN.map((p) => CachedPoi(
+    await _cache.putAll(
+      topN.map(
+        (p) => CachedPoi(
           placeId: p.placeId,
           name: p.name,
           lat: p.lat,
@@ -165,7 +205,9 @@ class NearbyPoiService {
           types: p.types,
           priceLevel: p.priceLevel,
           cachedAt: now,
-        )));
+        ),
+      ),
+    );
 
     debugPrint('[NearbyPoiService] persisted ${topN.length} POIs to cache');
     return topN.map(ArPoi.fromPlaceModel).toList();

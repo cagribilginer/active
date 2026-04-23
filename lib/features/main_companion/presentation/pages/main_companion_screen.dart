@@ -16,7 +16,6 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
-import 'package:active/features/ar_experience/presentation/widgets/category_filter_bar.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
@@ -289,8 +288,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _openNearbyPlaces() async {
-    // The sheet mirrors the live AR anchor set via [filteredActivePoisProvider]
-    // — no separate Places fetch needed. Just show the sheet.
+    // The sheet reads from [filteredDiscoveredPoisProvider], which surfaces
+    // every POI in the current 500 m discovery set and hosts the global
+    // category chips — no separate Places fetch needed.
     await NearbyPlacesSheet.show(context);
   }
 
@@ -516,20 +516,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
             ),
-
-            // Category filter pills — shared with ArExperiencePage, wired to
-            // [poiCategoryFilterProvider] which pushes add/remove anchor
-            // calls into the native AR layer via [ArSessionService].
-            if (_isArActive)
-              const Positioned(
-                top: 56,
-                left: 0,
-                right: 0,
-                child: SafeArea(
-                  bottom: false,
-                  child: CategoryFilterBar(),
-                ),
-              ),
 
             Positioned(
               top: 12,

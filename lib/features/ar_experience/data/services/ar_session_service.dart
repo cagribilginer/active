@@ -219,6 +219,7 @@ class ArSessionService {
   final _locationController = StreamController<ArLocationUpdate>.broadcast();
   final _vpsBlockController = StreamController<VpsStatusEvent>.broadcast();
   final _activePoisController = StreamController<List<ArPoi>>.broadcast();
+  final _discoveredPoisController = StreamController<List<ArPoi>>.broadcast();
 
   StreamSubscription<VpsStatusEvent>? _vpsStatusSub;
   StreamSubscription<String>? _nativeNodeTapSub;
@@ -260,6 +261,17 @@ class ArSessionService {
   /// toggle, or session teardown.
   Stream<List<ArPoi>> get activePoisStream => _activePoisController.stream;
 
+  /// Emits every POI discovered around the user within the Places fetch
+  /// radius (see [NearbyPoiService.defaultRadiusMeters]) — regardless of
+  /// whether it is currently rendered as an AR anchor. Consumed by the
+  /// Nearby Places sheet so the list can show the full walkable set while
+  /// the AR camera view remains capped to the closest anchors.
+  Stream<List<ArPoi>> get discoveredPoisStream =>
+      _discoveredPoisController.stream;
+
+  /// Current snapshot of discovered POIs (see [discoveredPoisStream]).
+  Map<String, ArPoi> get discoveredPois => Map.unmodifiable(_allDiscoveredPois);
+
   ArLocationUpdate? _latestLocation;
 
   /// Latest location snapshot — seeds the compass overlay on first build.
@@ -291,6 +303,7 @@ class ArSessionService {
     _activePois.clear();
     _allDiscoveredPois.clear();
     _emitActivePois();
+    _emitDiscoveredPois();
 
     // Listen for native VPS pre-session check results.
     _vpsStatusSub?.cancel();
@@ -519,15 +532,30 @@ class ArSessionService {
       return;
     }
 
+    // Cache every POI the service has ever seen, regardless of filter, so a
+    // later [applyCategoryFilter] can re-spawn without another Places hit,
+    // and the Nearby Places sheet can surface the full walkable set even
+    // when the AR camera view is capped.
+    for (final poi in pois) {
+      _allDiscoveredPois[poi.placeId] = poi;
+    }
+    _emitDiscoveredPois();
+
+    // Sort by distance so the top-N cap keeps the closest anchors, not a
+    // random slice of whatever order Places returned.
+    final sortedByDistance = [...pois]
+      ..sort((a, b) {
+        final da = haversineDistance(_deviceLat!, _deviceLng!, a.lat, a.lng);
+        final db = haversineDistance(_deviceLat!, _deviceLng!, b.lat, b.lng);
+        return da.compareTo(db);
+      });
+
     var placed = 0;
     var skipped = 0;
     var filtered = 0;
+    var capped = 0;
     String? firstId;
-    for (final poi in pois) {
-      // Cache every POI the service has ever seen, regardless of filter, so a
-      // later [applyCategoryFilter] can re-spawn without another Places hit.
-      _allDiscoveredPois[poi.placeId] = poi;
-
+    for (final poi in sortedByDistance) {
       final distM = haversineDistance(
         _deviceLat!,
         _deviceLng!,
@@ -544,6 +572,10 @@ class ArSessionService {
       }
       if (!_activeCategories.contains(poi.category)) {
         filtered++;
+        continue;
+      }
+      if (_activePois.length >= kMaxActiveBeacons) {
+        capped++;
         continue;
       }
       try {
@@ -580,7 +612,7 @@ class ArSessionService {
     _lastPlacementLng = _deviceLng;
     debugPrint(
       '[AR] ✅ Placed $placed/${pois.length} real-world terrain beacons  '
-      '(skipped=$skipped, filtered=$filtered, '
+      '(skipped=$skipped, filtered=$filtered, capped=$capped, '
       '>${kMaxBeaconRenderMeters.toStringAsFixed(0)} m)  '
       'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m',
     );
@@ -626,7 +658,10 @@ class ArSessionService {
       final toRemove = _activePois.entries
           .where((e) {
             final d = haversineDistance(
-              _deviceLat!, _deviceLng!, e.value.lat, e.value.lng,
+              _deviceLat!,
+              _deviceLng!,
+              e.value.lat,
+              e.value.lng,
             );
             return d > kMaxBeaconRenderMeters;
           })
@@ -644,18 +679,63 @@ class ArSessionService {
 
       // 2. Add newly-nearby POIs we aren't already tracking.
       var added = 0;
+      var discoveredChanged = false;
       if (getIt.isRegistered<NearbyPoiService>()) {
         try {
           final pois = await getIt<NearbyPoiService>().fetchAround(
             lat: _deviceLat!,
             lng: _deviceLng!,
           );
+          // Keep the discovered cache fresh even for POIs we skip right now
+          // (out of range, filtered out), so filter toggles can place them
+          // and the Nearby Places sheet can still list them.
           for (final poi in pois) {
-            // Keep the discovered cache fresh even for POIs we skip right now
-            // (out of range, filtered out), so filter toggles can place them.
             _allDiscoveredPois[poi.placeId] = poi;
+            discoveredChanged = true;
+          }
 
+          // Prune discovered entries that have fallen outside the Places
+          // fetch radius so the sheet doesn't carry stale results from a
+          // previous block after the user has walked away.
+          final sheetRadiusM = NearbyPoiService.defaultRadiusMeters.toDouble();
+          final stale = _allDiscoveredPois.entries
+              .where((e) {
+                final d = haversineDistance(
+                  _deviceLat!,
+                  _deviceLng!,
+                  e.value.lat,
+                  e.value.lng,
+                );
+                return d > sheetRadiusM;
+              })
+              .map((e) => e.key)
+              .toList(growable: false);
+          for (final id in stale) {
+            _allDiscoveredPois.remove(id);
+            discoveredChanged = true;
+          }
+
+          // Sort the placement candidates by distance so the top-N cap
+          // keeps the closest anchors.
+          final candidates = [...pois]
+            ..sort((a, b) {
+              final da = haversineDistance(
+                _deviceLat!,
+                _deviceLng!,
+                a.lat,
+                a.lng,
+              );
+              final db = haversineDistance(
+                _deviceLat!,
+                _deviceLng!,
+                b.lat,
+                b.lng,
+              );
+              return da.compareTo(db);
+            });
+          for (final poi in candidates) {
             if (_activePois.containsKey(poi.placeId)) continue;
+            if (_activePois.length >= kMaxActiveBeacons) break;
             final d = haversineDistance(
               _deviceLat!,
               _deviceLng!,
@@ -699,6 +779,9 @@ class ArSessionService {
         _emitAnchorUpdate();
         _emitActivePois();
       }
+      if (discoveredChanged) {
+        _emitDiscoveredPois();
+      }
     } finally {
       _refreshingProximity = false;
     }
@@ -723,6 +806,36 @@ class ArSessionService {
   void _emitActivePois() {
     if (_activePoisController.isClosed) return;
     _activePoisController.add(List.unmodifiable(_activePois.values));
+  }
+
+  /// Pushes the current [_allDiscoveredPois] snapshot onto
+  /// [discoveredPoisStream]. Called from every path that mutates the map
+  /// (placement, proximity refresh, clear / pause / dispose). Each entry's
+  /// `distanceKm` is recomputed from the current device position so UI rows
+  /// show a live distance without the sheet having to do it itself.
+  void _emitDiscoveredPois() {
+    if (_discoveredPoisController.isClosed) return;
+    final lat = _deviceLat;
+    final lng = _deviceLng;
+    final snapshot = _allDiscoveredPois.values
+        .map((p) {
+          if (lat == null || lng == null) return p;
+          final km = haversineDistance(lat, lng, p.lat, p.lng) / 1000.0;
+          return ArPoi(
+            placeId: p.placeId,
+            name: p.name,
+            lat: p.lat,
+            lng: p.lng,
+            rating: p.rating,
+            userRatingsTotal: p.userRatingsTotal,
+            openNow: p.openNow,
+            types: p.types,
+            priceLevel: p.priceLevel,
+            distanceKm: km,
+          );
+        })
+        .toList(growable: false);
+    _discoveredPoisController.add(List.unmodifiable(snapshot));
   }
 
   // ── Category filter (single source of truth) ──────────────────────────────
@@ -771,7 +884,9 @@ class ArSessionService {
         try {
           await _controller!.removeAnchor(id);
         } catch (e) {
-          debugPrint('[AR] applyCategoryFilter removeAnchor($id) non-fatal: $e');
+          debugPrint(
+            '[AR] applyCategoryFilter removeAnchor($id) non-fatal: $e',
+          );
         }
         _activePois.remove(id);
       }
@@ -780,12 +895,29 @@ class ArSessionService {
       //    Snapshot _allDiscoveredPois.values so a concurrent proximity refresh
       //    cannot modify the map while we are iterating it (Dart's Map.values
       //    is a lazy view — safe to snapshot, not safe to await inside).
+      //    Sort by distance so the top-N cap keeps the closest anchors when
+      //    toggling a category back on in a dense area.
       if (_deviceLat != null && _deviceLng != null) {
-        final discovered =
-            _allDiscoveredPois.values.toList(growable: false);
+        final discovered = _allDiscoveredPois.values.toList(growable: false)
+          ..sort((a, b) {
+            final da = haversineDistance(
+              _deviceLat!,
+              _deviceLng!,
+              a.lat,
+              a.lng,
+            );
+            final db = haversineDistance(
+              _deviceLat!,
+              _deviceLng!,
+              b.lat,
+              b.lng,
+            );
+            return da.compareTo(db);
+          });
         for (final poi in discovered) {
           if (_activePois.containsKey(poi.placeId)) continue;
           if (!_activeCategories.contains(poi.category)) continue;
+          if (_activePois.length >= kMaxActiveBeacons) break;
           final d = haversineDistance(
             _deviceLat!,
             _deviceLng!,
@@ -943,7 +1075,10 @@ class ArSessionService {
     _lastPlacementLng = null;
     _refreshingProximity = false;
     _activePois.clear();
-    _allDiscoveredPois.clear();
+    // Intentionally keep [_allDiscoveredPois] populated across camera toggles
+    // so the Nearby Places sheet can still surface the last-known 500 m set
+    // when the user closes the camera. The map is cleared on full teardown
+    // (dispose) and on the next [onControllerReady] bring-up.
     _emitActivePois();
 
     debugPrint('[AR] Session paused');
@@ -966,5 +1101,6 @@ class ArSessionService {
     await _locationController.close();
     await _vpsBlockController.close();
     await _activePoisController.close();
+    await _discoveredPoisController.close();
   }
 }
