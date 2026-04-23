@@ -87,7 +87,10 @@ class ARPlatformView: NSObject,
   /// If after 10 s the device has not localized, we emit `vpsStatusChanged`.
   private var vpsCheckTimer: Timer?
   private var vpsCheckElapsed: Int = 0
-  private static let vpsCheckTimeoutSeconds = 10
+  /// Seconds to wait for earth-tracking before giving up on the pre-session
+  /// check.  10 s was too short in slow-network / cold-start conditions;
+  /// 30 s gives ARCore enough time to receive its first VPS network response.
+  private static let vpsCheckTimeoutSeconds = 30
 
   // MARK: - Init
 
@@ -396,17 +399,25 @@ class ARPlatformView: NSObject,
 
       // ── 3. Timeout — earth never started tracking ───────────────────
       if self.vpsCheckElapsed >= ARPlatformView.vpsCheckTimeoutSeconds {
-        let reason: String
-        if self.vpsAvailability == "Unavailable" {
-          reason = "VPS not available at this location"
-        } else if !earthTracking {
-          reason = "Localization failed after \(ARPlatformView.vpsCheckTimeoutSeconds)s"
-        } else {
-          reason = "VPS status unknown — location may not be accurate"
-        }
-        self.emitVpsStatus(isAvailable: false, reason: reason)
         timer.invalidate()
         self.vpsCheckTimer = nil
+
+        if self.vpsAvailability == "Unavailable" {
+          // ARCore confirmed VPS is absent at this location — inform Flutter
+          // so the UI can show the "unavailable" warning banner.  Terrain
+          // anchors may still resolve using GPS; we don't block placement.
+          self.emitVpsStatus(isAvailable: false, reason: "VPS not available at this location")
+        } else if self.vpsAvailability == "Unknown" {
+          // No network response yet — treat as soft degraded, not a hard
+          // block.  Emit available=true so Flutter does NOT pop the page;
+          // the GPS-accuracy gate in Dart will control placement timing.
+          self.emitVpsStatus(isAvailable: true, reason: "VPS status unknown — proceeding with GPS accuracy")
+          print("[ARPlatformView][VPS] Timeout with Unknown status — allowing GPS-based terrain anchors")
+        } else {
+          // vpsAvailability == "Available" but earth not yet tracking.
+          // Emit available=false as a soft signal; Dart no longer pops on it.
+          self.emitVpsStatus(isAvailable: false, reason: "Localization failed after \(ARPlatformView.vpsCheckTimeoutSeconds)s")
+        }
       }
     }
 
@@ -699,6 +710,17 @@ class ARPlatformView: NSObject,
   /// Walks `garFrame.anchors`, finds each tracked terrain anchor we placed,
   /// and copies its transform onto the matching SceneKit node.  Hides nodes
   /// whose anchor is not yet tracking so they don't flicker at the origin.
+  ///
+  /// Distance-based scaling is applied every tick so the billboard subtends
+  /// a roughly constant angular size on screen regardless of how far the
+  /// user is from the POI:
+  ///   scale = max(kMinBillboardScale, dist_metres × kBillboardScaleFactor)
+  ///
+  /// Target: ~5° horizontal angular width at all distances.
+  ///   kBillboardScaleFactor = tan(2.5°) / (plane_half_width=0.125) ≈ 0.35
+  private static let kBillboardScaleFactor: Float = 0.35
+  private static let kMinBillboardScale:    Float = 0.50   // clamp near-zero at sub-metre
+
   private func refreshTerrainAnchorNodes(using garFrame: GARFrame) {
     guard !terrainAnchorMap.isEmpty else { return }
 
@@ -708,6 +730,9 @@ class ARPlatformView: NSObject,
       byIdentifier[anchor.identifier] = anchor
     }
 
+    // Camera position in ARKit world space — used for per-anchor scale.
+    let cameraPos = arSCNView.pointOfView?.simdWorldPosition ?? simd_float3(0, 0, 0)
+
     for (placeId, tracked) in terrainAnchorMap {
       guard
         let live = byIdentifier[tracked.identifier],
@@ -715,7 +740,17 @@ class ARPlatformView: NSObject,
       else { continue }
 
       if live.trackingState == .tracking {
+        // Position the node at the resolved anchor location.
+        // We set simdTransform (full TRS) then immediately override the
+        // scale component so the billboard maintains constant angular size.
         node.simdTransform = live.transform
+
+        let cols     = live.transform.columns
+        let anchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
+        let dist     = max(1.0, simd_distance(cameraPos, anchorPos))
+        let scale    = max(Self.kMinBillboardScale, dist * Self.kBillboardScaleFactor)
+        node.simdScale = simd_float3(scale, scale, scale)
+
         node.isHidden = false
       } else {
         node.isHidden = true

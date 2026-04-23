@@ -431,16 +431,6 @@ class ArSessionService {
         );
       }
 
-      // Strict VPS block policy: unavailable always overrides accuracy.
-      if (_vpsAvailability == VpsAvailability.unavailable &&
-          _confidence != GeospatialConfidence.none) {
-        _confidence = GeospatialConfidence.none;
-        if (!_confidenceController.isClosed) {
-          _confidenceController.add(_confidence);
-        }
-        debugPrint('[AR] VPS unavailable: confidence forced to none');
-      }
-
       // Gate: place geospatial beacon exactly once when accuracy is sufficient.
       if (_confidence.canPlaceBeacon && !_beaconPlaced && !_placingBeacon) {
         await _placeBeacon();

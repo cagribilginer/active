@@ -21,7 +21,6 @@ import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compas
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
-
 /// AR Experience Page — Geospatial mode with hAcc-gated beacon placement.
 ///
 /// Flow:
@@ -186,25 +185,23 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       'reason=${event.reason}',
     );
     if (!mounted || !_isArActive) return;
-    if (event.isAvailable) return;
+    if (event.isAvailable) {
+      // VPS localised — refresh warning banners and return.
+      setState(() {});
+      return;
+    }
     if (_isVpsBlockingDialogShown) return;
 
-    _isVpsBlockingDialogShown = true;
-    await showVpsUnavailableDialog();
-
-    if (!mounted) return;
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-    }
-    _isVpsBlockingDialogShown = false;
-  }
-
-  Future<void> _onTestWarningDialogPressed() async {
-    if (!mounted || _isVpsBlockingDialogShown) return;
-    debugPrint('[ArExperiencePage] Manual VPS warning dialog test triggered');
+    // Show the informational dialog so the user knows VPS is degraded or
+    // unavailable.  We do NOT pop the page — terrain anchors still resolve
+    // via GPS accuracy, so the AR experience can continue at ~5-10 m
+    // precision.  The _buildVpsWarningLayer() overlay stays visible as an
+    // ongoing indicator.
     _isVpsBlockingDialogShown = true;
     await showVpsUnavailableDialog();
     _isVpsBlockingDialogShown = false;
+
+    if (mounted) setState(() {});
   }
 
   /// Bottom-sheet for a real-world Place: hydrates from in-memory [ArPoi]
@@ -985,29 +982,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 ),
               ),
             ],
-            const SizedBox(height: 10),
-            SizedBox(
-              width: 170,
-              height: 34,
-              child: TextButton(
-                onPressed: _onTestWarningDialogPressed,
-                style: TextButton.styleFrom(
-                  backgroundColor: const Color(0xFF2C2C2C),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: const Text(
-                  'Test Warning Dialog',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
       ),

@@ -60,7 +60,7 @@ const double kMaxBeaconRenderMeters = 80.0;
 /// The Nearby Places sheet surfaces the full 500 m POI set, but the AR
 /// camera view stays limited to the closest N within [kMaxBeaconRenderMeters]
 /// to prevent visual clutter and hit-testing overhead in dense urban areas.
-const int kMaxActiveBeacons = 8;
+const int kMaxActiveBeacons = 10;
 
 /// Device drift (metres) from the last placement position that triggers a
 /// proximity refresh — far beacons removed, newly-nearby POIs added.
