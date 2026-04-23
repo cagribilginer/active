@@ -9,6 +9,7 @@ import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
@@ -1114,6 +1115,7 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
         query: widget.poi.name,
         lat: widget.poi.lat,
         lng: widget.poi.lng,
+        placeId: widget.poi.placeId,
       );
       if (!mounted) return;
       if (fresh == null) {
@@ -1135,11 +1137,16 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final d = _details ?? _seedFromArPoi(widget.poi);
+
+    final eval = OpeningStatusHelper.evaluate(
+      weekdayText: d.openingWeekdayText,
+      openNow: d.isOpen,
+    );
+
     final priceLabel = d.priceLevel == null
         ? null
         : (d.priceLevel! <= 0 ? 'Free' : '\$' * d.priceLevel!.clamp(1, 4));
     final categoryLabel = d.types.isEmpty ? '—' : d.categoryLabel;
-    final openLabel = d.isOpen == null ? '—' : (d.isOpen! ? 'Open' : 'Closed');
     final ratingLabel = d.rating == null
         ? '—'
         : '${d.rating!.toStringAsFixed(1)}'
@@ -1200,7 +1207,51 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
             ],
           ),
           const SizedBox(height: 16),
-          _InfoRow(label: 'Status', value: openLabel),
+          // ── Status row with colour-coded badge ─────────────────────────────
+          Row(
+            children: [
+              const SizedBox(
+                width: 80,
+                child: Text(
+                  'Status',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              if (eval.status == OpeningStatus.unknown)
+                const Text(
+                  '—',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: eval.status.listBgColor,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    eval.status.label,
+                    style: TextStyle(
+                      color: eval.status.listColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              if (eval.todayHours != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  eval.todayHours!,
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
           _InfoRow(label: 'Rating', value: ratingLabel),
           _InfoRow(label: 'Category', value: categoryLabel),
           _InfoRow(label: 'Crowd', value: d.crowdLevel ?? '—'),

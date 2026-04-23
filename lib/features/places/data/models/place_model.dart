@@ -8,7 +8,7 @@ class PlaceModel {
     required this.lng,
     required this.rating,
     required this.userRatingsTotal,
-    required this.openNow,
+    this.openNow,
     this.types = const [],
     this.priceLevel,
     this.distanceKm,
@@ -20,7 +20,10 @@ class PlaceModel {
   final double lng;
   final double rating;
   final int userRatingsTotal;
-  final bool openNow;
+
+  /// `true` / `false` when the API supplied `opening_hours.open_now`;
+  /// `null` when the venue has no hours data (common for newly-listed places).
+  final bool? openNow;
 
   /// Google Place types — used by AR layer to derive a category label.
   final List<String> types;
@@ -34,17 +37,17 @@ class PlaceModel {
   PlaceCategory get category => PlaceCategory.fromTypes(types);
 
   PlaceModel withDistance(double km) => PlaceModel(
-        placeId: placeId,
-        name: name,
-        lat: lat,
-        lng: lng,
-        rating: rating,
-        userRatingsTotal: userRatingsTotal,
-        openNow: openNow,
-        types: types,
-        priceLevel: priceLevel,
-        distanceKm: km,
-      );
+    placeId: placeId,
+    name: name,
+    lat: lat,
+    lng: lng,
+    rating: rating,
+    userRatingsTotal: userRatingsTotal,
+    openNow: openNow,
+    types: types,
+    priceLevel: priceLevel,
+    distanceKm: km,
+  );
 
   factory PlaceModel.fromJson(Map<String, dynamic> json) {
     final geometry = json['geometry'] as Map<String, dynamic>?;
@@ -58,7 +61,7 @@ class PlaceModel {
       lng: (location?['lng'] as num?)?.toDouble() ?? 0.0,
       rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
       userRatingsTotal: (json['user_ratings_total'] as num?)?.toInt() ?? 0,
-      openNow: openingHours?['open_now'] as bool? ?? false,
+      openNow: openingHours?['open_now'] as bool?,
       types: (json['types'] as List<dynamic>?)?.cast<String>() ?? const [],
       priceLevel: (json['price_level'] as num?)?.toInt(),
     );
@@ -66,9 +69,10 @@ class PlaceModel {
 
   @override
   String toString() {
-    final dist =
-        distanceKm != null ? '${distanceKm!.toStringAsFixed(2)} km' : '?';
-    final status = openNow ? 'OPEN' : 'CLOSED';
+    final dist = distanceKm != null
+        ? '${distanceKm!.toStringAsFixed(2)} km'
+        : '?';
+    final status = openNow == null ? 'UNKNOWN' : (openNow! ? 'OPEN' : 'CLOSED');
     return '$name | ⭐ $rating ($userRatingsTotal) | $status | $dist';
   }
 }

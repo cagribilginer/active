@@ -149,6 +149,13 @@ class ArSessionService {
   bool _placingBeacon = false;
   String _trackingState = 'notAvailable';
 
+  // Set to true after the first GPS-triggered Places fetch completes (whether
+  // or not POIs were found).  Unlike [_beaconPlaced], this flag is NOT reset
+  // by VPS-accuracy re-anchoring — the Nearby Places list must stay populated
+  // during the brief re-anchor window.  Only reset on full session teardown
+  // (onControllerReady / pause).
+  bool _discoveryStarted = false;
+
   // ── Accuracy state ───────────────────────────────────────────────────────────
   double _horizontalAccuracy = double.infinity;
   double? _deviceLat;
@@ -296,6 +303,7 @@ class ArSessionService {
     _trackingState = 'normal';
     _beaconPlaced = false;
     _placingBeacon = false;
+    _discoveryStarted = false;
     _placementHAcc = double.infinity;
     _lastPlacementLat = null;
     _lastPlacementLng = null;
@@ -431,7 +439,18 @@ class ArSessionService {
         );
       }
 
-      // Gate: place geospatial beacon exactly once when accuracy is sufficient.
+      // GPS-first discovery: populate [_allDiscoveredPois] and the Nearby
+      // Places list as soon as we have a GPS fix — before VPS accuracy locks.
+      // [_discoveryStarted] is set synchronously inside [_discoverPois] to
+      // prevent re-entry on subsequent poll ticks.
+      if (!_discoveryStarted && _deviceLat != null && _deviceLng != null) {
+        await _discoverPois();
+      }
+
+      // Terrain-anchor placement: gated on VPS geospatial accuracy so that
+      // anchors are resolved with a sufficiently accurate position.  Discovery
+      // (above) is intentionally decoupled so the list populates even when
+      // hAcc never drops below the threshold (e.g. indoors, VPS unavailable).
       if (_confidence.canPlaceBeacon && !_beaconPlaced && !_placingBeacon) {
         await _placeBeacon();
       }
@@ -473,6 +492,45 @@ class ArSessionService {
     }
     _smoothedHeading = (_smoothedHeading! + _headingAlpha * delta + 360) % 360;
     return _smoothedHeading!;
+  }
+
+  // ── GPS-first discovery ───────────────────────────────────────────────────────
+
+  /// Fetches POIs around the device on the first GPS fix and populates
+  /// [_allDiscoveredPois] / [discoveredPoisStream] immediately — without
+  /// waiting for a VPS accuracy lock.
+  ///
+  /// Sets [_discoveryStarted] synchronously before the async fetch so that
+  /// concurrent poll ticks cannot trigger a second call.  Terrain-anchor
+  /// placement remains separately gated on [_confidence.canPlaceBeacon]; by
+  /// the time VPS locks in [NearbyPoiService] will return a Hive cache hit
+  /// (populated here) at negligible cost.
+  Future<void> _discoverPois() async {
+    if (_discoveryStarted) return;
+    if (_deviceLat == null || _deviceLng == null) return;
+    if (!getIt.isRegistered<NearbyPoiService>()) return;
+
+    _discoveryStarted =
+        true; // synchronous — blocks re-entry before first await
+    debugPrint(
+      '[AR] GPS-first discovery — '
+      '${_deviceLat!.toStringAsFixed(5)}, ${_deviceLng!.toStringAsFixed(5)}',
+    );
+    try {
+      final pois = await getIt<NearbyPoiService>().fetchAround(
+        lat: _deviceLat!,
+        lng: _deviceLng!,
+      );
+      for (final poi in pois) {
+        _allDiscoveredPois[poi.placeId] = poi;
+      }
+      _emitDiscoveredPois();
+      debugPrint('[AR] GPS-first discovery: ${pois.length} POIs populated');
+    } catch (e) {
+      debugPrint('[AR] _discoverPois (non-fatal): $e');
+      // _discoveryStarted stays true — rely on the proximity refresh to retry
+      // when the user moves rather than hammering Places on every poll tick.
+    }
   }
 
   // ── Beacon placement ──────────────────────────────────────────────────────────
@@ -1060,6 +1118,7 @@ class ArSessionService {
     _sceneDepthSupported = false;
     _beaconPlaced = false;
     _placingBeacon = false;
+    _discoveryStarted = false;
     _placementHAcc = double.infinity;
     _lastPlacementLat = null;
     _lastPlacementLng = null;

@@ -7,8 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:active/core/di/service_locator.dart';
+
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_mini_map_debug_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
@@ -138,8 +141,25 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         query: livePoi.name,
         lat: livePoi.lat,
         lng: livePoi.lng,
+        // Pass the already-known placeId to skip the Find Place hop and go
+        // straight to the Place Details API (which returns weekday_text).
+        placeId: livePoi.placeId,
       );
       if (!mounted) return;
+
+      // Write enriched opening hours back into the Hive cache so that
+      // subsequent opens of the Nearby Places sheet show correct status badges
+      // and hours strings without another network call.
+      if (enriched != null && enriched.openingWeekdayText.isNotEmpty) {
+        unawaited(
+          getIt<NearbyPoiService>().enrichCacheWithHours(
+            placeId: livePoi.placeId,
+            weekdayText: enriched.openingWeekdayText,
+            openNow: enriched.isOpen,
+          ),
+        );
+      }
+
       setState(() {
         _poiDetails = (enriched ?? _poiDetails)?.copyWith(
           crowdLevel: livePoi.estimatedCrowdLevel,

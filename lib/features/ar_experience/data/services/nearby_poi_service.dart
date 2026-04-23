@@ -248,4 +248,31 @@ class NearbyPoiService {
     debugPrint('[NearbyPoiService] persisted ${topN.length} POIs to cache');
     return topN.map(ArPoi.fromPlaceModel).toList();
   }
+
+  /// Patches the cached record for [placeId] with enriched opening-hours data.
+  ///
+  /// Called after [PlaceDetailsService] returns a response with `weekday_text`
+  /// so the Nearby Places list can subsequently show precise status badges
+  /// ("Closing Soon", "Opening Soon") without a second network hop.
+  ///
+  /// No-ops when the POI is not in the cache (e.g. the cache was cleared
+  /// between the Nearby Search and the beacon tap).
+  Future<void> enrichCacheWithHours({
+    required String placeId,
+    required List<String> weekdayText,
+    bool? openNow,
+  }) async {
+    final existing = _cache.get(placeId);
+    if (existing == null) return;
+    await _cache.put(
+      existing.copyWith(
+        openingWeekdayText: weekdayText,
+        openNow: openNow ?? existing.openNow,
+      ),
+    );
+    debugPrint(
+      '[NearbyPoiService] cache enriched: $placeId '
+      '(${weekdayText.length} days)',
+    );
+  }
 }
