@@ -8,6 +8,10 @@
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>
 	<string></string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Konumunuzu haritada göstermek için konum izni gerekiyor.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Konumunuzu haritada göstermek için konum izni gerekiyor.</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>

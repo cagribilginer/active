@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/core/constants/routes.dart';
+import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
 
 /// Home page - Main dashboard and entry point for A.C.T.I.V.E app
 class HomePage extends StatelessWidget {
@@ -11,8 +12,15 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: const Text('A.C.T.I.V.E'),
         elevation: 0,
+        actions: const [
+          Padding(
+            padding: EdgeInsets.only(right: 12),
+            child: ProfileIconButton(),
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         child: Padding(
@@ -25,7 +33,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 32),
 
               // Quick actions grid
-              Text(
+              const Text(
                 'Quick Access',
                 style: TextStyles.headline5,
               ),
@@ -34,7 +42,7 @@ class HomePage extends StatelessWidget {
               const SizedBox(height: 32),
 
               // Recent activity / Stats section
-              Text(
+              const Text(
                 'Today\'s Stats',
                 style: TextStyles.headline5,
               ),
@@ -55,7 +63,7 @@ class HomePage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            const Text(
               'Welcome, Traveler! 👋',
               style: TextStyles.headline4,
             ),
@@ -173,7 +181,7 @@ class HomePage extends StatelessWidget {
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: color.withOpacity(0.2),
+                color: color.withValues(alpha: 0.2),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(icon, color: color),
@@ -229,7 +237,7 @@ class _FeatureCard extends StatelessWidget {
                 width: 60,
                 height: 60,
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.2),
+                  color: color.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(

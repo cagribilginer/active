@@ -1,0 +1,208 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+
+/// Loads `.env` from Flutter assets (see `pubspec.yaml` and `.env.example`).
+Future<void> loadAppDotEnv() async {
+  try {
+    await dotenv.load(fileName: '.env', isOptional: true);
+  } on EmptyEnvFileError {
+    dotenv.testLoad(fileInput: '# placeholder\n');
+  }
+}
+
+String _dot(String name) {
+  if (!dotenv.isInitialized) return '';
+  return dotenv.env[name]?.trim() ?? '';
+}
+
+/// Routes API key used by [DevRoutingService], matched to the same Google key
+/// you use for the native map SDK on each platform.
+///
+/// - Web: `WEB_MAPS_API_KEY` (or `--dart-define=WEB_MAPS_API_KEY=...`)
+/// - Android: `GOOGLE_MAPS_ANDROID_API_KEY` (legacy: `ROUTES_API_KEY`)
+/// - iOS: `GOOGLE_MAPS_IOS_API_KEY` (legacy: `ROUTES_API_KEY`)
+String resolveRoutesApiKey() {
+  if (kIsWeb) {
+    final fromDot = _dot('WEB_MAPS_API_KEY');
+    if (fromDot.isNotEmpty) return fromDot;
+    const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
+    if (fromDefine.isNotEmpty) return fromDefine;
+    return _legacyRoutesKey();
+  }
+
+  switch (defaultTargetPlatform) {
+    case TargetPlatform.android:
+      final fromDot = _dot('GOOGLE_MAPS_ANDROID_API_KEY');
+      if (fromDot.isNotEmpty) return fromDot;
+      const fromDefine = String.fromEnvironment('GOOGLE_MAPS_ANDROID_API_KEY');
+      if (fromDefine.isNotEmpty) return fromDefine;
+      return _legacyRoutesKey();
+    case TargetPlatform.iOS:
+      final fromDot = _dot('GOOGLE_MAPS_IOS_API_KEY');
+      if (fromDot.isNotEmpty) return fromDot;
+      const fromDefine = String.fromEnvironment('GOOGLE_MAPS_IOS_API_KEY');
+      if (fromDefine.isNotEmpty) return fromDefine;
+      return _legacyRoutesKey();
+    default:
+      return _legacyRoutesKey();
+  }
+}
+
+/// Google Places Web Service API key used for Nearby Search / Details HTTP APIs.
+///
+/// Preference order:
+/// 1) `PLACES_API_KEY` (recommended dedicated server/web-service key)
+/// 2) `AR_GEOSPATIAL_API_KEY` (project fallback when Places is enabled there)
+/// 3) `GOOGLE_MAPS_ANDROID_API_KEY` / `GOOGLE_MAPS_IOS_API_KEY` (fallback)
+/// 4) `ROUTES_API_KEY` (legacy fallback)
+///
+/// Note: Nearby Search is an HTTP web service call, so if you use platform map
+/// keys here, they must also be authorized for Places Web Service usage.
+String resolvePlacesApiKey() {
+  final fromDot = _dot('PLACES_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('PLACES_API_KEY');
+  if (fromDefine.isNotEmpty) return fromDefine;
+  final fromArDot = _dot('AR_GEOSPATIAL_API_KEY');
+  if (fromArDot.isNotEmpty) return fromArDot;
+  const fromArDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
+  if (fromArDefine.isNotEmpty) return fromArDefine;
+  return resolveRoutesApiKey();
+}
+
+String _legacyRoutesKey() {
+  final fromDot = _dot('ROUTES_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('ROUTES_API_KEY');
+  return fromDefine;
+}
+
+/// Supabase project URL read from `.env` or `--dart-define=SUPABASE_URL=...`.
+String resolveSupabaseUrl() {
+  final fromDot = _dot('SUPABASE_URL');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('SUPABASE_URL');
+  return fromDefine;
+}
+
+/// Supabase anonymous key read from `.env` or `--dart-define=SUPABASE_ANON_KEY=...`.
+String resolveSupabaseAnonKey() {
+  final fromDot = _dot('SUPABASE_ANON_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('SUPABASE_ANON_KEY');
+  return fromDefine;
+}
+
+/// Web Maps JavaScript API: `.env` `WEB_MAPS_API_KEY`, else `--dart-define=WEB_MAPS_API_KEY=...`.
+String resolveWebMapsApiKey() {
+  final fromDot = _dot('WEB_MAPS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
+  return fromDefine;
+}
+
+/// iOS Google Maps SDK key (same `GOOGLE_MAPS_IOS_API_KEY` as native `GMSServices`, read from `.env`).
+String resolveGoogleMapsIosApiKey() {
+  final fromDot = _dot('GOOGLE_MAPS_IOS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GOOGLE_MAPS_IOS_API_KEY');
+  return fromDefine;
+}
+
+/// ARCore Geospatial / GARSession API key (`AR_GEOSPATIAL_API_KEY` in `.env`).
+String resolveArGeospatialApiKey() {
+  final fromDot = _dot('AR_GEOSPATIAL_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
+  return fromDefine;
+}
+
+/// Gemini API key for direct LLM calls from the Flutter client.
+/// Read from `.env` `GEMINI_API_KEY` or `--dart-define=GEMINI_API_KEY=...`.
+String resolveGeminiApiKey() {
+  final fromDot = _dot('GEMINI_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GEMINI_API_KEY');
+  return fromDefine;
+}
+
+/// Gemini API key dedicated to the TTS pipeline.
+///
+/// Looks for `TTS_GEMINI_API_KEY` in `.env` first, then the generic
+/// `GEMINI_API_KEY` as a fallback so projects that share a single key
+/// still work without duplication.
+String resolveTtsGeminiApiKey() {
+  final specific = _dot('TTS_GEMINI_API_KEY');
+  if (specific.isNotEmpty) return specific;
+  const specificDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
+  if (specificDefine.isNotEmpty) return specificDefine;
+  return resolveGeminiApiKey();
+}
+
+/// Gemini API key dedicated to the Companion / chat LLM pipeline.
+///
+/// Looks for `COMPANION_GEMINI_API_KEY` in `.env` first, then the generic
+/// `GEMINI_API_KEY` as a fallback.
+String resolveCompanionGeminiApiKey() {
+  final specific = _dot('COMPANION_GEMINI_API_KEY');
+  if (specific.isNotEmpty) return specific;
+  const specificDefine = String.fromEnvironment('COMPANION_GEMINI_API_KEY');
+  if (specificDefine.isNotEmpty) return specificDefine;
+  return resolveGeminiApiKey();
+}
+
+/// Google Cloud Text-to-Speech API key.
+/// Read from `.env` `GOOGLE_TTS_API_KEY` or `--dart-define=GOOGLE_TTS_API_KEY=...`.
+/// Returns an empty string when absent — TtsService treats that as "disabled".
+String resolveGoogleTtsApiKey() {
+  final fromDot = _dot('GOOGLE_TTS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GOOGLE_TTS_API_KEY');
+  return fromDefine;
+}
+
+/// Google Cloud Speech-to-Text API key.
+/// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
+/// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.
+String resolveGoogleCloudSttApiKey() {
+  final fromDot = _dot('GOOGLE_CLOUD_STT_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
+  return fromDefine;
+}
+
+/// FastAPI (or any backend) base URL.
+///
+/// Reads `BASE_URL` from `.env` first, then `--dart-define=BASE_URL=...`.
+/// Automatically prepends `http://` when no scheme is present so that bare
+/// emulator addresses like `172.17.0.1:8000` work without manual editing.
+/// Returns an empty string when the key is absent — callers must guard
+/// against an empty URL before making network requests.
+String resolveBaseUrl() {
+  final fromDot = _dot('BASE_URL');
+  if (fromDot.isNotEmpty) return _normalizeBaseUrl(fromDot);
+  const fromDefine = String.fromEnvironment('BASE_URL');
+  if (fromDefine.isNotEmpty) return _normalizeBaseUrl(fromDefine);
+  return '';
+}
+
+/// Ensures [raw] has an `http://` or `https://` scheme and no trailing slash.
+String _normalizeBaseUrl(String raw) {
+  var url = raw.trim();
+  if (url.isEmpty) return url;
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = 'http://$url';
+  }
+  return url.replaceAll(RegExp(r'/+$'), '');
+}
+
+/// Stadia Maps API key used by the AR mini-map raster tile layer.
+/// Read from `.env` `STADIA_MAPS_API_KEY` or
+/// `--dart-define=STADIA_MAPS_API_KEY=...`.
+String resolveStadiaMapsApiKey() {
+  final fromDot = _dot('STADIA_MAPS_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('STADIA_MAPS_API_KEY');
+  return fromDefine;
+}

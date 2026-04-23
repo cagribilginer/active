@@ -1,0 +1,298 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:active/features/profile/data/services/profile_supabase_service.dart';
+import 'package:active/features/profile/domain/models/user_profile.dart';
+
+class ProfileState {
+  const ProfileState({
+    required this.profile,
+    required this.isLoading,
+    required this.isAuthenticating,
+    required this.errorMessage,
+  });
+
+  factory ProfileState.initial() {
+    return ProfileState(
+      profile: UserProfile.empty(),
+      isLoading: true,
+      isAuthenticating: false,
+      errorMessage: null,
+    );
+  }
+
+  final UserProfile profile;
+  final bool isLoading;
+  final bool isAuthenticating;
+  final String? errorMessage;
+
+  ProfileState copyWith({
+    UserProfile? profile,
+    bool? isLoading,
+    bool? isAuthenticating,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return ProfileState(
+      profile: profile ?? this.profile,
+      isLoading: isLoading ?? this.isLoading,
+      isAuthenticating: isAuthenticating ?? this.isAuthenticating,
+      errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+    );
+  }
+}
+
+class ProfileController extends StateNotifier<ProfileState> {
+  ProfileController(this.supabaseService)
+      : super(ProfileState.initial()) {
+    _bootstrap();
+    _observeAuthState();
+  }
+
+  final ProfileSupabaseService supabaseService;
+  final ImagePicker _imagePicker = ImagePicker();
+
+  Timer? _debounceTimer;
+  StreamSubscription<Session?>? _authSubscription;
+  Session? _currentSession;
+
+  // ✅ only remote
+  Future<void> _bootstrap() async {
+    try {
+      final session = supabaseService.currentSession;
+      _currentSession = session;
+
+      if (session == null) {
+        state = state.copyWith(
+          profile: UserProfile.empty(),
+          isLoading: false,
+        );
+        return;
+      }
+
+      final remoteProfile =
+          await supabaseService.fetchProfile(session.user.id);
+
+      state = state.copyWith(
+        profile: remoteProfile ?? UserProfile.empty(),
+        isLoading: false,
+      );
+    } catch (error) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _friendlyErrorMessage(error),
+      );
+    }
+  }
+
+  void _observeAuthState() {
+    _authSubscription =
+        supabaseService.authStateChanges().listen((session) {
+      _currentSession = session;
+
+      if (session == null) {
+        state = state.copyWith(profile: UserProfile.empty());
+      } else {
+        _syncOnLogin(session.user.id);
+      }
+    });
+  }
+
+  Future<void> _syncOnLogin(String userId) async {
+    try {
+      state = state.copyWith(isLoading: true);
+
+      final remoteProfile =
+          await supabaseService.fetchProfile(userId);
+
+      state = state.copyWith(
+        profile: remoteProfile ?? UserProfile.empty(),
+        isLoading: false,
+      );
+    } catch (error) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _friendlyErrorMessage(error),
+      );
+    }
+  }
+
+  Future<void> signIn({
+    required String email,
+    required String password,
+  }) async {
+    state = state.copyWith(isAuthenticating: true, clearError: true);
+
+    try {
+      await supabaseService.signIn(
+        email: email,
+        password: password,
+      );
+    } catch (error) {
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: _friendlyErrorMessage(error),
+      );
+      rethrow;
+    } finally {
+      state = state.copyWith(isAuthenticating: false);
+    }
+  }
+
+  Future<void> signUp({
+    required String email,
+    required String password,
+  }) async {
+    state = state.copyWith(isAuthenticating: true, clearError: true);
+
+    try {
+      await supabaseService.signUp(
+        email: email,
+        password: password,
+      );
+    } catch (error) {
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: _friendlyErrorMessage(error),
+      );
+      rethrow;
+    } finally {
+      state = state.copyWith(isAuthenticating: false);
+    }
+  }
+
+  Future<void> signOut() async {
+    try {
+      await supabaseService.signOut();
+
+      state = state.copyWith(
+        profile: UserProfile.empty(),
+      );
+    } catch (error) {
+      state = state.copyWith(errorMessage: error.toString());
+      rethrow;
+    }
+  }
+
+  // ✅ photo only if logged in
+  Future<void> pickAndUploadProfileImage() async {
+    final session = _currentSession ?? supabaseService.currentSession;
+
+    if (session == null) {
+      state = state.copyWith(
+        errorMessage: 'Foto eklemek için giriş yapmalısın',
+      );
+      return;
+    }
+
+    final selected = await _imagePicker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 80,
+    );
+    if (selected == null) return;
+
+    try {
+      final bytes = await selected.readAsBytes();
+
+      final uploadedUrl =
+          await supabaseService.uploadProfileImage(
+        userId: session.user.id,
+        bytes: bytes,
+      );
+
+      updateProfileImage(uploadedUrl);
+    } catch (error) {
+      state = state.copyWith(errorMessage: error.toString());
+    }
+  }
+
+  String _friendlyErrorMessage(Object error) {
+    final message = error.toString().toLowerCase();
+
+    if (message.contains('invalid login credentials')) {
+      return 'Invalid email or password.';
+    }
+
+    if (message.contains('email not confirmed')) {
+      return 'Your email is not verified.';
+    }
+
+    if (message.contains('user already registered')) {
+      return 'An account with this email already exists.';
+    }
+
+    if (message.contains('password should be at least')) {
+      return 'Password is too short.';
+    }
+
+    if (message.contains('network') ||
+        message.contains('socket') ||
+        message.contains('failed host lookup')) {
+      return 'Please check your internet connection.';
+    }
+
+    if (message.contains('storage')) {
+      return 'Failed to upload image. Please try again.';
+    }
+
+    if (message.contains('row-level security') ||
+        message.contains('violates row-level security')) {
+      return 'Permission denied. Please log in again.';
+    }
+
+    if (message.contains('timeout')) {
+      return 'Request timed out. Please try again.';
+    }
+
+    return 'Something went wrong. Please try again.';
+  }
+
+  void updateProfileImage(String url) {
+    if (url.trim().isEmpty) return;
+
+    updateProfile(
+      (current) => current.copyWith(profileImageUrl: url),
+    );
+  }
+
+  void updateProfile(
+      UserProfile Function(UserProfile current) transform) {
+    final updated = transform(state.profile).copyWith(
+      updatedAt: DateTime.now().toUtc(),
+    );
+
+    state = state.copyWith(profile: updated);
+    _schedulePersist();
+  }
+
+  Future<void> syncToSupabase(UserProfile profile) async {
+    final session = _currentSession ?? supabaseService.currentSession;
+    if (session == null) return;
+
+    await supabaseService.upsertProfile(
+      userId: session.user.id,
+      profile: profile,
+    );
+  }
+
+  void _schedulePersist() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        await syncToSupabase(state.profile);
+      } catch (error) {
+        state = state.copyWith(errorMessage: error.toString());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _authSubscription?.cancel();
+    super.dispose();
+  }
+}

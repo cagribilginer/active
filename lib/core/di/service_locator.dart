@@ -1,7 +1,31 @@
-import 'package:get_it/get_it.dart';
-import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
-import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
+import 'package:active/core/config/app_env.dart';
+import 'package:active/features/companion/data/repositories/ai_agent_repository_impl.dart';
+import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
+import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
+import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
+import 'package:active/features/voice/domain/repositories/tts_repository.dart';
+import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/poi_cache.dart';
+import 'package:active/features/voice/data/repositories/voice_repository_impl.dart';
+import 'package:active/features/voice/domain/repositories/voice_repository.dart';
+import 'package:http/http.dart' as http;
 import 'package:active/features/ar_experience/data/datasources/mock_ar_datasource.dart';
+import 'package:active/features/ar_experience/data/repositories/ar_repository_impl.dart';
+import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
+import 'package:active/features/places/data/services/places_service.dart';
+import 'package:get_it/get_it.dart';
+import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/companion/domain/repositories/companion_repository.dart';
+import 'package:active/features/companion/data/repositories/companion_repository_impl.dart';
+import 'package:active/features/companion/data/datasources/companion_remote_datasource.dart';
+import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
+import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart';
+import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart';
 
 /// Service Locator using GetIt for dependency injection
 /// 
@@ -20,24 +44,34 @@ final getIt = GetIt.instance;
 
 /// Setup service locator with all defined repositories and services
 Future<void> setupServiceLocator() async {
-  print('🔧 [DI] Setting up service locator...');
+  debugPrint('🔧 [DI] Setting up service locator...');
   
   // Core Services
   _setupCoreServices();
+  _setupDio();
 
   // Feature Repositories
   _setupArRepository();
-  print('✅ [DI] ArRepository registered');
-  
+  debugPrint('✅ [DI] ArRepository registered');
+
+  await _setupPoiCacheAndNearby();
+  debugPrint('✅ [DI] PoiCache + NearbyPoiService registered');
+
+  _setupRoutingService();
+  debugPrint('✅ [DI] RoutingService registered');
+
+
   _setupCompanionRepository();
+  _setupGeminiTts();
   _setupVoiceRepository();
+  _setupAIAgentRepository();
   _setupUserProfileRepository();
   _setupAdaptiveUiRepository();
 
   // Use Cases (optional - can be added later)
   _setupUseCases();
   
-  print('✅ [DI] Service locator setup complete');
+  debugPrint('✅ [DI] Service locator setup complete');
 }
 
 /// Register core/shared services
@@ -51,40 +85,190 @@ void _setupCoreServices() {
   // );
 }
 
+/// Register a shared [Dio] instance pre-configured with [BASE_URL].
+///
+/// All backend-bound repositories should inject this singleton rather than
+/// creating their own [Dio] objects, so interceptors, timeouts, and base URL
+/// changes only need to be made in one place.
+///
+/// ⚠️  When [BASE_URL] is absent from `.env` (e.g. during development without
+/// a running server) we default to `http://localhost:8000` so Dio can at
+/// least instantiate.  Requests will fail with a connection error, which
+/// surfaces as an [AIAgentException] with a clear message.
+void _setupDio() {
+  getIt.registerLazySingleton<Dio>(() {
+    final baseUrl = resolveBaseUrl();
+    final effectiveBaseUrl =
+        baseUrl.isNotEmpty ? baseUrl : 'http://localhost:8000';
+
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: effectiveBaseUrl,
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        headers: {'Content-Type': 'application/json'},
+      ),
+    );
+
+    // Development logging interceptor — stripped in release builds.
+    if (kDebugMode) {
+      dio.interceptors.add(
+        LogInterceptor(
+          requestBody: false,  // full body already printed by AIAgentRepositoryImpl
+          responseBody: true,
+          logPrint: (o) => debugPrint('[Dio] $o'),
+        ),
+      );
+    }
+
+    debugPrint('✅ [DI] Dio registered (baseUrl: $effectiveBaseUrl)');
+    return dio;
+  });
+}
+
+/// Register [AIAgentRepository] as a lazy singleton backed by
+/// [AIAgentRepositoryImpl].
+///
+/// Depends on the shared [Dio] instance registered in [_setupDio] — call
+/// this AFTER [_setupDio].
+void _setupAIAgentRepository() {
+  getIt.registerLazySingleton<AIAgentRepository>(
+    () => AIAgentRepositoryImpl(dio: getIt<Dio>()),
+  );
+  debugPrint('✅ [DI] AIAgentRepository registered');
+}
+
 /// Register AR feature repositories
 void _setupArRepository() {
-  // Register datasource
+  // AR session service (manages ARView managers and sphere placement)
+  getIt.registerSingleton<ArSessionService>(ArSessionService());
+
+  // Native geospatial datasource (platform channels)
+  getIt.registerSingleton<IArNativeDatasource>(ArNativeDatasource());
+
+  // Mock datasource for non-AR operations
   getIt.registerSingleton<MockArDatasource>(MockArDatasource());
 
-  // Register repository implementation
+  // Repository implementation
   getIt.registerSingleton<ArRepository>(
     ArRepositoryImpl(
-      arDatasource: getIt<MockArDatasource>(),
+      arDatasource:     getIt<MockArDatasource>(),
+      nativeDatasource: getIt<IArNativeDatasource>(),
     ),
+  );
+
+  // Use cases
+  getIt.registerSingleton<CheckGeospatialSupportUsecase>(
+    CheckGeospatialSupportUsecase(getIt<ArRepository>()),
+  );
+  getIt.registerSingleton<CheckVpsAvailabilityUsecase>(
+    CheckVpsAvailabilityUsecase(getIt<ArRepository>()),
+  );
+  getIt.registerSingleton<PlaceGeospatialAnchorUsecase>(
+    PlaceGeospatialAnchorUsecase(getIt<ArRepository>()),
+  );
+
+  debugPrint('✅ [DI] ArRepository + Geospatial use cases registered');
+}
+
+/// Register the POI cache + live Places lookup used by the AR layer.
+///
+/// Web builds skip this — Hive is not initialised on web (AR is iOS-only).
+Future<void> _setupPoiCacheAndNearby() async {
+  if (kIsWeb) {
+    debugPrint('[DI] POI cache skipped on web');
+    return;
+  }
+
+  final cache = PoiCache();
+  await cache.init();
+  getIt.registerSingleton<PoiCache>(cache);
+
+  final places = PlacesService(apiKey: resolvePlacesApiKey());
+  getIt.registerSingleton<PlacesService>(places);
+
+  getIt.registerSingleton<NearbyPoiService>(
+    NearbyPoiService(places: places, cache: cache),
+  );
+}
+
+/// Register Navigation routing service.
+///
+/// ⚠️  PRODUCTION: switch to [ProxyRoutingService] with your backend URL.
+/// The [DevRoutingService] below calls Google Routes API directly from the
+/// client — acceptable only during local development.
+void _setupRoutingService() {
+  // --- DEV MODE (direct Google Routes API call) ---
+  // Replace the key below with your Routes-enabled Google API key, or
+  // inject it via environment variable / flutter_dotenv at runtime.
+  //
+  // const devApiKey = String.fromEnvironment('ROUTES_API_KEY');
+  // getIt.registerSingleton<RoutingService>(
+  //   DevRoutingService(apiKey: devApiKey),
+  // );
+
+  // --- PRODUCTION MODE (backend proxy) ---
+  // Uncomment and set your backend URL:
+  // getIt.registerSingleton<RoutingService>(
+  //   ProxyRoutingService(baseUrl: 'https://api.active-travel.com'),
+  // );
+
+  // Default: dev direct-call — key from `.env` (per-platform) / `--dart-define=...`
+  getIt.registerSingleton<RoutingService>(
+    DevRoutingService(apiKey: resolveRoutesApiKey()),
   );
 }
 
 /// Register Companion/AI feature repositories
 void _setupCompanionRepository() {
-  // TODO: Implement CompanionRepositoryImpl and register
-  // getIt.registerSingleton<CompanionRepository>(
-  //   CompanionRepositoryImpl(
-  //     remoteDataSource: getIt<CompanionRemoteDataSource>(),
-  //     ragDataSource: getIt<RagDataSource>(),
-  //     localDataSource: getIt<LocalKnowledgeDataSource>(),
-  //   ),
-  // );
+  // Register HTTP client
+  getIt.registerSingleton<http.Client>(http.Client());
+
+  // Register remote data source
+  getIt.registerSingleton<CompanionRemoteDataSource>(
+    CompanionRemoteDataSourceImpl(client: getIt<http.Client>()),
+  );
+
+  // Register repository
+  getIt.registerSingleton<CompanionRepository>(
+    CompanionRepositoryImpl(
+      remoteDataSource: getIt<CompanionRemoteDataSource>(),
+    ),
+  );
 }
 
-/// Register Voice feature repositories
+/// Register Gemini TTS datasource and repository.
+///
+/// [GeminiTtsDatasource] reuses the shared [http.Client] registered in
+/// [_setupCompanionRepository] — call this AFTER that function.
+/// [TtsRepository] is registered as a lazy singleton backed by
+/// [GeminiTtsRepositoryImpl].
+void _setupGeminiTts() {
+  getIt.registerLazySingleton<GeminiTtsDatasource>(
+    () => GeminiTtsDatasource(client: getIt<http.Client>()),
+  );
+
+  getIt.registerLazySingleton<TtsRepository>(
+    () => GeminiTtsRepositoryImpl(
+      datasource: getIt<GeminiTtsDatasource>(),
+    ),
+  );
+  debugPrint('✅ [DI] GeminiTtsRepository registered');
+}
+
+/// Register Voice / STT feature repositories.
+///
+/// [GoogleCloudSttDatasource] reuses the shared [http.Client] registered in
+/// [_setupCompanionRepository] — call this AFTER that function.
 void _setupVoiceRepository() {
-  // TODO: Implement VoiceRepositoryImpl and register
-  // getIt.registerSingleton<VoiceRepository>(
-  //   VoiceRepositoryImpl(
-  //     sttDataSource: getIt<SpeechToTextDataSource>(),
-  //     ttsDataSource: getIt<TextToSpeechDataSource>(),
-  //   ),
-  // );
+  getIt.registerLazySingleton<GoogleCloudSttDatasource>(
+    () => GoogleCloudSttDatasource(client: getIt<http.Client>()),
+  );
+
+  getIt.registerLazySingleton<VoiceRepository>(
+    () => VoiceRepositoryImpl(stt: getIt<GoogleCloudSttDatasource>()),
+  );
+  debugPrint('✅ [DI] VoiceRepository (Google Cloud STT) registered');
 }
 
 /// Register User Profile feature repositories

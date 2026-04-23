@@ -1,0 +1,942 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:get_it/get_it.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/presentation/pages/ar_mini_map_debug_page.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
+import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
+import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
+import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
+import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
+import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
+import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
+import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
+import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
+import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
+import 'package:active/features/companion/presentation/controllers/location_provider.dart';
+import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
+import 'package:active/features/voice/domain/models/gemini_voice.dart';
+import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
+import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
+import 'package:active/core/theme/neo_theme.dart';
+import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+class MainCompanionScreen extends ConsumerStatefulWidget {
+  const MainCompanionScreen({super.key});
+
+  @override
+  ConsumerState<MainCompanionScreen> createState() =>
+      _MainCompanionScreenState();
+}
+
+class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+  // Static key: persists across State dispose/recreate cycles so Flutter never
+  // tears down the native ARKit view when the widget is temporarily removed and
+  // re-added — this prevents the "Session Reset" loop.
+  static final GlobalKey _arViewKey = GlobalKey();
+
+  late final ArSessionService _arSessionService;
+  late final dynamic _voiceNotifier;
+
+  final TextEditingController _inputController = TextEditingController();
+  Timer? _autoSendTimer;
+  StreamSubscription<String>? _nodeTapSub;
+  StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
+
+  // Holds the controller that arrived via onViewCreated before camera
+  // permission was granted, so we can initialise it once permission is given.
+  ARGeospatialController? _pendingController;
+
+  // True once onViewCreated has fired at least once. Because _arViewKey is
+  // static, the native UiKitView is never torn down between pause/resume
+  // cycles, so onViewCreated only fires once per app launch. We use this flag
+  // to know that a resume should create a fresh controller rather than waiting
+  // for a callback that will never come.
+  bool _nativeViewEverCreated = false;
+
+  bool _isArActive = false;
+  bool _isArViewReady = false;
+  bool _permissionDenied = false;
+  bool _hasShownVpsBlockingDialogThisSession = false;
+
+  // ── POI info card state ───────────────────────────────────────────────────
+  bool _showPoiCard = false;
+  bool _loadingDetails = false;
+  PlaceDetails? _poiDetails;
+
+  @override
+  void initState() {
+    super.initState();
+    _arSessionService = GetIt.instance<ArSessionService>();
+    _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _requestCameraAndStartAr();
+    });
+
+    // Listen for AR node taps and show the POI info card.
+    _nodeTapSub = _arSessionService.nodeTaps.listen(_onArNodeTapped);
+    _vpsBlockSub = _arSessionService.vpsBlockStream.listen(_onVpsBlockEvent);
+  }
+
+  @override
+  void dispose() {
+    _nodeTapSub?.cancel();
+    _vpsBlockSub?.cancel();
+    _voiceNotifier.reset();
+    ref.read(ttsProvider.notifier).stop().ignore();
+    _autoSendTimer?.cancel();
+    _inputController.dispose();
+
+    PlaceDetailsService.clearCache();
+    _arSessionService.dispose();
+    ref.read(arExperienceNotifierProvider.notifier).reset();
+
+    super.dispose();
+  }
+
+  // ── AR node tap → fetch + show card ──────────────────────���───────────────
+
+  Future<void> _onArNodeTapped(String nodeName) async {
+    debugPrint('[AR] Node tapped: $nodeName');
+    if (!mounted) return;
+
+    final isMutlu = nodeName == 'poi_mutlu_mini_market';
+
+    // Show card immediately; only fetch live data for the real geospatial beacon.
+    setState(() {
+      _showPoiCard = true;
+      _loadingDetails = isMutlu;
+      _poiDetails = null;
+    });
+
+    if (isMutlu) {
+      final details = await PlaceDetailsService.fetch(
+        query: 'Mutlu Mini Market',
+        lat: 41.0846294,
+        lng: 29.0024227,
+      );
+      if (!mounted) return;
+      setState(() {
+        _poiDetails = details?.copyWith(
+          crowdLevel: 'Low',
+          recommendedPath: 'Straight & Safe',
+        );
+        _loadingDetails = false;
+      });
+    }
+  }
+
+  void _closePoiCard() {
+    setState(() {
+      _showPoiCard = false;
+      _poiDetails = null;
+      _loadingDetails = false;
+    });
+  }
+
+  Future<void> _requestCameraAndStartAr() async {
+    final cameraStatus = await Permission.camera.request();
+    if (!mounted) return;
+
+    if (!cameraStatus.isGranted) {
+      setState(() {
+        _permissionDenied = true;
+        _isArActive = false;
+        _isArViewReady = false;
+      });
+      return;
+    }
+
+    await ref.read(arExperienceNotifierProvider.notifier).initializeArSession();
+    if (!mounted) return;
+
+    setState(() {
+      _permissionDenied = false;
+      _isArActive = true;
+      _hasShownVpsBlockingDialogThisSession = false;
+      _isArViewReady = false;
+    });
+
+    // If onViewCreated already fired (first launch path), use the cached
+    // controller.  On subsequent resumes after a pause the static GlobalKey
+    // keeps the native view alive but onViewCreated never fires again, so
+    // _pendingController is null — create a fresh controller in that case.
+    if (_pendingController != null) {
+      await _startArSession(_pendingController!);
+    } else if (_nativeViewEverCreated) {
+      final freshController = ARGeospatialController();
+      _pendingController = freshController;
+      await _startArSession(freshController);
+    }
+  }
+
+  Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
+    debugPrint(
+      '[MainCompanionScreen] VPS event: available=${event.isAvailable} '
+      'reason=${event.reason}',
+    );
+
+    if (!mounted || !_isArActive) return;
+    if (event.isAvailable) return;
+    if (_hasShownVpsBlockingDialogThisSession) return;
+
+    _hasShownVpsBlockingDialogThisSession = true;
+    await showVpsUnavailableDialog();
+
+    if (!mounted) return;
+    await _pauseAr();
+  }
+
+  Future<void> _onARGeospatialViewCreated(
+    ARGeospatialController controller,
+  ) async {
+    // Cache the controller. If AR is already active (permission granted before
+    // the platform view finished creating), start immediately; otherwise wait
+    // for _requestCameraAndStartAr() to pick it up.
+    _nativeViewEverCreated = true;
+    _pendingController = controller;
+    if (_isArActive) {
+      await _startArSession(controller);
+    }
+  }
+
+  Future<void> _startArSession(ARGeospatialController controller) async {
+    await _arSessionService.onControllerReady(controller);
+    if (!mounted) return;
+    setState(() => _isArViewReady = true);
+  }
+
+  Future<void> _openChatPage() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(builder: (_) => const MainCompanionChatPage()),
+    );
+  }
+
+  Future<void> _openMapPage() async {
+    // [Master Rule §3 — Z-Index & Hit Testing]
+    // Two native platform views (ARKit + Google Maps) cannot share the
+    // camera / CLLocationManager simultaneously on iOS.
+    // Pause AR → navigate → resume on return.
+    await _pauseAr();
+
+    if (!mounted) return;
+
+    // [Master Rule §1 — SRP / §4 — Graceful Failures]
+    // Guard the navigation with try-catch so a broken route or missing
+    // Google Maps API key never kills the app.
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => const NavigationPage()),
+      );
+    } catch (e) {
+      debugPrint('[NAV] Map navigation failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not open map: $e')));
+      }
+    }
+
+    if (mounted) _resumeAr();
+  }
+
+  Future<void> _pauseAr() async {
+    await _arSessionService.pause();
+    _pendingController = null;
+    if (!mounted) return;
+    setState(() {
+      _isArActive = false;
+      _isArViewReady = false;
+    });
+  }
+
+  void _resumeAr() {
+    _requestCameraAndStartAr();
+  }
+
+  Future<void> _toggleCameraFeed() async {
+    if (_isArActive) {
+      await _pauseAr();
+      return;
+    }
+    _resumeAr();
+  }
+
+  Future<void> _openNearbyPlaces() async {
+    // Kick off the fetch, then open the sheet — the sheet reacts to provider state.
+    ref.read(nearbyPlacesProvider.notifier).fetchNearby();
+    if (!mounted) return;
+    await NearbyPlacesSheet.show(context);
+  }
+
+  /// Handles every outbound user message — typed or transcribed.
+  ///
+  /// [modality] is `'voice'` when called from the STT auto-send timer and
+  /// `'text'` (default) when called from the keyboard send button.
+  ///
+  /// The AI-agent context-packet dispatch is launched fire-and-forget so it
+  /// never delays or blocks the Gemini companion chat stream.
+  Future<void> _handleSend(String text, {String modality = 'text'}) async {
+    if (text.trim().isEmpty) return;
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    _inputController.clear();
+
+    // Dispatch the ContextPacket to the FastAPI backend in parallel.
+    // Errors inside _dispatchToAIAgent are caught and logged — they must
+    // never crash or stall the companion chat.
+    unawaited(_dispatchToAIAgent(text.trim(), modality));
+
+    await MainCompanionMessageController.sendMessage(ref: ref, text: text);
+  }
+
+  // ── [TEMP] Mock-backend TTS test ─────────────────────────────────────────
+  // Remove this method and its FAB once the real backend integration is verified.
+
+  /// Simulates a backend JSON response and feeds the extracted text to the TTS
+  /// pipeline.  Useful for validating the end-to-end audio path without a live
+  /// server.
+  ///
+  /// Mock payload mirrors the shape the backend will eventually return:
+  ///   { "ai_response": "<spoken text>", "voice_mode": "<voice label>" }
+  ///
+  /// [voice_mode] → [GeminiVoice] mapping:
+  ///   "friendly"       → Kore   (warm, clear)
+  ///   "authoritative"  → Charon (deep, confident)
+  ///   "playful"        → Puck   (upbeat)
+  ///   "calm"           → Fenrir (steady)
+  ///   "warm"           → Aoede  (melodic)
+  ///   <anything else>  → Kore   (default)
+  Future<void> _testMockBackendTTS() async {
+    const mockJsonResponse = '''{
+    "ai_response": "Hi, I'm your assistant! It's so nice talking to you.",
+      "voice_mode": "friendly"
+      }''';
+
+    debugPrint('[TTS Mock] Raw mock JSON → $mockJsonResponse');
+
+    final Map<String, dynamic> parsed;
+    try {
+      parsed = jsonDecode(mockJsonResponse) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[TTS Mock] ❌ JSON parse error: $e');
+      return;
+    }
+
+    final aiResponse = (parsed['ai_response'] as String? ?? '').trim();
+    final voiceMode  = (parsed['voice_mode']  as String? ?? '').toLowerCase();
+
+    debugPrint('[TTS Mock] ai_response : "$aiResponse"');
+    debugPrint('[TTS Mock] voice_mode  : "$voiceMode"');
+
+    if (aiResponse.isEmpty) {
+      debugPrint('[TTS Mock] ai_response is empty — skipping TTS.');
+      return;
+    }
+
+    final voice = switch (voiceMode) {
+      'friendly'      => GeminiVoice.kore,
+      'authoritative' => GeminiVoice.charon,
+      'playful'       => GeminiVoice.puck,
+      'calm'          => GeminiVoice.fenrir,
+      'warm'          => GeminiVoice.aoede,
+      _               => GeminiVoice.defaultVoice,
+    };
+
+    debugPrint('[TTS Mock] Mapped voice_mode "$voiceMode" → ${voice.apiName}');
+
+    try {
+      await ref.read(ttsProvider.notifier).speak(aiResponse, voice: voice);
+      debugPrint('[TTS Mock] ✅ TTS speak() completed successfully.');
+    } catch (e) {
+      debugPrint('[TTS Mock] ❌ TTS error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('TTS error: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  // ── end [TEMP] ────────────────────────────────────────────────────────────
+
+  /// Fetches live sensor + weather data and posts a [ContextPacketModel] to
+  /// the AI-agent backend via [AIAgentRepository].
+  ///
+  /// Intentionally fire-and-forget: the companion chat must keep working even
+  /// if the backend is down, slow, or returns an error.
+  ///
+  /// ## Data-fetch strategy
+  /// 1. Location + device status are fetched concurrently (both are required).
+  /// 2. Weather is fetched after location succeeds (needs real lat/lon).
+  ///    If the Open-Meteo call fails, [processInteraction] receives `null`
+  ///    and the repository substitutes its own safe placeholder — the packet
+  ///    is **always** sent regardless of weather-fetch outcome.
+  Future<void> _dispatchToAIAgent(String text, String modality) async {
+    debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
+    try {
+      // Step 1 — Refresh location + device status concurrently.
+      await Future.wait([
+        ref.read(locationNotifierProvider.notifier).fetch(),
+        ref.read(deviceStatusNotifierProvider.notifier).fetch(),
+      ]);
+
+      final location = ref.read(locationNotifierProvider).valueOrNull;
+      final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
+
+      if (location == null) {
+        debugPrint('[AIAgent] ⚠ Location unavailable — context packet skipped.');
+        return;
+      }
+      if (status == null) {
+        debugPrint('[AIAgent] ⚠ Device status unavailable — context packet skipped.');
+        return;
+      }
+
+      // Step 2 — Fetch live weather using the real GPS coordinates.
+      // Returns null on any failure; the repository will use its fallback.
+      final weather = await ref
+          .read(weatherNotifierProvider.notifier)
+          .fetchWeather(location.latitude, location.longitude);
+
+      if (weather == null) {
+        debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
+      }
+
+      // Step 3 — Assemble and POST the ContextPacket.
+      await GetIt.instance<AIAgentRepository>().processInteraction(
+        text:     text,
+        modality: modality,
+        location: location,
+        status:   status,
+        weather:  weather, // null → repository substitutes safe placeholder
+      );
+
+      // Confirms the call returned without freezing.
+      debugPrint('[AIAgent] ✅ processInteraction completed — packet delivered.');
+    } catch (e) {
+      // Non-fatal: log and continue.  The companion chat is unaffected.
+      debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
+      if (next is VoiceStateTranscribed) {
+        _inputController.text = next.transcript.text;
+        _inputController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _inputController.text.length),
+        );
+        _voiceNotifier.reset();
+
+        _autoSendTimer?.cancel();
+        _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
+          // modality: 'voice' — this path is only reached after STT transcription.
+          if (mounted) _handleSend(_inputController.text.trim(), modality: 'voice');
+        });
+      }
+    });
+
+    final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      // [Master Rule §3 — Z-Index & Hit Testing]
+      // ArOverlayWrapper is the outermost Stack layer, guaranteeing the
+      // geospatial debug controls render above the AR camera feed, companion
+      // input bar, status pill, and POI card at all times.
+      body: ArOverlayWrapper(
+        arSessionService: _arSessionService,
+        // "Reset Session" from the debug HUD: pause the current AR view and
+        // immediately restart camera + session initialisation.
+        onResetSessionRequested: () async {
+          await _pauseAr();
+          if (mounted) _resumeAr();
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Always in the tree with a static GlobalKey so the native ARKit
+            // view is never torn down between pause/resume cycles.
+            ARGeospatialView(
+              key: _arViewKey,
+              onViewCreated: _onARGeospatialViewCreated,
+            ),
+
+            // Overlay a placeholder when the camera is not active.
+            if (!_isArActive)
+              _permissionDenied
+                  ? _PermissionStateView(
+                      permissionDenied: _permissionDenied,
+                      onRetryPressed: _requestCameraAndStartAr,
+                      onOpenSettingsPressed: () async {
+                        await openAppSettings();
+                      },
+                    )
+                  : const _CameraOffPlaceholder(),
+
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: StatusBarPill(),
+                ),
+              ),
+            ),
+
+            Positioned(
+              top: 12,
+              right: 16,
+              child: SafeArea(
+                bottom: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const ProfileIconButton(size: 38),
+                    const SizedBox(height: 12),
+                    _NeoIconButton(
+                      icon: _isArActive
+                          ? Icons.videocam_rounded
+                          : Icons.videocam_off_rounded,
+                      tooltip: _isArActive
+                          ? 'Turn Camera Off'
+                          : 'Turn Camera On',
+                      onTap: _toggleCameraFeed,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // ── [TEMP] TTS mock-test + debug buttons (debug only) ─────────────
+            if (kDebugMode)
+              Positioned(
+                right: 16,
+                bottom: keyboardInset + 172,
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _NeoIconButton(
+                        icon: Icons.record_voice_over_outlined,
+                        tooltip: '[TEMP] Test TTS with mock backend response',
+                        onTap: _testMockBackendTTS,
+                        accent: true,
+                      ),
+                      const SizedBox(height: 10),
+                      _NeoIconButton(
+                        icon: Icons.bug_report_outlined,
+                        tooltip: 'Mini-Map Debug',
+                        onTap: () => ArMiniMapDebugPage.push(context),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            // ── 2D mini-map (heading-up, OSM tiles) ───────────────────────────
+            if (_isArActive)
+              Positioned(
+                left: 0,
+                right: 0,
+                // Raised above the new nav bar (≈76 px) + input bar (≈74 px).
+                bottom: keyboardInset + 160,
+                child: const SafeArea(
+                  top: false,
+                  child: Center(child: ArMiniMap()),
+                ),
+              ),
+
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: keyboardInset,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _NeoNavBar(
+                      isArActive: _isArActive,
+                      onArToggle: _toggleCameraFeed,
+                      onMap: _openMapPage,
+                      onPlaces: _openNearbyPlaces,
+                      onChat: _openChatPage,
+                    ),
+                    CompanionInputBar(
+                      controller: _inputController,
+                      onSend: (text) => _handleSend(text),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            if (_isArActive && !_isArViewReady)
+              const ColoredBox(
+                color: Color(0xBB000000),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+
+            // ── POI Info Card — slides down from the top when a beacon is tapped
+            // Positioned must be a DIRECT Stack child so its ParentData is
+            // valid. IgnorePointer prevents the invisible card from eating AR
+            // taps while hidden (AnimatedSlide keeps the hit-test box live even
+            // at opacity 0 via FractionalTranslation).
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: IgnorePointer(
+                ignoring: !_showPoiCard,
+                child: AnimatedSlide(
+                  offset: _showPoiCard ? Offset.zero : const Offset(0, -1),
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedOpacity(
+                    opacity: _showPoiCard ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    child: ArPoiInfoCard(
+                      details: _poiDetails,
+                      isLoading: _loadingDetails,
+                      onClose: _closePoiCard,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Neo-Brutalist UI widgets for MainCompanionScreen
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Small square icon button with white background, black border, and hard shadow.
+/// Used for the camera toggle and debug buttons.
+class _NeoIconButton extends StatelessWidget {
+  const _NeoIconButton({
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+    this.accent = false,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? tooltip;
+  // accent = true gives it a green tint for temporary debug buttons
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final widget = GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: accent ? const Color(0xFFD4EDDA) : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(3, 3),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Icon(icon, size: 20, color: NeoColors.black),
+      ),
+    );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: widget);
+    }
+    return widget;
+  }
+}
+
+/// Floating neo-brutalist navigation bar displayed above the companion input.
+/// Houses the AR toggle, Map, Places as nav items and Chat as the primary CTA.
+class _NeoNavBar extends StatelessWidget {
+  const _NeoNavBar({
+    required this.isArActive,
+    required this.onArToggle,
+    required this.onMap,
+    required this.onPlaces,
+    required this.onChat,
+  });
+
+  final bool isArActive;
+  final VoidCallback onArToggle;
+  final VoidCallback onMap;
+  final VoidCallback onPlaces;
+  final VoidCallback onChat;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(4, 4),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            // Left group: AR, Map, Places
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _NavItem(
+                  icon: isArActive
+                      ? Icons.videocam_rounded
+                      : Icons.videocam_off_rounded,
+                  label: 'AR',
+                  selected: isArActive,
+                  onTap: onArToggle,
+                ),
+                const SizedBox(width: 4),
+                _NavItem(
+                  icon: Icons.map_outlined,
+                  label: 'Map',
+                  selected: false,
+                  onTap: onMap,
+                ),
+                const SizedBox(width: 4),
+                _NavItem(
+                  icon: Icons.place_outlined,
+                  label: 'Places',
+                  selected: false,
+                  onTap: onPlaces,
+                ),
+              ],
+            ),
+
+            // Right: Chat — primary lime-yellow CTA
+            GestureDetector(
+              onTap: onChat,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                decoration: BoxDecoration(
+                  color: NeoColors.limeYellow,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: NeoColors.black, width: 2),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: NeoColors.black,
+                      offset: Offset(4, 4),
+                      blurRadius: 0,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.chat_bubble_outline_rounded,
+                        size: 18, color: NeoColors.black),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Chat',
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: NeoColors.black,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Individual navigation item inside [_NeoNavBar].
+/// Selected state renders a lime-yellow pill background.
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? NeoColors.limeYellow : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: selected
+              ? Border.all(color: NeoColors.black, width: 1.5)
+              : null,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: selected ? NeoColors.black : NeoColors.textSecondary,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 10,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? NeoColors.black : NeoColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+
+class _PermissionStateView extends StatelessWidget {
+  const _PermissionStateView({
+    required this.permissionDenied,
+    required this.onRetryPressed,
+    required this.onOpenSettingsPressed,
+  });
+
+  final bool permissionDenied;
+  final VoidCallback onRetryPressed;
+  final Future<void> Function() onOpenSettingsPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = permissionDenied
+        ? 'Camera permission is required to start AR.'
+        : 'Starting AR camera...';
+
+    return Container(
+      color: Colors.black,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.view_in_ar, color: Colors.white70, size: 72),
+          const SizedBox(height: 16),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+          ),
+          const SizedBox(height: 16),
+          if (permissionDenied) ...[
+            ElevatedButton.icon(
+              onPressed: onRetryPressed,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry Permission'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: onOpenSettingsPressed,
+              child: const Text('Open Settings'),
+            ),
+          ] else
+            const CircularProgressIndicator(),
+        ],
+      ),
+    );
+  }
+}
+
+class _CameraOffPlaceholder extends StatelessWidget {
+  const _CameraOffPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0F1014), Color(0xFF050607)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 72),
+          SizedBox(height: 14),
+          Text(
+            'Camera is off',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          SizedBox(height: 6),
+          Text(
+            'Use the top-right button to restart AR.',
+            style: TextStyle(color: Colors.white54, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
