@@ -1,0 +1,198 @@
+# CONTEXT_PACKET.md — Context Packet Schema
+
+> This is the contract between the mobile client and the backend.
+> Changes to this schema require agreement from both teams.
+> The corresponding Pydantic model lives at `app/models/context_packet.py` and must stay in sync with this document.
+
+## Schema
+
+### Top-Level Fields
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `user_id` | string | ✅ | Unique identifier for the user. Used to look up profile and persist history. |
+| `session_id` | string | ✅ | Identifies a continuous usage session (one walk, one exploration). Resets when the user explicitly starts a new session or after 2h of inactivity. Used for conversation history grouping. |
+| `request_id` | string | ✅ | UUID for this specific request. Used for logging, deduplication, and tracing. |
+| `timestamp` | string (ISO 8601) | ✅ | When the mobile client created this packet. UTC. |
+
+### Input
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `input.modality` | string | ✅ | How the user initiated this interaction. One of: `voice`, `ar_tap`, `text`, `auto` (system-triggered, e.g. proactive suggestion). Drives mode classification. |
+| `input.text` | string | ✅ | The user's message. For `voice`: transcribed STT output. For `ar_tap`: may be empty or contain a follow-up question. For `text`: typed message. For `auto`: describes the trigger (e.g. "user_idle_5min"). |
+| `input.language` | string | ❌ | ISO 639-1 code detected from STT or keyboard. Defaults to `en`. Helps the agent respond in the right language. |
+| `input.ar_tap` | object | ❌ | Present only when `modality` is `ar_tap`. See AR Tap fields below. |
+
+### AR Tap (nested under `input.ar_tap`)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `place_id` | string | ✅ (if ar_tap) | Google Place ID of the tapped building/POI. The backend uses this to call the Places API tool. |
+| `screen_position` | object `{x, y}` | ❌ | Normalized screen coordinates (0.0–1.0) where the user tapped. May be useful for AR overlay positioning in the response. |
+| `confidence` | float | ❌ | AR hit-test confidence score (0.0–1.0). If low, the agent should caveat its response ("I think that building is…"). |
+
+### Location
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `location.latitude` | float | ✅ | Current GPS latitude. |
+| `location.longitude` | float | ✅ | Current GPS longitude. |
+| `location.accuracy_meters` | float | ❌ | GPS accuracy radius in meters. If >100m, the agent should be cautious about location-specific claims. |
+| `location.heading` | float | ❌ | Compass heading in degrees (0–360). Useful for directional language ("the building to your left"). |
+| `location.speed_mps` | float | ❌ | Speed in meters per second. Helps distinguish walking (1–2) from transit (>5) from stationary (0). |
+
+### Physical Context
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `physical.step_count` | int | ❌ | Steps taken in the current session. The context rules tool uses this to estimate fatigue: <3000 = low, 3000–8000 = moderate, >8000 = high. |
+| `physical.time_of_day` | string | ✅ | Local time as `HH:MM` in 24h format. Drives safety awareness (nighttime), meal suggestions (lunchtime), and energy-appropriate recommendations. |
+| `physical.weather` | object | ❌ | See Weather fields below. |
+| `physical.battery_level` | float | ❌ | Device battery percentage (0.0–1.0). If low (<0.2), the agent can suggest nearby cafés with charging or shorter routes. |
+
+### Weather (nested under `physical.weather`)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `condition` | string | ✅ (if weather) | One of: `clear`, `cloudy`, `rain`, `snow`, `fog`, `hot`, `cold`, `storm`. |
+| `temperature_c` | float | ❌ | Current temperature in Celsius. |
+| `humidity_pct` | float | ❌ | Humidity percentage (0–100). |
+
+### Conversation History
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `history` | array | ❌ | Recent conversation turns from this session. Each entry: `{ "role": "user" | "assistant", "text": "..." }`. Mobile client sends last 5–10 turns. Backend also reads from `chat_history` table if needed for longer context. |
+
+### User Preferences (Client-Side Cache)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `preferences` | object | ❌ | Lightweight client-side copy of known preferences. The backend has the full profile in Supabase but this avoids an extra DB read on every request when basic prefs are already known. |
+| `preferences.interests` | string[] | ❌ | e.g. `["history", "street_food", "photography"]` |
+| `preferences.avoidances` | string[] | ❌ | e.g. `["crowded_places", "spicy_food"]` |
+| `preferences.pace` | string | ❌ | `relaxed`, `moderate`, or `fast` |
+
+---
+
+## Example: Istanbul — AR Tap on Hagia Sophia
+
+```json
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_istanbul_20260412_pm",
+  "request_id": "req_a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "timestamp": "2026-04-12T15:32:10Z",
+
+  "input": {
+    "modality": "ar_tap",
+    "text": "",
+    "language": "en",
+    "ar_tap": {
+      "place_id": "ChIJy5JKYE65yhQRbNhkMtBBv2M",
+      "screen_position": { "x": 0.48, "y": 0.35 },
+      "confidence": 0.92
+    }
+  },
+
+  "location": {
+    "latitude": 41.0086,
+    "longitude": 28.9802,
+    "accuracy_meters": 4.2,
+    "heading": 215.0,
+    "speed_mps": 0.3
+  },
+
+  "physical": {
+    "step_count": 6200,
+    "time_of_day": "15:32",
+    "weather": {
+      "condition": "clear",
+      "temperature_c": 22.0,
+      "humidity_pct": 45
+    },
+    "battery_level": 0.67
+  },
+
+  "history": [
+    {
+      "role": "user",
+      "text": "What's the best area to explore on foot around here?"
+    },
+    {
+      "role": "assistant",
+      "text": "Sultanahmet is perfect for walking — you've got the Blue Mosque, the Basilica Cistern, and the Grand Bazaar all within a 15-minute radius. I'd suggest heading south toward the Hippodrome first."
+    }
+  ],
+
+  "preferences": {
+    "interests": ["history", "architecture", "street_food"],
+    "avoidances": ["crowded_places"],
+    "pace": "moderate"
+  }
+}
+```
+
+## Example: Istanbul — Voice Question While Walking
+
+```json
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_istanbul_20260412_pm",
+  "request_id": "req_f7e8d9c0-b1a2-3456-7890-abcdef123456",
+  "timestamp": "2026-04-12T16:45:22Z",
+
+  "input": {
+    "modality": "voice",
+    "text": "I'm getting a bit tired and hungry, any suggestions?",
+    "language": "en"
+  },
+
+  "location": {
+    "latitude": 41.0105,
+    "longitude": 28.9683,
+    "accuracy_meters": 3.8,
+    "heading": 90.0,
+    "speed_mps": 1.1
+  },
+
+  "physical": {
+    "step_count": 9400,
+    "time_of_day": "16:45",
+    "weather": {
+      "condition": "clear",
+      "temperature_c": 20.0,
+      "humidity_pct": 50
+    },
+    "battery_level": 0.41
+  },
+
+  "history": [
+    {
+      "role": "user",
+      "text": ""
+    },
+    {
+      "role": "assistant",
+      "text": "That's the Hagia Sophia — originally a cathedral built in 537 AD, later a mosque, then a museum, and converted back to a mosque in 2020. The dome is 55 meters high and was the world's largest for nearly a thousand years."
+    },
+    {
+      "role": "user",
+      "text": "I'm getting a bit tired and hungry, any suggestions?"
+    }
+  ],
+
+  "preferences": {
+    "interests": ["history", "architecture", "street_food"],
+    "avoidances": ["crowded_places"],
+    "pace": "moderate"
+  }
+}
+```
+
+---
+
+## Versioning
+
+This is **v1** of the Context Packet schema. When we need breaking changes, we'll create a `v2` route and schema. Non-breaking additions (new optional fields) can be added without versioning — the backend ignores unknown fields and the Pydantic model uses `model_config = ConfigDict(extra="ignore")`.

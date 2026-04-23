@@ -10,7 +10,8 @@ from app.agent.runner import AgentRunner
 from app.api.dependencies import limiter
 from app.api.v1.routes import router
 from app.config import get_settings
-from app.services.gemini_client import GeminiClient
+from app.services.bedrock_client import BedrockClient
+from app.services.memory_service import MemoryService
 from app.services.redis_client import RedisClient
 from app.services.supabase_client import SupabaseClient
 from app.tools.context_rules import ContextRulesTool
@@ -51,20 +52,36 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     }
     app.state.tools = tools
 
-    # ── Gemini ─────────────────────────────────────────────────────────────────
-    gemini = GeminiClient(settings.GEMINI_API_KEY)
+    # ── Bedrock (Claude Haiku + Sonnet) ───────────────────────────────────────
+    llm = BedrockClient(
+        region=settings.AWS_REGION,
+        sonnet_model_id=settings.BEDROCK_AGENT_MODEL_SONNET,
+        haiku_model_id=settings.BEDROCK_AGENT_MODEL_HAIKU,
+    )
     tool_declarations = [t.to_gemini_declaration() for t in tools.values()]
-    gemini.setup(tool_declarations)
-    app.state.gemini = gemini
-    log.API.info("Gemini client initialised")
+    llm.setup(tool_declarations)
+    app.state.gemini = llm  # keep key name for backward compat with existing state access
+    log.API.info(f"Bedrock client initialised (region={settings.AWS_REGION})")
 
-    # ── Agent Runner ───────────────────────────────────────────────────────────
-    agent_runner = AgentRunner(gemini, tools)
+    # ── Agent Runner (kept for backwards-compatible tooling) ──────────────────
+    agent_runner = AgentRunner(llm, tools)
     app.state.agent_runner = agent_runner
+
+    # ── Memory Service (Qdrant + Titan embeddings) ────────────────────────────
+    memory_service = MemoryService(
+        qdrant_url=settings.QDRANT_URL,
+        aws_region=settings.AWS_REGION,
+        embed_model=settings.BEDROCK_EMBED_MODEL,
+        embed_dimensions=settings.BEDROCK_EMBED_DIMENSIONS,
+        enabled=settings.MEMORY_ENABLED,
+    )
+    await memory_service.ensure_collection()
+    app.state.memory_service = memory_service
+    log.API.info(f"MemoryService initialised (enabled={settings.MEMORY_ENABLED})")
 
     # ── Rate Limiter ───────────────────────────────────────────────────────────
     app.state.limiter = limiter
-    log.API.info("AgentRunner ready — startup complete")
+    log.API.info("LangGraph Supervisor pipeline ready — startup complete")
 
     yield
 

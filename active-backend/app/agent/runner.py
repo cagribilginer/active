@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from app.models.agent_response import AgentResponse, ArOverlay
 from app.models.context_packet import ContextPacket
-from app.services.gemini_client import GeminiClient
+from app.services.bedrock_client import BedrockClient
 from app.tools.base import Tool
 from app.utils import logging as log
 
@@ -23,8 +23,8 @@ _ABBREVIATIONS: list[tuple[str, str]] = [
 
 
 class AgentRunner:
-    def __init__(self, gemini_client: GeminiClient, tools: dict[str, Tool]) -> None:
-        self._gemini = gemini_client
+    def __init__(self, llm_client: BedrockClient, tools: dict[str, Tool]) -> None:
+        self._gemini = llm_client
         self._tools = tools
 
     async def run(

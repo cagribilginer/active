@@ -3,8 +3,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app.agent.mode_classifier import classify_mode
-from app.agent.prompts import build_context_dict, build_system_prompt
+from app.agent.graph import active_graph
 from app.api.dependencies import limiter, verify_api_key
 from app.models.agent_response import AgentResponse
 from app.models.context_packet import ContextPacket
@@ -21,6 +20,15 @@ _MAX_PAYLOAD_BYTES = 100 * 1024   # 100 KB
 _MAX_HISTORY_TURNS = 50
 _TRIM_HISTORY_TO = 20
 _MAX_TEXT_CHARS = 2000
+
+
+async def _store_session_memory(memory_service: object, packet: ContextPacket, reply_text: str) -> None:
+    summary = f"User: {packet.input.text[:200]} | Assistant: {reply_text[:400]}"
+    await memory_service.store_session_memory(  # type: ignore[attr-defined]
+        user_id=packet.user_id,
+        session_id=packet.session_id,
+        summary=summary,
+    )
 
 
 @router.post(
@@ -64,8 +72,19 @@ async def process_request(
             update={"input": packet.input.model_copy(update={"text": packet.input.text[:_MAX_TEXT_CHARS]})}
         )
 
+    # ── Session lock ──────────────────────────────────────────────────────────
+    redis = request.app.state.redis
+    lock_key = f"lock:session:{packet.session_id}"
+    acquired = await redis.acquire_lock(lock_key, ttl_seconds=30)
+    if not acquired:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "session_busy", "detail": "A request is already being processed for this session"},
+            headers={"Retry-After": "1"},
+        )
+
     try:
-        # 1. Evaluate context rules (pre-agent call for prompt building)
+        # ── Context rules (pre-graph, used by all nodes) ──────────────────────
         context_rules_tool = request.app.state.tools["evaluate_context_rules"]
         context_rules_output = await context_rules_tool.execute({
             "step_count": packet.physical.step_count,
@@ -76,41 +95,53 @@ async def process_request(
             "longitude": packet.location.longitude,
         })
 
-        # 2. Classify mode
-        mode = classify_mode(packet)
+        # ── Graph invocation ──────────────────────────────────────────────────
+        final_state = await active_graph.ainvoke({
+            "packet": packet,
+            "gemini": request.app.state.gemini,
+            "tools": request.app.state.tools,
+            "memory_service": request.app.state.memory_service,
+            "context_rules_output": context_rules_output,
+            "mode": "",
+            "memory_context": "none",
+            "system_prompt": "",
+            "tool_results": [],
+            "reply_text": "",
+            "tts_text": "",
+            "ar_overlays": [],
+        })
 
-        # 3. Build system prompt
-        context = build_context_dict(packet, context_rules_output)
-        system_prompt = build_system_prompt(mode, context)
+        mode = final_state["mode"]
+        reply_text = final_state["reply_text"]
+        tts_text = final_state["tts_text"]
+        ar_overlays = final_state["ar_overlays"]
+        tool_results = final_state["tool_results"]
 
-        # 4. Run agent — returns (AgentResponse, tool_results)
-        agent_runner = request.app.state.agent_runner
-        raw_response, tool_results = await agent_runner.run(packet, mode, system_prompt)
-
-        # 5. Fill in processing time
+        # ── Assemble response ─────────────────────────────────────────────────
+        import datetime
         processing_time_ms = int((time.monotonic() - start_ms) * 1000)
         response = AgentResponse(
-            request_id=raw_response.request_id,
-            mode=raw_response.mode,
-            reply_text=raw_response.reply_text,
-            tts_text=raw_response.tts_text,
-            ar_overlays=raw_response.ar_overlays,
+            request_id=packet.request_id,
+            mode=mode,  # type: ignore[arg-type]
+            reply_text=reply_text,
+            tts_text=tts_text,
+            ar_overlays=ar_overlays,
             processing_time_ms=processing_time_ms,
-            timestamp=raw_response.timestamp,
+            timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         )
 
         log.API.info(
             f"POST /v1/process user={packet.user_id} mode={mode} time={processing_time_ms}ms"
         )
 
-        # 6. Schedule post-response side effects (run after response is sent)
+        # ── Post-response side effects ────────────────────────────────────────
         supabase = request.app.state.supabase
         places_tool = request.app.state.tools.get("get_place_details")
+        memory_service = request.app.state.memory_service
 
         background_tasks.add_task(persist_conversation_turn, supabase, packet, response)
-        background_tasks.add_task(
-            update_profile_from_conversation, supabase, packet.user_id, tool_results
-        )
+        background_tasks.add_task(update_profile_from_conversation, supabase, packet.user_id, tool_results)
+        background_tasks.add_task(_store_session_memory, memory_service, packet, reply_text)
         if places_tool is not None:
             background_tasks.add_task(precache_mentioned_places, places_tool, response.reply_text)
 
@@ -129,6 +160,9 @@ async def process_request(
                 "message": "An internal error occurred. Please try again.",
             },
         )
+
+    finally:
+        await redis.release_lock(lock_key)
 
 
 @router.get("/health")

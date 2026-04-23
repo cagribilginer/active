@@ -4,12 +4,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    GEMINI_API_KEY: str = ""
+    AWS_ACCESS_KEY_ID: str = ""
+    AWS_SECRET_ACCESS_KEY: str = ""
+    AWS_REGION: str = "us-east-1"
+    BEDROCK_AGENT_MODEL_SONNET: str = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    BEDROCK_AGENT_MODEL_HAIKU: str = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    BEDROCK_EMBED_MODEL: str = "amazon.titan-embed-text-v2:0"
+    BEDROCK_EMBED_DIMENSIONS: int = 512
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
     REDIS_URL: str = "redis://localhost:6379/0"
     GOOGLE_PLACES_API_KEY: str = ""
     API_KEY: str = ""
+    QDRANT_URL: str = "http://localhost:6333"
+    MEMORY_ENABLED: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

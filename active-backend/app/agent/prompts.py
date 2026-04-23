@@ -38,8 +38,10 @@ Current context (injected at runtime):
 - User avoidances: {avoidances}
 - Pace preference: {pace}
 - Places already mentioned this session: {recently_mentioned_place_ids}
+- Relevant memories from past sessions: {memory_context}
 
-When the "Places already mentioned this session" list is non-empty, avoid suggesting those same places again unless the user is explicitly asking about one of them. Vary your recommendations so the companion experience feels fresh."""
+When the "Places already mentioned this session" list is non-empty, avoid suggesting those same places again unless the user is explicitly asking about one of them. Vary your recommendations so the companion experience feels fresh.
+When past session memories are provided, use them subtly to personalise your responses — reference relevant past experiences naturally without repeating them verbatim."""
 
 # ── Mode blocks ───────────────────────────────────────────────────────────────
 
@@ -85,10 +87,35 @@ Output format:
 - tts_text: The same content but optimized for spoken delivery. Use natural pauses (commas, em dashes) instead of paragraph breaks. No markdown, no bullet points. Write out all numbers and abbreviations.
 - ar_overlays: Include place IDs for any specific locations you mention so the mobile client can render markers. More liberal than informational mode — if you mention three places, tag all three."""
 
+MONITOR_BLOCK = """RESPONSE MODE: MONITOR (PROACTIVE)
+
+You are generating a proactive message — the user has NOT asked you anything. This is a system-triggered context check.
+
+Guidelines:
+- Be brief: 1–3 sentences maximum.
+- Only speak if there is something GENUINELY useful to say. Silence is better than filler.
+- Good triggers: high fatigue + no rest stop suggested recently, sudden weather change, a nearby attraction closing soon, battery critically low in an unsafe area.
+- Bad triggers: everything is fine, user is walking normally, nothing actionable to share.
+- If you decide nothing is worth saying, return EXACTLY the string: __no_message__
+- When you do speak, be warm but direct. No "Hey!" or "Just checking in!" — get straight to the point.
+- You may call evaluate_context_rules to assess fatigue/safety before deciding.
+- You may call get_user_profile to check interests and pace before tailoring a suggestion.
+
+TTS voice profile hint: calm, low-key, slightly quieter. Think: a considerate friend tapping you on the shoulder.
+
+Output format:
+- reply_text: The proactive message, or exactly "__no_message__" if nothing to say.
+- tts_text: Same as reply_text, TTS-optimised.
+- ar_overlays: Empty unless you reference a specific nearby place."""
+
 
 # ── Assembly functions ────────────────────────────────────────────────────────
 
-def build_context_dict(packet: ContextPacket, context_rules_output: dict) -> dict:
+def build_context_dict(
+    packet: ContextPacket,
+    context_rules_output: dict,
+    memory_context: str = "none",
+) -> dict:
     """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting."""
     weather = packet.physical.weather
     prefs = packet.preferences
@@ -107,6 +134,7 @@ def build_context_dict(packet: ContextPacket, context_rules_output: dict) -> dic
         "avoidances": ", ".join(prefs.avoidances) if (prefs and prefs.avoidances) else "none",
         "pace": prefs.pace if (prefs and prefs.pace) else "moderate",
         "recently_mentioned_place_ids": ", ".join(recent_ids) if recent_ids else "none",
+        "memory_context": memory_context,
     }
 
 
@@ -127,7 +155,12 @@ def extract_recently_mentioned_place_ids(packet: ContextPacket) -> list[str]:
 def build_system_prompt(mode: str, context: dict) -> str:
     """Combine shared preamble with the mode-specific block."""
     preamble = SHARED_PREAMBLE.format(**context)
-    mode_block = INFORMATIONAL_BLOCK if mode == "informational" else COMPANION_BLOCK
+    if mode == "informational":
+        mode_block = INFORMATIONAL_BLOCK
+    elif mode == "monitor":
+        mode_block = MONITOR_BLOCK
+    else:
+        mode_block = COMPANION_BLOCK
     return f"{preamble}\n\n{mode_block}"
 
 

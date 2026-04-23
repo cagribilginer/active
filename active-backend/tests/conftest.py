@@ -1,7 +1,7 @@
 """
 Shared fixtures for integration tests.
 
-Provides mock services (FakeRedis, FakeSupabase, FakeGeminiClient) and a
+Provides mock services (FakeRedis, FakeSupabase, FakeBedrockClient) and a
 TestClient wired with a mock lifespan so no real external services are needed.
 """
 import json
@@ -68,6 +68,15 @@ class FakeRedis:
     async def delete_cached(self, key: str) -> None:
         self._store.pop(key, None)
 
+    async def acquire_lock(self, lock_key: str, ttl_seconds: int = 10) -> bool:
+        if lock_key in self._store:
+            return False
+        self._store[lock_key] = "1"
+        return True
+
+    async def release_lock(self, lock_key: str) -> None:
+        self._store.pop(lock_key, None)
+
 
 class FakeSupabase:
     """In-memory Supabase replacement."""
@@ -89,16 +98,47 @@ class FakeSupabase:
         return []
 
 
-class FakeGeminiClient:
-    """
-    Simulates a Gemini tool loop without hitting the real API.
+class FakeMemoryService:
+    """No-op memory service for tests (MEMORY_ENABLED=false behaviour)."""
 
-    Calls tool_executor with evaluate_context_rules → get_place_details →
-    get_user_profile, then returns a fixed reply string.
+    async def retrieve_relevant_memories(
+        self, user_id: str, query: str, top_k: int = 3
+    ) -> list[str]:
+        return []
+
+    async def store_session_memory(
+        self, user_id: str, session_id: str, summary: str
+    ) -> None:
+        pass
+
+    async def ensure_collection(self) -> None:
+        pass
+
+
+class FakeBedrockClient:
+    """
+    Simulates a Claude (via Bedrock) supervisor + tool loop without hitting the real API.
+
+    generate_json: returns routing mode based on modality in user_message.
+    generate_with_tool_loop: exercises tools and returns a fixed reply.
+    Accepts (and ignores) an optional model_tier kwarg for parity with the real client.
     """
 
     def setup(self, tool_definitions: list[dict]) -> None:
         pass
+
+    async def generate_json(
+        self,
+        system_prompt: str,
+        user_message: str,
+        model_tier: str = "fast",
+    ) -> str:
+        import json as _json
+        if "modality=ar_tap" in user_message:
+            return _json.dumps({"mode": "informational"})
+        if "modality=auto" in user_message:
+            return _json.dumps({"mode": "monitor"})
+        return _json.dumps({"mode": "companion"})
 
     async def generate_with_tool_loop(
         self,
@@ -106,6 +146,7 @@ class FakeGeminiClient:
         user_message: str,
         history: list[dict] | None,
         tool_executor: object,
+        model_tier: str = "fast",
     ) -> str:
         await tool_executor(  # type: ignore[operator]
             "evaluate_context_rules",
@@ -135,8 +176,13 @@ def mock_supabase() -> FakeSupabase:
 
 
 @pytest.fixture
-def mock_gemini_client() -> FakeGeminiClient:
-    return FakeGeminiClient()
+def mock_gemini_client() -> FakeBedrockClient:
+    return FakeBedrockClient()
+
+
+@pytest.fixture
+def mock_memory_service() -> FakeMemoryService:
+    return FakeMemoryService()
 
 
 # ── TestClient with mock lifespan ─────────────────────────────────────────────
@@ -145,7 +191,8 @@ def mock_gemini_client() -> FakeGeminiClient:
 def client(
     mock_redis: FakeRedis,
     mock_supabase: FakeSupabase,
-    mock_gemini_client: FakeGeminiClient,
+    mock_gemini_client: FakeBedrockClient,
+    mock_memory_service: FakeMemoryService,
 ) -> TestClient:
     @asynccontextmanager
     async def mock_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -165,7 +212,7 @@ def client(
         app.state.supabase = mock_supabase
         app.state.gemini = mock_gemini_client
         app.state.tools = tools
-        app.state.agent_runner = AgentRunner(mock_gemini_client, tools)  # type: ignore[arg-type]
+        app.state.memory_service = mock_memory_service
         app.state.limiter = limiter
         yield
 

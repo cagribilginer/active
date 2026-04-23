@@ -12,7 +12,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.agent.runner import AgentRunner
 from app.api.dependencies import limiter
 from app.api.v1.routes import router
 from app.tools.context_rules import ContextRulesTool
@@ -115,11 +114,12 @@ def test_api_key_rejected_when_key_is_configured(
         # Build minimal test app — NO dependency override so auth runs for real
         @asynccontextmanager
         async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-            from tests.conftest import FakeGeminiClient, FakeRedis, FakeSupabase
+            from tests.conftest import FakeBedrockClient, FakeMemoryService, FakeRedis, FakeSupabase
 
             fake_redis = FakeRedis()
             fake_supabase = FakeSupabase()
-            fake_gemini = FakeGeminiClient()
+            fake_gemini = FakeBedrockClient()
+            fake_memory = FakeMemoryService()
             cr = ContextRulesTool()
             pt = PlacesTool(fake_redis, "key")  # type: ignore[arg-type]
             up = UserProfileTool(fake_supabase)  # type: ignore[arg-type]
@@ -129,7 +129,7 @@ def test_api_key_rejected_when_key_is_configured(
             app.state.supabase = fake_supabase
             app.state.gemini = fake_gemini
             app.state.tools = tools
-            app.state.agent_runner = AgentRunner(fake_gemini, tools)  # type: ignore[arg-type]
+            app.state.memory_service = fake_memory
             app.state.limiter = limiter
             yield
 

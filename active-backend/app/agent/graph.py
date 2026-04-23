@@ -1,0 +1,81 @@
+from typing import Any
+
+from langgraph.graph import END, StateGraph
+from typing_extensions import TypedDict
+
+from app.models.agent_response import ArOverlay
+from app.models.context_packet import ContextPacket
+
+
+class ActiveState(TypedDict):
+    # ── Input (populated before graph invocation) ─────────────────────────────
+    packet: ContextPacket
+    gemini: Any           # BedrockClient — not serialized, passed by reference
+    tools: Any            # dict[str, Tool]
+    memory_service: Any   # MemoryService
+
+    # ── Pre-computed in route handler ─────────────────────────────────────────
+    context_rules_output: dict  # from evaluate_context_rules (fatigue, safety, weather)
+
+    # ── Computed (filled by nodes) ─────────────────────────────────────────────
+    mode: str             # "companion" | "informational" | "monitor"
+    memory_context: str   # retrieved Qdrant summaries, injected into system prompt
+    system_prompt: str
+    tool_results: list[dict]
+    reply_text: str
+    tts_text: str
+    ar_overlays: list[ArOverlay]
+
+
+# ── Node stubs (replaced in nodes/ sub-package) ───────────────────────────────
+
+async def _stub_supervisor(state: ActiveState) -> dict:
+    from app.agent.nodes.supervisor import supervisor_node
+    return await supervisor_node(state)
+
+
+async def _stub_companion(state: ActiveState) -> dict:
+    from app.agent.nodes.companion import companion_node
+    return await companion_node(state)
+
+
+async def _stub_info(state: ActiveState) -> dict:
+    from app.agent.nodes.info import info_node
+    return await info_node(state)
+
+
+async def _stub_monitor(state: ActiveState) -> dict:
+    from app.agent.nodes.monitor import monitor_node
+    return await monitor_node(state)
+
+
+def _route(state: ActiveState) -> str:
+    return state.get("mode", "companion")
+
+
+# ── Graph assembly ─────────────────────────────────────────────────────────────
+
+_builder = StateGraph(ActiveState)
+
+_builder.add_node("supervisor", _stub_supervisor)
+_builder.add_node("companion", _stub_companion)
+_builder.add_node("info", _stub_info)
+_builder.add_node("monitor", _stub_monitor)
+
+_builder.set_entry_point("supervisor")
+
+_builder.add_conditional_edges(
+    "supervisor",
+    _route,
+    {
+        "companion": "companion",
+        "informational": "info",
+        "monitor": "monitor",
+    },
+)
+
+_builder.add_edge("companion", END)
+_builder.add_edge("info", END)
+_builder.add_edge("monitor", END)
+
+active_graph = _builder.compile()
