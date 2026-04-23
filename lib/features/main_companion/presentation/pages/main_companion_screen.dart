@@ -31,7 +31,9 @@ import 'package:active/features/companion/presentation/controllers/weather_provi
 import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
+import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 class MainCompanionScreen extends ConsumerStatefulWidget {
   const MainCompanionScreen({super.key});
@@ -322,7 +324,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   ///   "warm"           → Aoede  (melodic)
   ///   <anything else>  → Kore   (default)
   Future<void> _testMockBackendTTS() async {
-    final mockJsonResponse = '''{
+    const mockJsonResponse = '''{
     "ai_response": "Hi, I'm your assistant! It's so nice talking to you.",
       "voice_mode": "friendly"
       }''';
@@ -517,77 +519,54 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   children: [
                     const ProfileIconButton(size: 38),
                     const SizedBox(height: 12),
-                    FloatingActionButton.small(
-                      heroTag: 'camera_toggle',
-                      onPressed: _toggleCameraFeed,
-                      tooltip:
-                          _isArActive ? 'Turn Camera Off' : 'Turn Camera On',
-                      child: Icon(
-                        _isArActive
-                            ? Icons.videocam_rounded
-                            : Icons.videocam_off_rounded,
-                      ),
+                    _NeoIconButton(
+                      icon: _isArActive
+                          ? Icons.videocam_rounded
+                          : Icons.videocam_off_rounded,
+                      tooltip: _isArActive
+                          ? 'Turn Camera Off'
+                          : 'Turn Camera On',
+                      onTap: _toggleCameraFeed,
                     ),
                   ],
                 ),
               ),
             ),
 
-            Positioned(
-              right: 16,
-              bottom: keyboardInset + 90,
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // ── [TEMP] TTS mock-test button — remove after verification ──
-                    FloatingActionButton.small(
-                      heroTag: 'debug_tts_mock',
-                      backgroundColor: Colors.green.shade600,
-                      onPressed: _testMockBackendTTS,
-                      tooltip: '[TEMP] Test TTS with mock backend response',
-                      child: const Icon(Icons.record_voice_over_outlined),
-                    ),
-                    const SizedBox(height: 12),
-                    // ── end [TEMP] ───────────────────────────────────────────────
-                    FloatingActionButton.small(
-                      heroTag: 'open_map',
-                      onPressed: _openMapPage,
-                      child: const Icon(Icons.map_outlined),
-                    ),
-                    const SizedBox(height: 12),
-                    FloatingActionButton.small(
-                      heroTag: 'nearby_places',
-                      onPressed: _openNearbyPlaces,
-                      child: const Icon(Icons.place_outlined),
-                    ),
-                    const SizedBox(height: 12),
-                    FloatingActionButton(
-                      heroTag: 'open_chat',
-                      onPressed: _openChatPage,
-                      child: const Icon(Icons.chat_bubble_outline),
-                    ),
-                    if (kDebugMode) ...[
-                      const SizedBox(height: 12),
-                      FloatingActionButton.small(
-                        heroTag: 'mini_map_debug',
-                        onPressed: () => ArMiniMapDebugPage.push(context),
+            // ── [TEMP] TTS mock-test + debug buttons (debug only) ─────────────
+            if (kDebugMode)
+              Positioned(
+                right: 16,
+                bottom: keyboardInset + 172,
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _NeoIconButton(
+                        icon: Icons.record_voice_over_outlined,
+                        tooltip: '[TEMP] Test TTS with mock backend response',
+                        onTap: _testMockBackendTTS,
+                        accent: true,
+                      ),
+                      const SizedBox(height: 10),
+                      _NeoIconButton(
+                        icon: Icons.bug_report_outlined,
                         tooltip: 'Mini-Map Debug',
-                        child: const Icon(Icons.bug_report_outlined),
+                        onTap: () => ArMiniMapDebugPage.push(context),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
 
             // ── 2D mini-map (heading-up, OSM tiles) ───────────────────────────
             if (_isArActive)
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: keyboardInset + 90,
+                // Raised above the new nav bar (≈76 px) + input bar (≈74 px).
+                bottom: keyboardInset + 160,
                 child: const SafeArea(
                   top: false,
                   child: Center(child: ArMiniMap()),
@@ -600,13 +579,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               bottom: keyboardInset,
               child: SafeArea(
                 top: false,
-                  child: CompanionInputBar(
-                    controller: _inputController,
-                    // Lambda wrapper: onSend is ValueChanged<String> (void Function(String))
-                    // and can't accept a named param tearoff directly.
-                    // Default modality is 'text' for keyboard input.
-                    onSend: (text) => _handleSend(text),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _NeoNavBar(
+                      isArActive: _isArActive,
+                      onArToggle: _toggleCameraFeed,
+                      onMap: _openMapPage,
+                      onPlaces: _openNearbyPlaces,
+                      onChat: _openChatPage,
+                    ),
+                    CompanionInputBar(
+                      controller: _inputController,
+                      onSend: (text) => _handleSend(text),
+                    ),
+                  ],
+                ),
               ),
             ),
 
@@ -649,6 +637,220 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     );
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Neo-Brutalist UI widgets for MainCompanionScreen
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Small square icon button with white background, black border, and hard shadow.
+/// Used for the camera toggle and debug buttons.
+class _NeoIconButton extends StatelessWidget {
+  const _NeoIconButton({
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+    this.accent = false,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? tooltip;
+  // accent = true gives it a green tint for temporary debug buttons
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final widget = GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: accent ? const Color(0xFFD4EDDA) : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(3, 3),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Icon(icon, size: 20, color: NeoColors.black),
+      ),
+    );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: widget);
+    }
+    return widget;
+  }
+}
+
+/// Floating neo-brutalist navigation bar displayed above the companion input.
+/// Houses the AR toggle, Map, Places as nav items and Chat as the primary CTA.
+class _NeoNavBar extends StatelessWidget {
+  const _NeoNavBar({
+    required this.isArActive,
+    required this.onArToggle,
+    required this.onMap,
+    required this.onPlaces,
+    required this.onChat,
+  });
+
+  final bool isArActive;
+  final VoidCallback onArToggle;
+  final VoidCallback onMap;
+  final VoidCallback onPlaces;
+  final VoidCallback onChat;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(4, 4),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            // Left group: AR, Map, Places
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _NavItem(
+                  icon: isArActive
+                      ? Icons.videocam_rounded
+                      : Icons.videocam_off_rounded,
+                  label: 'AR',
+                  selected: isArActive,
+                  onTap: onArToggle,
+                ),
+                const SizedBox(width: 4),
+                _NavItem(
+                  icon: Icons.map_outlined,
+                  label: 'Map',
+                  selected: false,
+                  onTap: onMap,
+                ),
+                const SizedBox(width: 4),
+                _NavItem(
+                  icon: Icons.place_outlined,
+                  label: 'Places',
+                  selected: false,
+                  onTap: onPlaces,
+                ),
+              ],
+            ),
+
+            // Right: Chat — primary lime-yellow CTA
+            GestureDetector(
+              onTap: onChat,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                decoration: BoxDecoration(
+                  color: NeoColors.limeYellow,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: NeoColors.black, width: 2),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: NeoColors.black,
+                      offset: Offset(4, 4),
+                      blurRadius: 0,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.chat_bubble_outline_rounded,
+                        size: 18, color: NeoColors.black),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Chat',
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: NeoColors.black,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Individual navigation item inside [_NeoNavBar].
+/// Selected state renders a lime-yellow pill background.
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? NeoColors.limeYellow : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: selected
+              ? Border.all(color: NeoColors.black, width: 1.5)
+              : null,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: selected ? NeoColors.black : NeoColors.textSecondary,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 10,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? NeoColors.black : NeoColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
 
 class _PermissionStateView extends StatelessWidget {
   const _PermissionStateView({
