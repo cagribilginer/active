@@ -125,13 +125,34 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   // Private helpers
   // ---------------------------------------------------------------------------
 
+  /// Strips markdown code fences from [raw].
+  ///
+  /// The backend's LLM occasionally leaks its JSON output format into
+  /// reply_text. When there is readable prose before the first fence, keep it;
+  /// otherwise try to extract reply_text from the embedded JSON object.
+  static String _cleanReplyText(String raw) {
+    final fenceIndex = raw.indexOf('```');
+    if (fenceIndex >= 0) {
+      final before = raw.substring(0, fenceIndex).trim();
+      if (before.isNotEmpty) return before;
+      final match =
+          RegExp(r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(raw);
+      if (match != null) {
+        return match.group(1)!
+            .replaceAll(r'\"', '"')
+            .replaceAll(r'\n', '\n');
+      }
+    }
+    return raw.trim();
+  }
+
   CompanionResponseEntity _toEntity(
     ProcessResponseModel model,
     DateTime startedAt,
   ) {
     return CompanionResponseEntity(
       id: model.requestId,
-      messageText: model.replyText,
+      messageText: _cleanReplyText(model.replyText),
       ttsText: model.ttsText,
       mode: model.mode,
       mapPins: model.mapPins
