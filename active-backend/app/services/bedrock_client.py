@@ -63,7 +63,8 @@ class BedrockClient:
                 text = parts[0].get("text", "") if parts else ""
             else:
                 text = turn.get("text", "")
-            messages.append({"role": claude_role, "content": text})
+            if text:
+                messages.append({"role": claude_role, "content": text})
         return messages
 
     async def generate_json(
