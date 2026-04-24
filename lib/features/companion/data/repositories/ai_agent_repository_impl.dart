@@ -30,7 +30,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   // (e.g. Open-Meteo returned an error).  Zero values are intentional
   // sentinel values the backend must tolerate.
   static const _fallbackWeather = WeatherModel(
-    condition: 'unknown',
+    condition: 'clear',
     temperatureC: 0.0,
     humidityPct: 0.0,
   );
