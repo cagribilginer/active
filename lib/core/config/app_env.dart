@@ -118,48 +118,19 @@ String resolveArGeospatialApiKey() {
   return fromDefine;
 }
 
-/// Gemini API key for direct LLM calls from the Flutter client.
-/// Read from `.env` `GEMINI_API_KEY` or `--dart-define=GEMINI_API_KEY=...`.
-String resolveGeminiApiKey() {
-  final fromDot = _dot('GEMINI_API_KEY');
-  if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('GEMINI_API_KEY');
-  return fromDefine;
-}
-
-/// Gemini API key dedicated to the TTS pipeline.
+/// Gemini API key used solely for the TTS pipeline.
 ///
-/// Looks for `TTS_GEMINI_API_KEY` in `.env` first, then the generic
-/// `GEMINI_API_KEY` as a fallback so projects that share a single key
-/// still work without duplication.
+/// LLM / chat calls go through the A.C.T.I.V.E. backend (Claude on Bedrock);
+/// Gemini is used in this app **only** to synthesise speech.
+///
+/// Read from `.env` `TTS_GEMINI_API_KEY` or
+/// `--dart-define=TTS_GEMINI_API_KEY=...`. Returns empty when unset —
+/// [GeminiTtsDatasource] treats that as "TTS disabled".
 String resolveTtsGeminiApiKey() {
   final specific = _dot('TTS_GEMINI_API_KEY');
   if (specific.isNotEmpty) return specific;
   const specificDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
-  if (specificDefine.isNotEmpty) return specificDefine;
-  return resolveGeminiApiKey();
-}
-
-/// Gemini API key dedicated to the Companion / chat LLM pipeline.
-///
-/// Looks for `COMPANION_GEMINI_API_KEY` in `.env` first, then the generic
-/// `GEMINI_API_KEY` as a fallback.
-String resolveCompanionGeminiApiKey() {
-  final specific = _dot('COMPANION_GEMINI_API_KEY');
-  if (specific.isNotEmpty) return specific;
-  const specificDefine = String.fromEnvironment('COMPANION_GEMINI_API_KEY');
-  if (specificDefine.isNotEmpty) return specificDefine;
-  return resolveGeminiApiKey();
-}
-
-/// Google Cloud Text-to-Speech API key.
-/// Read from `.env` `GOOGLE_TTS_API_KEY` or `--dart-define=GOOGLE_TTS_API_KEY=...`.
-/// Returns an empty string when absent — TtsService treats that as "disabled".
-String resolveGoogleTtsApiKey() {
-  final fromDot = _dot('GOOGLE_TTS_API_KEY');
-  if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('GOOGLE_TTS_API_KEY');
-  return fromDefine;
+  return specificDefine;
 }
 
 /// Google Cloud Speech-to-Text API key.

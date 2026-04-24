@@ -22,9 +22,6 @@ import 'package:active/features/ar_experience/domain/repositories/ar_repository.
 import 'package:active/features/places/data/services/places_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
-import 'package:active/features/companion/domain/repositories/companion_repository.dart';
-import 'package:active/features/companion/data/repositories/companion_repository_impl.dart';
-import 'package:active/features/companion/data/datasources/companion_remote_datasource.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart';
@@ -64,7 +61,7 @@ Future<void> setupServiceLocator() async {
   debugPrint('✅ [DI] RoutingService registered');
 
 
-  _setupCompanionRepository();
+  _setupHttpClient();
   _setupGeminiTts();
   _setupVoiceRepository();
   _setupAIAgentRepository();
@@ -244,30 +241,16 @@ void _setupRoutingService() {
   );
 }
 
-/// Register Companion/AI feature repositories
-void _setupCompanionRepository() {
-  // Register HTTP client
+/// Register the shared [http.Client] used by non-Dio integrations
+/// (Gemini TTS, Google Cloud STT).
+void _setupHttpClient() {
   getIt.registerSingleton<http.Client>(http.Client());
-
-  // Register remote data source
-  getIt.registerSingleton<CompanionRemoteDataSource>(
-    CompanionRemoteDataSourceImpl(client: getIt<http.Client>()),
-  );
-
-  // Register repository
-  getIt.registerSingleton<CompanionRepository>(
-    CompanionRepositoryImpl(
-      remoteDataSource: getIt<CompanionRemoteDataSource>(),
-    ),
-  );
 }
 
 /// Register Gemini TTS datasource and repository.
 ///
-/// [GeminiTtsDatasource] reuses the shared [http.Client] registered in
-/// [_setupCompanionRepository] — call this AFTER that function.
-/// [TtsRepository] is registered as a lazy singleton backed by
-/// [GeminiTtsRepositoryImpl].
+/// The A.C.T.I.V.E. backend handles LLM via Claude on Bedrock; Gemini is used
+/// **only** for text-to-speech synthesis here.
 void _setupGeminiTts() {
   getIt.registerLazySingleton<GeminiTtsDatasource>(
     () => GeminiTtsDatasource(client: getIt<http.Client>()),
@@ -284,7 +267,7 @@ void _setupGeminiTts() {
 /// Register Voice / STT feature repositories.
 ///
 /// [GoogleCloudSttDatasource] reuses the shared [http.Client] registered in
-/// [_setupCompanionRepository] — call this AFTER that function.
+/// [_setupHttpClient] — call this AFTER that function.
 void _setupVoiceRepository() {
   getIt.registerLazySingleton<GoogleCloudSttDatasource>(
     () => GoogleCloudSttDatasource(client: getIt<http.Client>()),

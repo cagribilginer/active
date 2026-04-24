@@ -34,6 +34,11 @@
 	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
