@@ -3,7 +3,7 @@ import 'package:active/core/constants/routes.dart';
 import 'package:active/features/auth/presentation/pages/auth_screen.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_experience_page.dart';
-import 'package:active/features/companion/presentation/pages/companion_chat_page.dart';
+import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/voice/presentation/pages/voice_interaction_page.dart';
 import 'package:active/features/user_profile/presentation/pages/profile_page.dart';
 import 'package:active/features/home/presentation/pages/home_page.dart';
@@ -19,7 +19,7 @@ class AppRouter {
     Routes.home: (context) => const HomePage(),
     Routes.navigation: (context) => const NavigationPage(),
     Routes.arExperience: (context) => const ArExperiencePage(),
-    Routes.companion: (context) => const CompanionChatPage(),
+    Routes.companion: (context) => const MainCompanionChatPage(),
     Routes.voiceInteraction: (context) => const VoiceInteractionPage(),
     Routes.userProfile: (context) => const ProfilePage(),
     Routes.mainCompanion: (context) => const MainCompanionScreen(),
@@ -37,7 +37,7 @@ class AppRouter {
       case Routes.arExperience:
         return _buildPageRoute(const ArExperiencePage());
       case Routes.companion:
-        return _buildPageRoute(const CompanionChatPage());
+        return _buildPageRoute(const MainCompanionChatPage());
       case Routes.voiceInteraction:
         return _buildPageRoute(const VoiceInteractionPage());
       case Routes.userProfile:
