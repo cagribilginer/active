@@ -12,7 +12,8 @@ part of 'input_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
+  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
+);
 
 InputModel _$InputModelFromJson(Map<String, dynamic> json) {
   return _InputModel.fromJson(json);
@@ -29,8 +30,12 @@ mixin _$InputModel {
   /// BCP-47 language code of the input text. Defaults to English.
   String get language => throw _privateConstructorUsedError;
 
+  /// Serializes this InputModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-  @JsonKey(ignore: true)
+
+  /// Create a copy of InputModel
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
   $InputModelCopyWith<InputModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -38,8 +43,9 @@ mixin _$InputModel {
 /// @nodoc
 abstract class $InputModelCopyWith<$Res> {
   factory $InputModelCopyWith(
-          InputModel value, $Res Function(InputModel) then) =
-      _$InputModelCopyWithImpl<$Res, InputModel>;
+    InputModel value,
+    $Res Function(InputModel) then,
+  ) = _$InputModelCopyWithImpl<$Res, InputModel>;
   @useResult
   $Res call({String modality, String text, String language});
 }
@@ -54,6 +60,8 @@ class _$InputModelCopyWithImpl<$Res, $Val extends InputModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
+  /// Create a copy of InputModel
+  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -61,20 +69,23 @@ class _$InputModelCopyWithImpl<$Res, $Val extends InputModel>
     Object? text = null,
     Object? language = null,
   }) {
-    return _then(_value.copyWith(
-      modality: null == modality
-          ? _value.modality
-          : modality // ignore: cast_nullable_to_non_nullable
-              as String,
-      text: null == text
-          ? _value.text
-          : text // ignore: cast_nullable_to_non_nullable
-              as String,
-      language: null == language
-          ? _value.language
-          : language // ignore: cast_nullable_to_non_nullable
-              as String,
-    ) as $Val);
+    return _then(
+      _value.copyWith(
+            modality: null == modality
+                ? _value.modality
+                : modality // ignore: cast_nullable_to_non_nullable
+                      as String,
+            text: null == text
+                ? _value.text
+                : text // ignore: cast_nullable_to_non_nullable
+                      as String,
+            language: null == language
+                ? _value.language
+                : language // ignore: cast_nullable_to_non_nullable
+                      as String,
+          )
+          as $Val,
+    );
   }
 }
 
@@ -82,8 +93,9 @@ class _$InputModelCopyWithImpl<$Res, $Val extends InputModel>
 abstract class _$$InputModelImplCopyWith<$Res>
     implements $InputModelCopyWith<$Res> {
   factory _$$InputModelImplCopyWith(
-          _$InputModelImpl value, $Res Function(_$InputModelImpl) then) =
-      __$$InputModelImplCopyWithImpl<$Res>;
+    _$InputModelImpl value,
+    $Res Function(_$InputModelImpl) then,
+  ) = __$$InputModelImplCopyWithImpl<$Res>;
   @override
   @useResult
   $Res call({String modality, String text, String language});
@@ -94,9 +106,12 @@ class __$$InputModelImplCopyWithImpl<$Res>
     extends _$InputModelCopyWithImpl<$Res, _$InputModelImpl>
     implements _$$InputModelImplCopyWith<$Res> {
   __$$InputModelImplCopyWithImpl(
-      _$InputModelImpl _value, $Res Function(_$InputModelImpl) _then)
-      : super(_value, _then);
+    _$InputModelImpl _value,
+    $Res Function(_$InputModelImpl) _then,
+  ) : super(_value, _then);
 
+  /// Create a copy of InputModel
+  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -104,28 +119,33 @@ class __$$InputModelImplCopyWithImpl<$Res>
     Object? text = null,
     Object? language = null,
   }) {
-    return _then(_$InputModelImpl(
-      modality: null == modality
-          ? _value.modality
-          : modality // ignore: cast_nullable_to_non_nullable
-              as String,
-      text: null == text
-          ? _value.text
-          : text // ignore: cast_nullable_to_non_nullable
-              as String,
-      language: null == language
-          ? _value.language
-          : language // ignore: cast_nullable_to_non_nullable
-              as String,
-    ));
+    return _then(
+      _$InputModelImpl(
+        modality: null == modality
+            ? _value.modality
+            : modality // ignore: cast_nullable_to_non_nullable
+                  as String,
+        text: null == text
+            ? _value.text
+            : text // ignore: cast_nullable_to_non_nullable
+                  as String,
+        language: null == language
+            ? _value.language
+            : language // ignore: cast_nullable_to_non_nullable
+                  as String,
+      ),
+    );
   }
 }
 
 /// @nodoc
 @JsonSerializable()
 class _$InputModelImpl implements _InputModel {
-  const _$InputModelImpl(
-      {required this.modality, required this.text, this.language = 'en'});
+  const _$InputModelImpl({
+    required this.modality,
+    required this.text,
+    this.language = 'en',
+  });
 
   factory _$InputModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$InputModelImplFromJson(json);
@@ -160,11 +180,13 @@ class _$InputModelImpl implements _InputModel {
                 other.language == language));
   }
 
-  @JsonKey(ignore: true)
+  @JsonKey(includeFromJson: false, includeToJson: false)
   @override
   int get hashCode => Object.hash(runtimeType, modality, text, language);
 
-  @JsonKey(ignore: true)
+  /// Create a copy of InputModel
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
   @override
   @pragma('vm:prefer-inline')
   _$$InputModelImplCopyWith<_$InputModelImpl> get copyWith =>
@@ -172,35 +194,36 @@ class _$InputModelImpl implements _InputModel {
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$InputModelImplToJson(
-      this,
-    );
+    return _$$InputModelImplToJson(this);
   }
 }
 
 abstract class _InputModel implements InputModel {
-  const factory _InputModel(
-      {required final String modality,
-      required final String text,
-      final String language}) = _$InputModelImpl;
+  const factory _InputModel({
+    required final String modality,
+    required final String text,
+    final String language,
+  }) = _$InputModelImpl;
 
   factory _InputModel.fromJson(Map<String, dynamic> json) =
       _$InputModelImpl.fromJson;
 
-  @override
-
   /// Interaction modality: "voice" | "text" | "ar_tap" | "auto".
-  String get modality;
   @override
+  String get modality;
 
   /// Transcribed or typed text from the user.
-  String get text;
   @override
+  String get text;
 
   /// BCP-47 language code of the input text. Defaults to English.
-  String get language;
   @override
-  @JsonKey(ignore: true)
+  String get language;
+
+  /// Create a copy of InputModel
+  /// with the given fields replaced by the non-null parameter values.
+  @override
+  @JsonKey(includeFromJson: false, includeToJson: false)
   _$$InputModelImplCopyWith<_$InputModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

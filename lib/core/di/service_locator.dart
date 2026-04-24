@@ -1,8 +1,10 @@
 import 'package:active/core/config/app_env.dart';
+import 'package:active/core/session/session_service.dart';
 import 'package:active/features/companion/data/repositories/ai_agent_repository_impl.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
 import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
 import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
@@ -45,9 +47,10 @@ final getIt = GetIt.instance;
 /// Setup service locator with all defined repositories and services
 Future<void> setupServiceLocator() async {
   debugPrint('🔧 [DI] Setting up service locator...');
-  
+
   // Core Services
   _setupCoreServices();
+  await _setupSessionService();
   _setupDio();
 
   // Feature Repositories
@@ -78,11 +81,14 @@ Future<void> setupServiceLocator() async {
 void _setupCoreServices() {
   // Logger
   // getIt.registerSingleton<AppLogger>(AppLogger());
+}
 
-  // Shared preferences / local storage
-  // getIt.registerSingletonAsync<LocalStorageService>(
-  //   () async => await LocalStorageService().init(),
-  // );
+/// Register [SessionService] (stable `user_id` / `session_id` via
+/// SharedPreferences). Must run before any repository that depends on it.
+Future<void> _setupSessionService() async {
+  final prefs = await SharedPreferences.getInstance();
+  getIt.registerSingleton<SessionService>(SessionService(prefs));
+  debugPrint('✅ [DI] SessionService registered');
 }
 
 /// Register a shared [Dio] instance pre-configured with [BASE_URL].
@@ -110,6 +116,22 @@ void _setupDio() {
       ),
     );
 
+    // Inject X-API-Key header if a backend key is configured. Backend
+    // treats empty key as "dev mode, allow all", so omitting this when
+    // BACKEND_API_KEY is unset is safe.
+    final apiKey = resolveBackendApiKey();
+    if (apiKey.isNotEmpty) {
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            options.headers['X-API-Key'] = apiKey;
+            handler.next(options);
+          },
+        ),
+      );
+      debugPrint('✅ [DI] Dio X-API-Key interceptor attached');
+    }
+
     // Development logging interceptor — stripped in release builds.
     if (kDebugMode) {
       dio.interceptors.add(
@@ -133,7 +155,10 @@ void _setupDio() {
 /// this AFTER [_setupDio].
 void _setupAIAgentRepository() {
   getIt.registerLazySingleton<AIAgentRepository>(
-    () => AIAgentRepositoryImpl(dio: getIt<Dio>()),
+    () => AIAgentRepositoryImpl(
+      dio: getIt<Dio>(),
+      session: getIt<SessionService>(),
+    ),
   );
   debugPrint('✅ [DI] AIAgentRepository registered');
 }

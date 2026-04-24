@@ -62,7 +62,7 @@ TTS voice profile hint: neutral, measured pace, slightly lower energy. Think: co
 Output format:
 - reply_text: The full response with any formatting for display.
 - tts_text: The same content but stripped of all markdown, special characters, and formatted for natural spoken delivery. No abbreviations — write out numbers and units.
-- ar_overlays: If you mention nearby places the user hasn't asked about, include their place IDs and short labels so the mobile client can render them in AR."""
+- map_pins: If you mention nearby places the user hasn't asked about, include their place IDs and short labels so the mobile client can anchor them on the map."""
 
 COMPANION_BLOCK = """RESPONSE MODE: COMPANION
 
@@ -85,7 +85,7 @@ TTS voice profile hint: warmer, slightly faster pace, more expressive intonation
 Output format:
 - reply_text: The full response with any formatting for display.
 - tts_text: The same content but optimized for spoken delivery. Use natural pauses (commas, em dashes) instead of paragraph breaks. No markdown, no bullet points. Write out all numbers and abbreviations.
-- ar_overlays: Include place IDs for any specific locations you mention so the mobile client can render markers. More liberal than informational mode — if you mention three places, tag all three."""
+- map_pins: Include place IDs for any specific locations you mention so the mobile client can render map markers. More liberal than informational mode — if you mention three places, tag all three."""
 
 MONITOR_BLOCK = """RESPONSE MODE: MONITOR (PROACTIVE)
 
@@ -106,7 +106,7 @@ TTS voice profile hint: calm, low-key, slightly quieter. Think: a considerate fr
 Output format:
 - reply_text: The proactive message, or exactly "__no_message__" if nothing to say.
 - tts_text: Same as reply_text, TTS-optimised.
-- ar_overlays: Empty unless you reference a specific nearby place."""
+- map_pins: Empty unless you reference a specific nearby place."""
 
 
 # ── Assembly functions ────────────────────────────────────────────────────────

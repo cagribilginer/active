@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 
-class ArOverlay(BaseModel):
+class MapPin(BaseModel):
     place_id: str
     label: str
     latitude: float | None = None
@@ -15,6 +15,6 @@ class AgentResponse(BaseModel):
     mode: Literal["informational", "companion"]
     reply_text: str
     tts_text: str
-    ar_overlays: list[ArOverlay] = []
+    map_pins: list[MapPin] = []
     processing_time_ms: int
     timestamp: str

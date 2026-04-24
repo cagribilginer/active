@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.models.agent_response import AgentResponse, ArOverlay
+from app.models.agent_response import AgentResponse, MapPin
 from app.models.context_packet import ContextPacket
 
 PACKETS_DIR = Path(__file__).parent / "dummy_packets"
@@ -60,8 +60,8 @@ def test_agent_response_serialization() -> None:
         mode="informational",
         reply_text="The Hagia Sophia was built in **537 AD**.",
         tts_text="The Hagia Sophia was built in 537 AD.",
-        ar_overlays=[
-            ArOverlay(
+        map_pins=[
+            MapPin(
                 place_id="ChIJy5JKYE65yhQRbNhkMtBBv2M",
                 label="Hagia Sophia",
                 latitude=41.0086,
@@ -79,6 +79,6 @@ def test_agent_response_serialization() -> None:
     assert restored.mode == response.mode
     assert restored.reply_text == response.reply_text
     assert restored.tts_text == response.tts_text
-    assert len(restored.ar_overlays) == 1
-    assert restored.ar_overlays[0].place_id == "ChIJy5JKYE65yhQRbNhkMtBBv2M"
+    assert len(restored.map_pins) == 1
+    assert restored.map_pins[0].place_id == "ChIJy5JKYE65yhQRbNhkMtBBv2M"
     assert restored.processing_time_ms == 342

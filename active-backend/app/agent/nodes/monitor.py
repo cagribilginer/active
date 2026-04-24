@@ -1,6 +1,6 @@
 from app.agent.graph import ActiveState
 from app.agent.prompts import build_context_dict, build_conversation_history, build_system_prompt
-from app.agent.runner import _build_user_message, clean_for_tts, extract_ar_overlays
+from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins
 from app.utils import logging as log
 
 _MONITOR_TOOLS = {"evaluate_context_rules", "get_user_profile"}
@@ -37,13 +37,13 @@ async def monitor_node(state: ActiveState) -> dict:
     )
 
     tts_text = clean_for_tts(reply_text)
-    ar_overlays = extract_ar_overlays(reply_text, tool_results)
+    map_pins = extract_map_pins(reply_text, tool_results)
 
     log.AGENT.info(f"[MONITOR] Completed — reply={reply_text[:60]!r}")
     return {
         "reply_text": reply_text,
         "tts_text": tts_text,
-        "ar_overlays": ar_overlays,
+        "map_pins": map_pins,
         "tool_results": tool_results,
         "system_prompt": system_prompt,
     }

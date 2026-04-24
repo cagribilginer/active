@@ -197,6 +197,19 @@ String _normalizeBaseUrl(String raw) {
   return url.replaceAll(RegExp(r'/+$'), '');
 }
 
+/// Backend `X-API-Key` shared secret for `/v1/process`.
+///
+/// Read from `.env` `BACKEND_API_KEY` or
+/// `--dart-define=BACKEND_API_KEY=...`. Returns empty string when unset —
+/// the backend treats an empty configured key as "dev mode, allow all",
+/// so omitting this is safe during local development.
+String resolveBackendApiKey() {
+  final fromDot = _dot('BACKEND_API_KEY');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('BACKEND_API_KEY');
+  return fromDefine;
+}
+
 /// Stadia Maps API key used by the AR mini-map raster tile layer.
 /// Read from `.env` `STADIA_MAPS_API_KEY` or
 /// `--dart-define=STADIA_MAPS_API_KEY=...`.

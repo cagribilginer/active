@@ -3,7 +3,7 @@ from typing import Any
 from langgraph.graph import END, StateGraph
 from typing_extensions import TypedDict
 
-from app.models.agent_response import ArOverlay
+from app.models.agent_response import MapPin
 from app.models.context_packet import ContextPacket
 
 
@@ -24,7 +24,7 @@ class ActiveState(TypedDict):
     tool_results: list[dict]
     reply_text: str
     tts_text: str
-    ar_overlays: list[ArOverlay]
+    map_pins: list[MapPin]
 
 
 # ── Node stubs (replaced in nodes/ sub-package) ───────────────────────────────

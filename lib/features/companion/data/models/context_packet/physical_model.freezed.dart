@@ -12,7 +12,8 @@ part of 'physical_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
+  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
+);
 
 PhysicalModel _$PhysicalModelFromJson(Map<String, dynamic> json) {
   return _PhysicalModel.fromJson(json);
@@ -37,8 +38,12 @@ mixin _$PhysicalModel {
   @JsonKey(name: 'battery_level')
   double get batteryLevel => throw _privateConstructorUsedError;
 
+  /// Serializes this PhysicalModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-  @JsonKey(ignore: true)
+
+  /// Create a copy of PhysicalModel
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
   $PhysicalModelCopyWith<PhysicalModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -46,14 +51,16 @@ mixin _$PhysicalModel {
 /// @nodoc
 abstract class $PhysicalModelCopyWith<$Res> {
   factory $PhysicalModelCopyWith(
-          PhysicalModel value, $Res Function(PhysicalModel) then) =
-      _$PhysicalModelCopyWithImpl<$Res, PhysicalModel>;
+    PhysicalModel value,
+    $Res Function(PhysicalModel) then,
+  ) = _$PhysicalModelCopyWithImpl<$Res, PhysicalModel>;
   @useResult
-  $Res call(
-      {@JsonKey(name: 'step_count') int stepCount,
-      @JsonKey(name: 'time_of_day') String timeOfDay,
-      WeatherModel weather,
-      @JsonKey(name: 'battery_level') double batteryLevel});
+  $Res call({
+    @JsonKey(name: 'step_count') int stepCount,
+    @JsonKey(name: 'time_of_day') String timeOfDay,
+    WeatherModel weather,
+    @JsonKey(name: 'battery_level') double batteryLevel,
+  });
 
   $WeatherModelCopyWith<$Res> get weather;
 }
@@ -68,6 +75,8 @@ class _$PhysicalModelCopyWithImpl<$Res, $Val extends PhysicalModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
+  /// Create a copy of PhysicalModel
+  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -76,26 +85,31 @@ class _$PhysicalModelCopyWithImpl<$Res, $Val extends PhysicalModel>
     Object? weather = null,
     Object? batteryLevel = null,
   }) {
-    return _then(_value.copyWith(
-      stepCount: null == stepCount
-          ? _value.stepCount
-          : stepCount // ignore: cast_nullable_to_non_nullable
-              as int,
-      timeOfDay: null == timeOfDay
-          ? _value.timeOfDay
-          : timeOfDay // ignore: cast_nullable_to_non_nullable
-              as String,
-      weather: null == weather
-          ? _value.weather
-          : weather // ignore: cast_nullable_to_non_nullable
-              as WeatherModel,
-      batteryLevel: null == batteryLevel
-          ? _value.batteryLevel
-          : batteryLevel // ignore: cast_nullable_to_non_nullable
-              as double,
-    ) as $Val);
+    return _then(
+      _value.copyWith(
+            stepCount: null == stepCount
+                ? _value.stepCount
+                : stepCount // ignore: cast_nullable_to_non_nullable
+                      as int,
+            timeOfDay: null == timeOfDay
+                ? _value.timeOfDay
+                : timeOfDay // ignore: cast_nullable_to_non_nullable
+                      as String,
+            weather: null == weather
+                ? _value.weather
+                : weather // ignore: cast_nullable_to_non_nullable
+                      as WeatherModel,
+            batteryLevel: null == batteryLevel
+                ? _value.batteryLevel
+                : batteryLevel // ignore: cast_nullable_to_non_nullable
+                      as double,
+          )
+          as $Val,
+    );
   }
 
+  /// Create a copy of PhysicalModel
+  /// with the given fields replaced by the non-null parameter values.
   @override
   @pragma('vm:prefer-inline')
   $WeatherModelCopyWith<$Res> get weather {
@@ -109,15 +123,17 @@ class _$PhysicalModelCopyWithImpl<$Res, $Val extends PhysicalModel>
 abstract class _$$PhysicalModelImplCopyWith<$Res>
     implements $PhysicalModelCopyWith<$Res> {
   factory _$$PhysicalModelImplCopyWith(
-          _$PhysicalModelImpl value, $Res Function(_$PhysicalModelImpl) then) =
-      __$$PhysicalModelImplCopyWithImpl<$Res>;
+    _$PhysicalModelImpl value,
+    $Res Function(_$PhysicalModelImpl) then,
+  ) = __$$PhysicalModelImplCopyWithImpl<$Res>;
   @override
   @useResult
-  $Res call(
-      {@JsonKey(name: 'step_count') int stepCount,
-      @JsonKey(name: 'time_of_day') String timeOfDay,
-      WeatherModel weather,
-      @JsonKey(name: 'battery_level') double batteryLevel});
+  $Res call({
+    @JsonKey(name: 'step_count') int stepCount,
+    @JsonKey(name: 'time_of_day') String timeOfDay,
+    WeatherModel weather,
+    @JsonKey(name: 'battery_level') double batteryLevel,
+  });
 
   @override
   $WeatherModelCopyWith<$Res> get weather;
@@ -128,9 +144,12 @@ class __$$PhysicalModelImplCopyWithImpl<$Res>
     extends _$PhysicalModelCopyWithImpl<$Res, _$PhysicalModelImpl>
     implements _$$PhysicalModelImplCopyWith<$Res> {
   __$$PhysicalModelImplCopyWithImpl(
-      _$PhysicalModelImpl _value, $Res Function(_$PhysicalModelImpl) _then)
-      : super(_value, _then);
+    _$PhysicalModelImpl _value,
+    $Res Function(_$PhysicalModelImpl) _then,
+  ) : super(_value, _then);
 
+  /// Create a copy of PhysicalModel
+  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -139,24 +158,26 @@ class __$$PhysicalModelImplCopyWithImpl<$Res>
     Object? weather = null,
     Object? batteryLevel = null,
   }) {
-    return _then(_$PhysicalModelImpl(
-      stepCount: null == stepCount
-          ? _value.stepCount
-          : stepCount // ignore: cast_nullable_to_non_nullable
-              as int,
-      timeOfDay: null == timeOfDay
-          ? _value.timeOfDay
-          : timeOfDay // ignore: cast_nullable_to_non_nullable
-              as String,
-      weather: null == weather
-          ? _value.weather
-          : weather // ignore: cast_nullable_to_non_nullable
-              as WeatherModel,
-      batteryLevel: null == batteryLevel
-          ? _value.batteryLevel
-          : batteryLevel // ignore: cast_nullable_to_non_nullable
-              as double,
-    ));
+    return _then(
+      _$PhysicalModelImpl(
+        stepCount: null == stepCount
+            ? _value.stepCount
+            : stepCount // ignore: cast_nullable_to_non_nullable
+                  as int,
+        timeOfDay: null == timeOfDay
+            ? _value.timeOfDay
+            : timeOfDay // ignore: cast_nullable_to_non_nullable
+                  as String,
+        weather: null == weather
+            ? _value.weather
+            : weather // ignore: cast_nullable_to_non_nullable
+                  as WeatherModel,
+        batteryLevel: null == batteryLevel
+            ? _value.batteryLevel
+            : batteryLevel // ignore: cast_nullable_to_non_nullable
+                  as double,
+      ),
+    );
   }
 }
 
@@ -164,11 +185,12 @@ class __$$PhysicalModelImplCopyWithImpl<$Res>
 
 @JsonSerializable(explicitToJson: true)
 class _$PhysicalModelImpl implements _PhysicalModel {
-  const _$PhysicalModelImpl(
-      {@JsonKey(name: 'step_count') this.stepCount = 0,
-      @JsonKey(name: 'time_of_day') required this.timeOfDay,
-      required this.weather,
-      @JsonKey(name: 'battery_level') required this.batteryLevel});
+  const _$PhysicalModelImpl({
+    @JsonKey(name: 'step_count') this.stepCount = 0,
+    @JsonKey(name: 'time_of_day') required this.timeOfDay,
+    required this.weather,
+    @JsonKey(name: 'battery_level') required this.batteryLevel,
+  });
 
   factory _$PhysicalModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$PhysicalModelImplFromJson(json);
@@ -213,12 +235,14 @@ class _$PhysicalModelImpl implements _PhysicalModel {
                 other.batteryLevel == batteryLevel));
   }
 
-  @JsonKey(ignore: true)
+  @JsonKey(includeFromJson: false, includeToJson: false)
   @override
   int get hashCode =>
       Object.hash(runtimeType, stepCount, timeOfDay, weather, batteryLevel);
 
-  @JsonKey(ignore: true)
+  /// Create a copy of PhysicalModel
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
   @override
   @pragma('vm:prefer-inline')
   _$$PhysicalModelImplCopyWith<_$PhysicalModelImpl> get copyWith =>
@@ -226,46 +250,46 @@ class _$PhysicalModelImpl implements _PhysicalModel {
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$PhysicalModelImplToJson(
-      this,
-    );
+    return _$$PhysicalModelImplToJson(this);
   }
 }
 
 abstract class _PhysicalModel implements PhysicalModel {
-  const factory _PhysicalModel(
-          {@JsonKey(name: 'step_count') final int stepCount,
-          @JsonKey(name: 'time_of_day') required final String timeOfDay,
-          required final WeatherModel weather,
-          @JsonKey(name: 'battery_level') required final double batteryLevel}) =
-      _$PhysicalModelImpl;
+  const factory _PhysicalModel({
+    @JsonKey(name: 'step_count') final int stepCount,
+    @JsonKey(name: 'time_of_day') required final String timeOfDay,
+    required final WeatherModel weather,
+    @JsonKey(name: 'battery_level') required final double batteryLevel,
+  }) = _$PhysicalModelImpl;
 
   factory _PhysicalModel.fromJson(Map<String, dynamic> json) =
       _$PhysicalModelImpl.fromJson;
 
-  @override
-
   /// Pedometer step count since last reset.
   /// CRITICAL: defaults to 0 to bypass backend validation when
   /// pedometer data is unavailable.
+  @override
   @JsonKey(name: 'step_count')
   int get stepCount;
-  @override
 
   /// Local time of day in HH:MM format (24-hour clock).
+  @override
   @JsonKey(name: 'time_of_day')
   String get timeOfDay;
-  @override
 
   /// Current weather at the user's location.
-  WeatherModel get weather;
   @override
+  WeatherModel get weather;
 
   /// Device battery level as a fraction 0.0 (empty) to 1.0 (full).
+  @override
   @JsonKey(name: 'battery_level')
   double get batteryLevel;
+
+  /// Create a copy of PhysicalModel
+  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(ignore: true)
+  @JsonKey(includeFromJson: false, includeToJson: false)
   _$$PhysicalModelImplCopyWith<_$PhysicalModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

@@ -2,24 +2,27 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
+import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/navigation/data/models/poi_data_model.dart';
+import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/navigation/presentation/mixins/map_routing_mixin.dart';
 
 /// Navigation Page - Google Map with POI markers and in-app routing.
-class NavigationPage extends StatefulWidget {
+class NavigationPage extends ConsumerStatefulWidget {
   const NavigationPage({super.key});
 
   @override
-  State<NavigationPage> createState() => _NavigationPageState();
+  ConsumerState<NavigationPage> createState() => _NavigationPageState();
 }
 
-class _NavigationPageState extends State<NavigationPage>
+class _NavigationPageState extends ConsumerState<NavigationPage>
     with MapRoutingMixin<NavigationPage> {
   final Completer<GoogleMapController> _mapController = Completer();
   final ScrollController _poiListController = ScrollController();
@@ -50,6 +53,29 @@ class _NavigationPageState extends State<NavigationPage>
 
   @override
   List<PoiModel> get pois => _mockPois;
+
+  // ── Backend map pins → Google Maps markers ────────────────────────────────
+
+  /// Builds [Marker]s for pins produced by the backend `/v1/process` agent.
+  /// Pins without coordinates are silently skipped.
+  Set<Marker> _buildBackendPinMarkers(List<MapPinEntity> pins) {
+    final markers = <Marker>{};
+    for (final pin in pins) {
+      final latLng = pin.toLatLng;
+      if (latLng == null) continue;
+      markers.add(
+        Marker(
+          markerId: MarkerId('backend_${pin.placeId}'),
+          position: latLng,
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueAzure,
+          ),
+          infoWindow: InfoWindow(title: pin.label),
+        ),
+      );
+    }
+    return markers;
+  }
 
   // ── Override selectPoi to also scroll the POI list card into view ──────────
 
@@ -367,7 +393,10 @@ class _NavigationPageState extends State<NavigationPage>
             target: _userLocation ?? _initialPosition,
             zoom: _defaultZoom,
           ),
-          markers: buildMarkers((i) => () => selectPoi(i), _userLocation),
+          markers: {
+            ...buildMarkers((i) => () => selectPoi(i), _userLocation),
+            ..._buildBackendPinMarkers(ref.watch(mapPinsProvider)),
+          },
           polylines: buildPolylines(),
           circles: buildUserCircles(_userLocation),
           myLocationEnabled: _userLocation != null,

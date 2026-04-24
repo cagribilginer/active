@@ -1,8 +1,12 @@
 import 'dart:convert';
 
 import 'package:active/features/companion/data/models/context_packet/context_packet.dart';
+import 'package:active/features/companion/data/models/process_response/process_response.dart';
+import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
+import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/core/session/session_service.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
@@ -12,14 +16,15 @@ import 'package:uuid/uuid.dart';
 // ---------------------------------------------------------------------------
 
 class AIAgentRepositoryImpl implements AIAgentRepository {
-  AIAgentRepositoryImpl({required Dio dio}) : _dio = dio;
+  AIAgentRepositoryImpl({
+    required Dio dio,
+    required SessionService session,
+  })  : _dio = dio,
+        _session = session;
 
   final Dio _dio;
+  final SessionService _session;
   final _uuid = const Uuid();
-
-  // TODO: Replace with real user / session IDs once auth is wired up.
-  static const _kTempUserId = 'temp-user-001';
-  static const _kTempSessionId = 'temp-session-001';
 
   // Fallback used when the caller does not supply a live WeatherModel
   // (e.g. Open-Meteo returned an error).  Zero values are intentional
@@ -35,23 +40,24 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   // ---------------------------------------------------------------------------
 
   @override
-  Future<void> processInteraction({
+  Future<CompanionResponseEntity> processInteraction({
     required String text,
     required String modality,
     required LocationModel location,
     required DeviceStatusData status,
     WeatherModel? weather,
   }) async {
+    final startedAt = DateTime.now();
+
     final packet = ContextPacketModel(
-      userId: _kTempUserId,
-      sessionId: _kTempSessionId,
+      userId: await _session.userId(),
+      sessionId: await _session.sessionId(),
       requestId: _uuid.v4(),
-      timestamp: DateTime.now().toUtc().toIso8601String(),
+      timestamp: startedAt.toUtc().toIso8601String(),
 
       input: InputModel(
         modality: modality,
         text: text,
-        // language defaults to 'en' via @Default('en') on InputModel
       ),
 
       location: location,
@@ -59,9 +65,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       physical: PhysicalModel(
         timeOfDay: status.timeOfDay,
         batteryLevel: status.batteryLevel,
-        // Use live weather if provided; fall back to safe sentinel values.
         weather: weather ?? _fallbackWeather,
-        // stepCount: 0 — handled by @Default(0) on PhysicalModel.
       ),
 
       // MOCK: empty history — real history will come from a conversation store.
@@ -77,9 +81,6 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
 
     final payload = packet.toJson();
 
-    // ── Log the full outgoing contract ───────────────────────────────────────
-    // Pretty-printed before the network call so we always see what was sent,
-    // even if the request itself never completes (timeout, kill, etc.).
     final prettyJson = const JsonEncoder.withIndent('  ').convert(payload);
     debugPrint('');
     debugPrint('════════════════════════════════════════════════');
@@ -90,14 +91,26 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     debugPrint('');
 
     try {
-      // TODO: Verify with the backend team if this endpoint should be
-      //       /api/interact instead of /v1/process.
       final response = await _dio.post<Map<String, dynamic>>(
         '/v1/process',
-        data: payload,        // serialised Map<String, dynamic> — Dio encodes to JSON
+        data: payload,
       );
 
-      debugPrint('[AIAgent] ✅ ${response.statusCode}: ${response.data}');
+      final data = response.data;
+      if (data == null) {
+        throw AIAgentException(
+          message: 'Backend returned empty body.',
+          statusCode: response.statusCode,
+        );
+      }
+
+      final parsed = ProcessResponseModel.fromJson(data);
+      debugPrint(
+        '[AIAgent] ✅ ${response.statusCode} mode=${parsed.mode} '
+        'pins=${parsed.mapPins.length} time=${parsed.processingTimeMs}ms',
+      );
+
+      return _toEntity(parsed, startedAt);
     } on DioException catch (e, st) {
       final msg = _friendlyDioError(e);
       debugPrint('[AIAgent] ❌ $msg\n$st');
@@ -112,10 +125,31 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   // Private helpers
   // ---------------------------------------------------------------------------
 
+  CompanionResponseEntity _toEntity(
+    ProcessResponseModel model,
+    DateTime startedAt,
+  ) {
+    return CompanionResponseEntity(
+      id: model.requestId,
+      messageText: model.replyText,
+      ttsText: model.ttsText,
+      mode: model.mode,
+      mapPins: model.mapPins
+          .map(
+            (p) => MapPinEntity(
+              placeId: p.placeId,
+              label: p.label,
+              latitude: p.latitude,
+              longitude: p.longitude,
+            ),
+          )
+          .toList(growable: false),
+      responseTime: Duration(milliseconds: model.processingTimeMs),
+      timestamp: DateTime.tryParse(model.timestamp) ?? DateTime.now().toUtc(),
+    );
+  }
+
   /// Converts a raw [DioException] into a human-readable message.
-  ///
-  /// Each case maps to a distinct failure mode so the presentation layer can
-  /// display an actionable error without parsing raw Dio internals.
   String _friendlyDioError(DioException e) {
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
@@ -139,9 +173,6 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
 // ---------------------------------------------------------------------------
 
 /// Thrown by [AIAgentRepositoryImpl] when the backend call fails.
-///
-/// Carries an optional [statusCode] so the UI can distinguish between
-/// client errors (4xx), server errors (5xx), and network failures (null).
 class AIAgentException implements Exception {
   const AIAgentException({required this.message, this.statusCode});
 

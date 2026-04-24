@@ -108,13 +108,13 @@ async def process_request(
             "tool_results": [],
             "reply_text": "",
             "tts_text": "",
-            "ar_overlays": [],
+            "map_pins": [],
         })
 
         mode = final_state["mode"]
         reply_text = final_state["reply_text"]
         tts_text = final_state["tts_text"]
-        ar_overlays = final_state["ar_overlays"]
+        map_pins = final_state["map_pins"]
         tool_results = final_state["tool_results"]
 
         # ── Assemble response ─────────────────────────────────────────────────
@@ -125,7 +125,7 @@ async def process_request(
             mode=mode,  # type: ignore[arg-type]
             reply_text=reply_text,
             tts_text=tts_text,
-            ar_overlays=ar_overlays,
+            map_pins=map_pins,
             processing_time_ms=processing_time_ms,
             timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         )

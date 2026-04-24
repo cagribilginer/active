@@ -61,7 +61,7 @@ async def test_supervisor_routes_ar_tap_to_informational() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
         "context_rules_output": {},
     })
     assert state["mode"] == "informational"
@@ -81,7 +81,7 @@ async def test_supervisor_routes_voice_recommendation_to_companion() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
         "context_rules_output": {},
     })
     assert state["mode"] == "companion"
@@ -101,7 +101,7 @@ async def test_supervisor_routes_auto_to_monitor() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
         "context_rules_output": {},
     })
     assert state["mode"] == "monitor"
@@ -125,7 +125,7 @@ async def test_supervisor_defaults_to_companion_on_invalid_json() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
         "context_rules_output": {},
     })
     assert state["mode"] == "companion"
@@ -148,7 +148,7 @@ def _full_state(modality: str, text: str = "", place_id: str = "") -> dict:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
         "context_rules_output": {},
     }
 
@@ -178,7 +178,7 @@ async def test_info_node_blocks_disallowed_tools() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
     }
     result = await info_node(state)  # type: ignore[arg-type]
 
@@ -216,7 +216,7 @@ async def test_companion_node_injects_memory_into_system_prompt() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
     }
     result = await companion_node(state)  # type: ignore[arg-type]
 
@@ -252,7 +252,7 @@ async def test_monitor_node_blocks_search_tool() -> None:
         "tool_results": [],
         "reply_text": "",
         "tts_text": "",
-        "ar_overlays": [],
+        "map_pins": [],
     }
     result = await monitor_node(state)  # type: ignore[arg-type]
 

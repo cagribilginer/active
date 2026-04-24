@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from app.models.agent_response import AgentResponse, ArOverlay
+from app.models.agent_response import AgentResponse, MapPin
 from app.models.context_packet import ContextPacket
 from app.services.bedrock_client import BedrockClient
 from app.tools.base import Tool
@@ -38,7 +38,7 @@ class AgentRunner:
         history = build_conversation_history(packet)
         user_message = _build_user_message(packet)
 
-        # Track tool results during this request for AR overlay extraction
+        # Track tool results during this request for map-pin extraction
         tool_results: list[dict] = []
 
         async def tool_executor(tool_name: str, args: dict) -> dict:
@@ -62,14 +62,14 @@ class AgentRunner:
         )
 
         tts_text = clean_for_tts(reply_text)
-        ar_overlays = extract_ar_overlays(reply_text, tool_results)
+        map_pins = extract_map_pins(reply_text, tool_results)
 
         agent_response = AgentResponse(
             request_id=packet.request_id,
             mode=mode,  # type: ignore[arg-type]
             reply_text=reply_text,
             tts_text=tts_text,
-            ar_overlays=ar_overlays,
+            map_pins=map_pins,
             processing_time_ms=0,  # caller fills this in
             timestamp=datetime.now(timezone.utc).isoformat(),
         )
@@ -129,19 +129,19 @@ def clean_for_tts(text: str) -> str:
     return text
 
 
-# ── AR overlay extractor ──────────────────────────────────────────────────────
+# ── Map pin extractor ─────────────────────────────────────────────────────────
 
-def extract_ar_overlays(response_text: str, tool_results: list[dict]) -> list[ArOverlay]:
-    """Build AR overlays from any Places tool results fetched during this request."""
-    overlays: list[ArOverlay] = []
+def extract_map_pins(response_text: str, tool_results: list[dict]) -> list[MapPin]:
+    """Build map pins from any Places tool results fetched during this request."""
+    pins: list[MapPin] = []
     seen_ids: set[str] = set()
 
     def _add(place_id: str, name: str | None, latitude: float | None, longitude: float | None) -> None:
         if not place_id or place_id in seen_ids:
             return
         seen_ids.add(place_id)
-        overlays.append(
-            ArOverlay(
+        pins.append(
+            MapPin(
                 place_id=place_id,
                 label=name or place_id,
                 latitude=latitude,
@@ -164,10 +164,9 @@ def extract_ar_overlays(response_text: str, tool_results: list[dict]) -> list[Ar
                 result.get("longitude"),
             )
         elif tool_name == "search_nearby_places":
-            # Only include results the agent likely referenced: agents are told to
-            # drill into top 1-3 via get_place_details, which we already capture
-            # above. Still, surface the raw shortlist so the mobile client can
-            # render markers for everything the agent considered.
+            # Surface the raw shortlist so the mobile client can render markers
+            # for everything the agent considered. Agents drill into top 1-3
+            # via get_place_details, already captured above.
             for hit in result.get("results", []):
                 _add(
                     hit.get("place_id", ""),
@@ -176,4 +175,4 @@ def extract_ar_overlays(response_text: str, tool_results: list[dict]) -> list[Ar
                     hit.get("longitude"),
                 )
 
-    return overlays
+    return pins

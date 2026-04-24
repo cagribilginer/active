@@ -16,7 +16,11 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
-import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
+import 'package:active/features/main_companion/domain/models/chat_message.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
+import 'package:active/features/voice/data/services/tts_service.dart';
+import 'package:uuid/uuid.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
@@ -290,20 +294,63 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   /// [modality] is `'voice'` when called from the STT auto-send timer and
   /// `'text'` (default) when called from the keyboard send button.
   ///
-  /// The AI-agent context-packet dispatch is launched fire-and-forget so it
-  /// never delays or blocks the Gemini companion chat stream.
+  /// Flow:
+  /// 1. Append the user message to [chatMessagesProvider] and a streaming
+  ///    placeholder for the assistant reply.
+  /// 2. Dispatch the ContextPacket to `/v1/process` and await the parsed
+  ///    [CompanionResponseEntity].
+  /// 3. Replace the placeholder with `reply_text`, speak `tts_text` via
+  ///    [TtsService] (unless muted), and push `map_pins` to
+  ///    [mapPinsProvider] for the map layer.
   Future<void> _handleSend(String text, {String modality = 'text'}) async {
-    if (text.trim().isEmpty) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
 
     FocusManager.instance.primaryFocus?.unfocus();
     _inputController.clear();
 
-    // Dispatch the ContextPacket to the FastAPI backend in parallel.
-    // Errors inside _dispatchToAIAgent are caught and logged — they must
-    // never crash or stall the companion chat.
-    unawaited(_dispatchToAIAgent(text.trim(), modality));
+    unawaited(GetIt.instance<TtsService>().stop());
 
-    await MainCompanionMessageController.sendMessage(ref: ref, text: text);
+    const uuid = Uuid();
+    final userMsg = ChatMessage(
+      id: uuid.v4(),
+      role: ChatRole.user,
+      text: trimmed,
+      isStreaming: false,
+      timestamp: DateTime.now(),
+    );
+    ref.read(chatMessagesProvider.notifier).state = [
+      ...ref.read(chatMessagesProvider),
+      userMsg,
+    ];
+
+    final placeholderId = uuid.v4();
+    final placeholder = ChatMessage(
+      id: placeholderId,
+      role: ChatRole.assistant,
+      text: '',
+      isStreaming: true,
+      timestamp: DateTime.now(),
+    );
+    ref.read(chatMessagesProvider.notifier).state = [
+      ...ref.read(chatMessagesProvider),
+      placeholder,
+    ];
+
+    await _dispatchToAIAgent(trimmed, modality, placeholderId: placeholderId);
+  }
+
+  void _replacePlaceholder(
+    String placeholderId, {
+    required String text,
+    required bool isStreaming,
+  }) {
+    final current = ref.read(chatMessagesProvider);
+    final idx = current.indexWhere((m) => m.id == placeholderId);
+    if (idx < 0) return;
+    final updated = List<ChatMessage>.from(current);
+    updated[idx] = updated[idx].copyWith(text: text, isStreaming: isStreaming);
+    ref.read(chatMessagesProvider.notifier).state = updated;
   }
 
   // ── [TEMP] Mock-backend TTS test ─────────────────────────────────────────
@@ -379,22 +426,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   // ── end [TEMP] ────────────────────────────────────────────────────────────
 
-  /// Fetches live sensor + weather data and posts a [ContextPacketModel] to
-  /// the AI-agent backend via [AIAgentRepository].
+  /// Fetches live sensor + weather data, POSTs a [ContextPacketModel] to
+  /// `/v1/process`, then routes the response to chat, TTS, and map layers.
   ///
-  /// Intentionally fire-and-forget: the companion chat must keep working even
-  /// if the backend is down, slow, or returns an error.
-  ///
-  /// ## Data-fetch strategy
-  /// 1. Location + device status are fetched concurrently (both are required).
-  /// 2. Weather is fetched after location succeeds (needs real lat/lon).
-  ///    If the Open-Meteo call fails, [processInteraction] receives `null`
-  ///    and the repository substitutes its own safe placeholder — the packet
-  ///    is **always** sent regardless of weather-fetch outcome.
-  Future<void> _dispatchToAIAgent(String text, String modality) async {
+  /// The streaming assistant placeholder in [chatMessagesProvider] (created
+  /// by [_handleSend]) is updated in-place so the user sees a single bubble
+  /// that finalises when the backend returns.
+  Future<void> _dispatchToAIAgent(
+    String text,
+    String modality, {
+    required String placeholderId,
+  }) async {
     debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
     try {
-      // Step 1 — Refresh location + device status concurrently.
       await Future.wait([
         ref.read(locationNotifierProvider.notifier).fetch(),
         ref.read(deviceStatusNotifierProvider.notifier).fetch(),
@@ -404,16 +448,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
 
       if (location == null) {
-        debugPrint('[AIAgent] ⚠ Location unavailable — context packet skipped.');
+        _replacePlaceholder(
+          placeholderId,
+          text: 'Location unavailable — cannot reach the AI backend.',
+          isStreaming: false,
+        );
         return;
       }
       if (status == null) {
-        debugPrint('[AIAgent] ⚠ Device status unavailable — context packet skipped.');
+        _replacePlaceholder(
+          placeholderId,
+          text: 'Device status unavailable — cannot reach the AI backend.',
+          isStreaming: false,
+        );
         return;
       }
 
-      // Step 2 — Fetch live weather using the real GPS coordinates.
-      // Returns null on any failure; the repository will use its fallback.
       final weather = await ref
           .read(weatherNotifierProvider.notifier)
           .fetchWeather(location.latitude, location.longitude);
@@ -422,20 +472,39 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
       }
 
-      // Step 3 — Assemble and POST the ContextPacket.
-      await GetIt.instance<AIAgentRepository>().processInteraction(
+      final response = await GetIt.instance<AIAgentRepository>().processInteraction(
         text:     text,
         modality: modality,
         location: location,
         status:   status,
-        weather:  weather, // null → repository substitutes safe placeholder
+        weather:  weather,
       );
 
-      // Confirms the call returned without freezing.
-      debugPrint('[AIAgent] ✅ processInteraction completed — packet delivered.');
+      _replacePlaceholder(
+        placeholderId,
+        text: response.messageText,
+        isStreaming: false,
+      );
+
+      if (response.mapPins.isNotEmpty) {
+        ref.read(mapPinsProvider.notifier).state = response.mapPins;
+      }
+
+      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
+        unawaited(GetIt.instance<TtsService>().speak(response.ttsText));
+      }
+
+      debugPrint(
+        '[AIAgent] ✅ reply=${response.messageText.length}ch '
+        'pins=${response.mapPins.length} mode=${response.mode}',
+      );
     } catch (e) {
-      // Non-fatal: log and continue.  The companion chat is unaffected.
       debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
+      _replacePlaceholder(
+        placeholderId,
+        text: 'Sorry, the AI backend is unreachable right now. Please try again.',
+        isStreaming: false,
+      );
     }
   }
 

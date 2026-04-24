@@ -1,5 +1,6 @@
 import 'package:active/features/companion/data/models/context_packet/location_model.dart';
 import 'package:active/features/companion/data/models/context_packet/weather_model.dart';
+import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
 
 /// Contract for sending a fully-assembled [ContextPacketModel] to the
@@ -24,8 +25,11 @@ abstract class AIAgentRepository {
   ///   implementation substitutes a safe placeholder so the packet is always
   ///   sent regardless of weather-fetch outcome.
   ///
+  /// Returns the parsed [CompanionResponseEntity] carrying `reply_text`,
+  /// `tts_text`, `mode`, and `map_pins` from the backend.
+  ///
   /// Throws [AIAgentException] on any network or server error.
-  Future<void> processInteraction({
+  Future<CompanionResponseEntity> processInteraction({
     required String text,
     required String modality,
     required LocationModel location,

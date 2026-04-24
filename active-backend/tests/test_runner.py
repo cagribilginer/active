@@ -1,13 +1,13 @@
 """
 Tests for AgentRunner helpers.
 
-clean_for_tts and extract_ar_overlays are pure functions — no mocks needed.
+clean_for_tts and extract_map_pins are pure functions — no mocks needed.
 AgentRunner.run() integration is covered in test_routes.py (Prompt 12).
 """
 import pytest
 
-from app.agent.runner import clean_for_tts, extract_ar_overlays
-from app.models.agent_response import ArOverlay
+from app.agent.runner import clean_for_tts, extract_map_pins
+from app.models.agent_response import MapPin
 
 
 # ── clean_for_tts — markdown stripping ───────────────────────────────────────
@@ -127,9 +127,9 @@ def test_clean_for_tts_expands_approx() -> None:
     assert "approximately" in result
 
 
-# ── extract_ar_overlays ───────────────────────────────────────────────────────
+# ── extract_map_pins ──────────────────────────────────────────────────────────
 
-def test_extract_ar_overlays_creates_overlay_from_place_tool_result() -> None:
+def test_extract_map_pins_creates_pin_from_place_tool_result() -> None:
     tool_results = [
         {
             "tool": "get_place_details",
@@ -141,30 +141,30 @@ def test_extract_ar_overlays_creates_overlay_from_place_tool_result() -> None:
             },
         }
     ]
-    overlays = extract_ar_overlays("", tool_results)
+    pins = extract_map_pins("", tool_results)
 
-    assert len(overlays) == 1
-    assert overlays[0].place_id == "ChIJy5JKYE65yhQRbNhkMtBBv2M"
-    assert overlays[0].label == "Hagia Sophia"
-    assert overlays[0].latitude == 41.0086
-    assert overlays[0].longitude == 28.9802
-
-
-def test_extract_ar_overlays_empty_when_no_tools_called() -> None:
-    overlays = extract_ar_overlays("Some response text with no tool calls.", [])
-    assert overlays == []
+    assert len(pins) == 1
+    assert pins[0].place_id == "ChIJy5JKYE65yhQRbNhkMtBBv2M"
+    assert pins[0].label == "Hagia Sophia"
+    assert pins[0].latitude == 41.0086
+    assert pins[0].longitude == 28.9802
 
 
-def test_extract_ar_overlays_ignores_non_places_tools() -> None:
+def test_extract_map_pins_empty_when_no_tools_called() -> None:
+    pins = extract_map_pins("Some response text with no tool calls.", [])
+    assert pins == []
+
+
+def test_extract_map_pins_ignores_non_places_tools() -> None:
     tool_results = [
         {"tool": "evaluate_context_rules", "args": {}, "result": {"fatigue_level": "high"}},
         {"tool": "get_user_profile", "args": {"user_id": "u1"}, "result": {"interests": []}},
     ]
-    overlays = extract_ar_overlays("", tool_results)
-    assert overlays == []
+    pins = extract_map_pins("", tool_results)
+    assert pins == []
 
 
-def test_extract_ar_overlays_skips_error_results() -> None:
+def test_extract_map_pins_skips_error_results() -> None:
     tool_results = [
         {
             "tool": "get_place_details",
@@ -172,11 +172,11 @@ def test_extract_ar_overlays_skips_error_results() -> None:
             "result": {"error": "place_not_found"},
         }
     ]
-    overlays = extract_ar_overlays("", tool_results)
-    assert overlays == []
+    pins = extract_map_pins("", tool_results)
+    assert pins == []
 
 
-def test_extract_ar_overlays_deduplicates_same_place_id() -> None:
+def test_extract_map_pins_deduplicates_same_place_id() -> None:
     tool_results = [
         {
             "tool": "get_place_details",
@@ -189,11 +189,11 @@ def test_extract_ar_overlays_deduplicates_same_place_id() -> None:
             "result": {"name": "Blue Mosque", "latitude": 41.005, "longitude": 28.976},
         },
     ]
-    overlays = extract_ar_overlays("", tool_results)
-    assert len(overlays) == 1
+    pins = extract_map_pins("", tool_results)
+    assert len(pins) == 1
 
 
-def test_extract_ar_overlays_multiple_distinct_places() -> None:
+def test_extract_map_pins_multiple_distinct_places() -> None:
     tool_results = [
         {
             "tool": "get_place_details",
@@ -206,8 +206,8 @@ def test_extract_ar_overlays_multiple_distinct_places() -> None:
             "result": {"name": "Blue Mosque", "latitude": 41.005, "longitude": 28.976},
         },
     ]
-    overlays = extract_ar_overlays("", tool_results)
-    assert len(overlays) == 2
-    place_ids = {o.place_id for o in overlays}
+    pins = extract_map_pins("", tool_results)
+    assert len(pins) == 2
+    place_ids = {p.place_id for p in pins}
     assert "ChIJplace1" in place_ids
     assert "ChIJplace2" in place_ids
