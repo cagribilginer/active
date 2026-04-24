@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -245,7 +246,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _startArSession(ARGeospatialController controller) async {
-    await _arSessionService.onControllerReady(controller);
+    // Guard the "initializing" pill so it cannot persist if ARKit/Geospatial
+    // stalls (e.g. weak VPS, no signal). The camera feed is already visible —
+    // we just need to clear the small pill so the user isn't misled.
+    await _arSessionService
+        .onControllerReady(controller)
+        .timeout(const Duration(seconds: 6), onTimeout: () {});
     if (!mounted) return;
     setState(() => _isArViewReady = true);
   }
@@ -642,9 +648,17 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             ),
 
             if (_isArActive && !_isArViewReady)
-              const ColoredBox(
-                color: Color(0xBB000000),
-                child: Center(child: CircularProgressIndicator()),
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 56),
+                    child: _ArInitializingPill(),
+                  ),
+                ),
               ),
 
             // ── POI Info Card — slides down from the top when a beacon is tapped
@@ -727,6 +741,56 @@ class _PermissionStateView extends StatelessWidget {
           ] else
             const CircularProgressIndicator(),
         ],
+      ),
+    );
+  }
+}
+
+/// Small top-center pill shown while AR initializes. Scoped rigorously: the
+/// `BackdropFilter` lives inside a `ClipRRect` so the SaveLayer is bounded to
+/// the pill's rounded rectangle and never dims the full camera feed.
+class _ArInitializingPill extends StatelessWidget {
+  const _ArInitializingPill();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: Colors.white,
+                  ),
+                ),
+                SizedBox(width: 10),
+                Text(
+                  'Initializing AR…',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

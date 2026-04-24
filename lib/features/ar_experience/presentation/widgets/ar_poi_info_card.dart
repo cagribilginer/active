@@ -125,7 +125,7 @@ class _CardBody extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
 
-        const SizedBox(height: 14),
+        const SizedBox(height: 4),
 
         // ── Status row ─────────────────────────────────────────────────────
         _InfoRow(
@@ -223,10 +223,10 @@ class _ArStatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: eval.status.arColor.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(5),
         border: Border.all(
           color: eval.status.arColor.withValues(alpha: 0.55),
           width: 0.8,
@@ -236,9 +236,9 @@ class _ArStatusBadge extends StatelessWidget {
         eval.status.label,
         style: TextStyle(
           color: eval.status.arColor,
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: FontWeight.w700,
-          letterSpacing: 0.3,
+          letterSpacing: 0.2,
         ),
       ),
     );
@@ -281,7 +281,7 @@ class _InfoRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 2),
-        Expanded(child: child),
+        Flexible(child: child),
       ],
     );
   }

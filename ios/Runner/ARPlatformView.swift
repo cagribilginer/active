@@ -2,6 +2,7 @@ import ARCoreGARSession
 import ARCoreGeospatial
 import ARKit
 import CoreLocation
+import CoreText
 import CoreVideo
 import Flutter
 import Metal
@@ -81,6 +82,23 @@ class ARPlatformView: NSObject,
   /// ARFrame.displayTransform. Pushed to each POI material every frame.
   private var currentDisplayTransform: SCNMatrix4 = SCNMatrix4Identity
 
+  /// Depth tolerance (metres) for the LiDAR occlusion shader.
+  ///
+  /// A POI billboard is occluded only when the LiDAR-measured surface is
+  /// **more than this many metres closer** than the billboard fragment.
+  /// Must be wide enough to absorb GPS / VPS horizontal error in dense
+  /// urban areas (Taksim-class: 4-10 m) so terrain anchors placed a few
+  /// metres behind their true POI aren't hidden by the wall in front.
+  ///
+  /// 5 cm (the original z-fighting bias) caused a hard cut in Istiklal;
+  /// 6 m turns occlusion into a soft hint rather than a visibility gate.
+  private static let kOcclusionDepthBiasMeters: Float = 6.0
+
+  /// Upper range (metres) beyond which LiDAR readings are ignored for
+  /// occlusion. LiDAR tops out around 5 m on iPhone anyway, but this also
+  /// prevents any stray far-field sample from hiding a 50 m billboard.
+  private static let kOcclusionMaxRangeMeters: Float = 8.0
+
   // MARK: - VPS pre-session check
 
   /// Timer that monitors earth tracking state after session init.
@@ -98,6 +116,12 @@ class ARPlatformView: NSObject,
     arSCNView = ARSCNView(frame: frame)
     super.init()
 
+    // Register Material Icons before anything that calls makeGlyphImage.
+    // UIAppFonts can silently fail when Xcode copies the .otf to the bundle
+    // root (flat) while Info.plist declares "Fonts/MaterialIcons-Regular.otf"
+    // (with a subdirectory prefix). CTFontManagerRegisterFontsForURL bypasses
+    // that mismatch by locating and registering the file directly.
+    ARPlatformView.registerMaterialIconsFont()
     setupARSCNView()
     setupLocationManager()
     setupGARSession()
@@ -223,24 +247,72 @@ class ARPlatformView: NSObject,
     methodChannel = channel
   }
 
-  // MARK: - Font availability check
+  // MARK: - Font registration + availability check
 
-  /// Verifies that the bundled Material Icons font is registered and can be
-  /// loaded by UIFont.  Logs the resolved PostScript name so we can catch
-  /// bundle-copy failures early — before the first `placeTerrainAnchor` call
-  /// produces silent blank icon planes.
-  private func verifyBundledFonts() {
-    let targetFamily = "MaterialIcons"
-    let postScriptName = "\(targetFamily)-Regular"
-    if UIFont(name: postScriptName, size: 16) != nil {
-      print("[ARPlatformView] ✅ Font '\(postScriptName)' verified — icons will render correctly")
-    } else if UIFont(name: targetFamily, size: 16) != nil {
-      print("[ARPlatformView] ✅ Font '\(targetFamily)' verified (PostScript name matches family name)")
+  /// Registers MaterialIcons-Regular.otf via Core Text at process scope so that
+  /// UIFont can resolve it by PostScript name for `makeGlyphImage`.
+  ///
+  /// UIAppFonts in Info.plist is unreliable when Xcode flattens the OTF to the
+  /// bundle root (file reference, not folder reference): the plist entry
+  /// "Fonts/MaterialIcons-Regular.otf" doesn't match the actual path
+  /// "MaterialIcons-Regular.otf", so iOS silently skips registration.
+  /// CTFontManagerRegisterFontsForURL finds the file directly and registers it.
+  private static func registerMaterialIconsFont() {
+    let resource = "MaterialIcons-Regular"
+    let ext      = "otf"
+
+    // Search the bundle root first (Xcode file-reference copy), then Fonts/.
+    let url = Bundle.main.url(forResource: resource, withExtension: ext)
+           ?? Bundle.main.url(forResource: resource, withExtension: ext, subdirectory: "Fonts")
+
+    guard let fontURL = url else {
+      print("[ARPlatformView] ❌ '\(resource).\(ext)' not found in bundle "
+            + "(checked root and Fonts/) — icons will use fallback dot")
+      return
+    }
+
+    var cfError: Unmanaged<CFError>?
+    let registered = CTFontManagerRegisterFontsForURL(
+      fontURL as CFURL, .process, &cfError
+    )
+
+    var errorDomain: String?
+    var errorCode: CFIndex?
+    var errorDescription: String?
+    if let unmanagedError = cfError {
+      let cfErr = unmanagedError.takeRetainedValue()
+      errorDomain = CFErrorGetDomain(cfErr) as String
+      errorCode = CFErrorGetCode(cfErr)
+      errorDescription = CFErrorCopyDescription(cfErr) as String
+    }
+
+    if registered {
+      let registeredPath = fontURL.path
+      print("[ARPlatformView] ✅ CTFontManager registered '\(resource)' from \(registeredPath)")
+    } else if errorDomain == (kCTFontManagerErrorDomain as String),
+              errorCode == Int(CTFontManagerError.alreadyRegistered.rawValue) {
+      print("[ARPlatformView] ℹ️ '\(resource)' already registered — skipping")
     } else {
-      print("[ARPlatformView] ⚠️ Font '\(targetFamily)' NOT found in UIFont registry. "
-            + "Confirm 'Fonts/MaterialIcons-Regular.otf' is added to the Xcode target's "
-            + "Copy Bundle Resources phase AND declared in UIAppFonts in Info.plist. "
-            + "Available families: \(UIFont.familyNames.filter { $0.contains("Material") })")
+      let description = errorDescription ?? "unknown error"
+      print("[ARPlatformView] ⚠️ CTFontManager failed for '\(resource)': "
+            + "\(description)")
+    }
+  }
+
+  /// Verifies that the Material Icons font responds to UIFont lookups after
+  /// `registerMaterialIconsFont()` has run.
+  private func verifyBundledFonts() {
+    let postScriptName = "MaterialIcons-Regular"
+    if UIFont(name: postScriptName, size: 16) != nil {
+      print("[ARPlatformView] ✅ UIFont('\(postScriptName)') resolves — icons will render correctly")
+    } else if UIFont(name: "MaterialIcons", size: 16) != nil {
+      print("[ARPlatformView] ✅ UIFont('MaterialIcons') resolves — icons will render correctly")
+    } else {
+      let materialFamilies = UIFont.familyNames.filter {
+        $0.localizedCaseInsensitiveContains("material")
+      }
+      print("[ARPlatformView] ⚠️ UIFont cannot resolve MaterialIcons after CTFontManager registration. "
+            + "Material families in registry: \(materialFamilies)")
     }
   }
 
@@ -524,7 +596,7 @@ class ARPlatformView: NSObject,
       return
     }
 
-    let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 1.5
+    let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 2.5
     let displayName         = args["name"] as? String
     let tintColor           = (args["colorHex"] as? String).flatMap(UIColor.fromHex) ?? .cyan
     // Category-Driven Discovery: Flutter forwards IconData.codePoint + fontFamily
@@ -707,10 +779,27 @@ class ARPlatformView: NSObject,
   /// Flutter-side toggle for the LiDAR depth-based occlusion shader.
   /// Silently ignored on devices where `sceneDepthSupported == false` —
   /// the Dart layer is expected to gate the UI, this is just a safety clamp.
+  ///
+  /// IMPORTANT: this method MUST remain configuration-only. It must NOT
+  /// restart the ARSession, rebuild the GARSession, or touch
+  /// `terrainAnchorMap` / `terrainAnchorNodes`. The Dart layer relies on
+  /// anchor nodes, `_activePois`, and the open `ArPoiInfoCard` surviving a
+  /// toggle so the UI recovers without a refetch. Flipping the flag and
+  /// immediately re-propagating uniforms (below) is the whole contract.
   private func setSceneDepthOcclusion(call: FlutterMethodCall, result: FlutterResult) {
     let requested = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
     sceneDepthOcclusionEnabled = requested && sceneDepthSupported
     print("[ARPlatformView] sceneDepthOcclusion → \(sceneDepthOcclusionEnabled) (requested=\(requested), supported=\(sceneDepthSupported))")
+
+    // Critical: push u_occlusionEnabled to every POI material right now.
+    // Waiting for the next `session(_:didUpdate:)` is unsafe — when the
+    // toggle is OFF, that callback early-returns, so the stale
+    // `u_occlusionEnabled = 1.0` uniform would stay on materials and the
+    // shader would keep discarding fragments against a frozen depth map
+    // → all spheres stay invisible until a full session restart.
+    DispatchQueue.main.async { [weak self] in
+      self?.propagateOcclusionUniforms()
+    }
     result(nil)
   }
 
@@ -923,57 +1012,44 @@ class ARPlatformView: NSObject,
       applyDepthOcclusionModifier(to: iconMat)
       iconPlane.materials          = [iconMat]
       let iconNode = SCNNode(geometry: iconPlane)
-      iconNode.position = SCNVector3(0, 0, 0.001)   // sits 1 mm in front of the disc
+      // 5 cm in front of the disc so SceneKit's back-to-front sort for
+      // transparent nodes places the icon unambiguously after the disc.
+      // renderingOrder = 1 provides an explicit tie-breaker on top of depth.
+      iconNode.position       = SCNVector3(0, 0, 0.05)
+      iconNode.renderingOrder = 1
       container.addChildNode(iconNode)
     }
 
-    // ── Name label + dark pill beneath the disc (optional) ───────────────────
+    // ── Name label below the disc — UIImage texture with shadow for legibility ──
+    // Replaces the previous SCNText + separate pill approach. Rendering into a
+    // UIImage gives us Core Graphics shadow, rounded pill background, and crisp
+    // anti-aliasing that SCNText cannot provide.
     if let displayNameRaw = name {
       let displayName = displayNameRaw.count > 22
           ? String(displayNameRaw.prefix(20)) + "…"
           : displayNameRaw
-      let text = SCNText(string: displayName, extrusionDepth: 0)
-      text.font = UIFont.systemFont(ofSize: 3, weight: .semibold)
-      text.flatness = 0.3
-      text.alignmentMode = CATextLayerAlignmentMode.center.rawValue
+      let labelImage = makeLabelImage(text: displayName)
+      // Maintain the image's aspect ratio; fix world-width to match the disc.
+      let labelWorldWidth: CGFloat  = 0.30
+      let labelWorldHeight: CGFloat = labelWorldWidth
+          * (labelImage.size.height / max(1, labelImage.size.width))
 
-      let textMat = SCNMaterial()
-      textMat.diffuse.contents    = UIColor.white
-      textMat.lightingModel       = .constant
-      textMat.isDoubleSided       = true
-      textMat.writesToDepthBuffer  = false
-      textMat.readsFromDepthBuffer = true
-      applyDepthOcclusionModifier(to: textMat)
-      text.materials              = [textMat]
+      let labelPlane = SCNPlane(width: labelWorldWidth, height: labelWorldHeight)
+      let labelMat   = SCNMaterial()
+      labelMat.diffuse.contents     = labelImage
+      labelMat.isDoubleSided        = true
+      labelMat.lightingModel        = .constant
+      labelMat.writesToDepthBuffer  = false
+      labelMat.readsFromDepthBuffer = true
+      applyDepthOcclusionModifier(to: labelMat)
+      labelPlane.materials          = [labelMat]
 
-      let textNode = SCNNode(geometry: text)
-      // SCNText origin is bottom-left; centre it horizontally.
-      let (minBound, maxBound) = textNode.boundingBox
-      let textWidth  = maxBound.x - minBound.x
-      let unitScale: Float = 0.015  // ~1.5 cm per font-unit
-      textNode.scale    = SCNVector3(unitScale, unitScale, unitScale)
-      textNode.position = SCNVector3(
-        -textWidth * unitScale / 2,
-        -0.18,  // just below the disc
-        0
-      )
-      container.addChildNode(textNode)
-
-      let pillWidth  = CGFloat(textWidth) * CGFloat(unitScale) + 0.06
-      let pillHeight: CGFloat = 0.06
-      let pill = SCNPlane(width: pillWidth, height: pillHeight)
-      let pillMat = SCNMaterial()
-      pillMat.diffuse.contents    = UIColor.black.withAlphaComponent(0.55)
-      pillMat.lightingModel       = .constant
-      pillMat.isDoubleSided       = true
-      pillMat.writesToDepthBuffer  = false
-      pillMat.readsFromDepthBuffer = true
-      applyDepthOcclusionModifier(to: pillMat)
-      pill.materials              = [pillMat]
-      pill.cornerRadius        = 0.02
-      let pillNode = SCNNode(geometry: pill)
-      pillNode.position = SCNVector3(0, -0.18, -0.001)  // behind the text
-      container.addChildNode(pillNode)
+      let labelNode = SCNNode(geometry: labelPlane)
+      // Centre the label just below the disc (disc bottom edge at -0.125 m).
+      // renderingOrder = 1 keeps it in the same draw pass as the icon (above disc).
+      labelNode.position       = SCNVector3(0, -0.18, 0)
+      labelNode.renderingOrder = 1
+      container.addChildNode(labelNode)
     }
 
     // ── Full billboard on the container — all children follow the camera ─────
@@ -987,40 +1063,116 @@ class ARPlatformView: NSObject,
     return container
   }
 
-  /// Renders a single Material Icons glyph, centred on a transparent 128×128
-  /// bitmap. Used as the diffuse texture for the icon layer of the category
-  /// billboard.
+  /// Renders a POI name into a UIImage with a dark semi-transparent pill
+  /// background and a drop shadow so it reads clearly against any AR scene.
   ///
-  /// Font-lookup fallback chain:
-  ///   1. `"<fontFamily>-Regular"` — the bundled OTF registers under the
-  ///      PostScript name `MaterialIcons-Regular`, so this is tried first.
-  ///   2. `fontFamily` as provided from Flutter (typically `"MaterialIcons"`).
-  ///   3. Visible fallback — draws a filled white dot so the icon layer is
-  ///      never an invisible blank plane (which was the previous behaviour
-  ///      when only the system font was available and couldn't render the
-  ///      Material Icons Unicode codepoints).
-  private func makeGlyphImage(codePoint: Int, fontFamily: String, color: UIColor) -> UIImage {
-    let size: CGFloat = 128
-    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 0)
+  /// The resulting image is used as the diffuse texture on an SCNPlane node
+  /// placed just below the tinted disc, replacing the previous SCNText approach
+  /// which offered no shadow support and unreliable width measurement.
+  private func makeLabelImage(text: String) -> UIImage {
+    let fontSize:     CGFloat = 22
+    let hPad:         CGFloat = 16
+    let vPad:         CGFloat = 10
+    let maxTextWidth: CGFloat = 300
+    let cornerRadius: CGFloat = 8
+    let renderScale:  CGFloat = 2   // 2× for crisp text on Retina
+
+    let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+
+    let shadow = NSShadow()
+    shadow.shadowColor      = UIColor.black.withAlphaComponent(0.85)
+    shadow.shadowOffset     = CGSize(width: 0, height: 1)
+    shadow.shadowBlurRadius = 4
+
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font:            font,
+      .foregroundColor: UIColor.white,
+      .shadow:          shadow,
+    ]
+
+    // Measure the text to size the canvas tightly around it.
+    let measured = (text as NSString).boundingRect(
+      with: CGSize(width: maxTextWidth, height: 200),
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: attrs,
+      context: nil
+    )
+    let textW  = ceil(measured.width)
+    let textH  = ceil(measured.height)
+    let totalW = min(textW + hPad * 2, maxTextWidth + hPad * 2)
+    let totalH = textH + vPad * 2
+
+    UIGraphicsBeginImageContextWithOptions(
+      CGSize(width: totalW, height: totalH),
+      false,       // transparent background
+      renderScale
+    )
     defer { UIGraphicsEndImageContext() }
 
     guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
 
-    let fontSize: CGFloat = 96
-    // Try PostScript name first ("MaterialIcons-Regular"), then the bare
-    // family name Flutter sends ("MaterialIcons"). Both refer to the same OTF
-    // but the system font registry keys on the PostScript name.
-    let resolvedFont = UIFont(name: "\(fontFamily)-Regular", size: fontSize)
-                    ?? UIFont(name: fontFamily, size: fontSize)
+    // Rounded pill background
+    let pillPath = UIBezierPath(
+      roundedRect: CGRect(origin: .zero, size: CGSize(width: totalW, height: totalH)),
+      cornerRadius: cornerRadius
+    )
+    ctx.setFillColor(UIColor.black.withAlphaComponent(0.72).cgColor)
+    ctx.addPath(pillPath.cgPath)
+    ctx.fillPath()
+
+    // Draw text, horizontally centred inside the pill
+    let textX = (totalW - textW) / 2
+    (text as NSString).draw(
+      in: CGRect(x: textX, y: vPad, width: textW, height: textH),
+      withAttributes: attrs
+    )
+
+    return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
+  }
+
+  /// Resolves the Material Icons font by trying progressively wider lookups:
+  ///   1. `"<family>-Regular"` — the PostScript name registered by the OTF.
+  ///   2. `family` — the bare family name Flutter sends (`"MaterialIcons"`).
+  ///   3. Full family-name scan — walks every registered UIFont family and
+  ///      returns the first font whose family contains "material" (case-
+  ///      insensitive). This survives minor PostScript-name discrepancies
+  ///      between the bundled OTF and the system registry.
+  private func resolvedMaterialFont(family: String, size: CGFloat) -> UIFont? {
+    if let f = UIFont(name: "\(family)-Regular", size: size) { return f }
+    if let f = UIFont(name: family,              size: size) { return f }
+    for familyName in UIFont.familyNames where
+        familyName.localizedCaseInsensitiveContains("material") {
+      for fontName in UIFont.fontNames(forFamilyName: familyName) {
+        if let f = UIFont(name: fontName, size: size) {
+          print("[ARPlatformView] ✅ Resolved '\(family)' → '\(fontName)' via family scan")
+          return f
+        }
+      }
+    }
+    return nil
+  }
+
+  /// Renders a single Material Icons glyph, centred on a transparent 128×128
+  /// bitmap. Used as the diffuse texture for the icon layer of the category
+  /// billboard.
+  ///
+  /// Font-lookup uses [resolvedMaterialFont] which tries three strategies before
+  /// falling back to a visible white dot so the icon layer is never invisible.
+  private func makeGlyphImage(codePoint: Int, fontFamily: String, color: UIColor) -> UIImage {
+    let size: CGFloat = 128
+    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 2)
+    defer { UIGraphicsEndImageContext() }
+
+    guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
+
+    let fontSize: CGFloat = 88
+    let resolvedFont = resolvedMaterialFont(family: fontFamily, size: fontSize)
 
     if let font = resolvedFont, let scalar = UnicodeScalar(codePoint) {
       let glyph = String(scalar)
-      let paragraph = NSMutableParagraphStyle()
-      paragraph.alignment = .center
       let attrs: [NSAttributedString.Key: Any] = [
-        .font: font,
+        .font:            font,
         .foregroundColor: color,
-        .paragraphStyle: paragraph,
       ]
       let bounds = (glyph as NSString).size(withAttributes: attrs)
       let origin = CGPoint(
@@ -1031,8 +1183,8 @@ class ARPlatformView: NSObject,
     } else {
       // Font not available or invalid codepoint — draw a solid dot so the
       // icon plane is still visually present rather than an invisible blank.
-      print("[ARPlatformView] ⚠️ Font '\(fontFamily)' / '\(fontFamily)-Regular' "
-            + "not found — rendering fallback dot for codepoint 0x\(String(codePoint, radix: 16))")
+      print("[ARPlatformView] ⚠️ Font '\(fontFamily)' not found — "
+            + "rendering fallback dot for codepoint 0x\(String(codePoint, radix: 16))")
       let inset: CGFloat = 28
       ctx.setFillColor(color.cgColor)
       ctx.fillEllipse(in: CGRect(
@@ -1083,6 +1235,10 @@ class ARPlatformView: NSObject,
                       forKey: "u_occlusionEnabled")
     material.setValue(NSValue(scnMatrix4: SCNMatrix4Identity),
                       forKey: "u_displayTransform")
+    material.setValue(NSNumber(value: Self.kOcclusionDepthBiasMeters),
+                      forKey: "u_occlusionBias")
+    material.setValue(NSNumber(value: Self.kOcclusionMaxRangeMeters),
+                      forKey: "u_occlusionMaxRange")
   }
 
   /// Fragment shader modifier that discards the POI billboard fragment when
@@ -1097,13 +1253,18 @@ class ARPlatformView: NSObject,
   ///   • ARKit displayTransform maps normalized image → normalized viewport.
   ///     We upload its inverse so we can sample the depth buffer at the
   ///     same on-screen pixel our fragment lives at.
-  ///   • 5 cm bias absorbs residual LiDAR jitter and avoids z-acne when a
-  ///     billboard is anchored flush against a wall surface.
+  ///   • `u_occlusionBias` (metres) must absorb GPS/VPS drift — otherwise
+  ///     a POI placed behind its true location is hidden by the wall in
+  ///     front. See `kOcclusionDepthBiasMeters`.
+  ///   • `u_occlusionMaxRange` gates occlusion to near-field LiDAR samples
+  ///     so far-field noise never clips a distant billboard.
   private static let occlusionFragmentModifier: String = """
   #pragma arguments
   texture2d<float, access::sample> u_depthTex;
   float4x4 u_displayTransform;
   float u_occlusionEnabled;
+  float u_occlusionBias;
+  float u_occlusionMaxRange;
 
   #pragma body
   if (u_occlusionEnabled > 0.5) {
@@ -1123,7 +1284,9 @@ class ARPlatformView: NSObject,
                                   address::clamp_to_edge);
               float realDepth = u_depthTex.sample(s, depthUV).r;
               float fragDepth = -_surface.position.z;
-              if (realDepth > 0.0 && fragDepth > realDepth + 0.05) {
+              if (realDepth > 0.0 &&
+                  realDepth < u_occlusionMaxRange &&
+                  fragDepth > realDepth + u_occlusionBias) {
                   discard_fragment();
               }
           }
@@ -1149,11 +1312,20 @@ class ARPlatformView: NSObject,
   /// Cost is a handful of pointer rebinds per frame — the heavy lifting
   /// (depth sampling + per-fragment discard) happens in the shader modifier.
   func session(_ session: ARSession, didUpdate frame: ARFrame) {
-    guard
-      sceneDepthOcclusionEnabled,
-      sceneDepthSupported,
-      let cache = depthTextureCache
-    else { return }
+    // Nothing to do on devices that never supported LiDAR — the shader
+    // modifier is never attached in the first place.
+    guard sceneDepthSupported else { return }
+
+    // Disabled path: make sure u_occlusionEnabled=0 keeps reaching every
+    // POI material even though we skip the Metal texture upload. Without
+    // this, toggling off would leave materials holding the last
+    // `u_occlusionEnabled = 1.0` and the shader would keep discarding.
+    guard sceneDepthOcclusionEnabled else {
+      propagateOcclusionUniforms()
+      return
+    }
+
+    guard let cache = depthTextureCache else { return }
 
     guard let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else {
       return
@@ -1216,19 +1388,27 @@ class ARPlatformView: NSObject,
   /// Setting the same `SCNMaterialProperty` on many materials is cheap —
   /// SceneKit diffs the property pointer before rebinding on the GPU.
   private func propagateOcclusionUniforms() {
-    guard let depthProp = depthMaterialProperty else { return }
-
+    let depthProp  = depthMaterialProperty
     let enabledNum = NSNumber(value: sceneDepthOcclusionEnabled ? 1.0 : 0.0)
     let xformValue = NSValue(scnMatrix4: currentDisplayTransform)
+    let biasNum    = NSNumber(value: Self.kOcclusionDepthBiasMeters)
+    let rangeNum   = NSNumber(value: Self.kOcclusionMaxRangeMeters)
 
     for node in terrainAnchorNodes.values {
       node.enumerateHierarchy { child, _ in
         guard let materials = child.geometry?.materials else { return }
         for mat in materials {
           guard mat.shaderModifiers?[.fragment] != nil else { continue }
-          mat.setValue(depthProp,   forKey: "u_depthTex")
-          mat.setValue(xformValue,  forKey: "u_displayTransform")
-          mat.setValue(enabledNum,  forKey: "u_occlusionEnabled")
+          // Depth texture may not exist yet (toggle OFF before first
+          // frame); only bind it when we have one. `u_occlusionEnabled = 0`
+          // short-circuits the shader in that case.
+          if let depthProp {
+            mat.setValue(depthProp, forKey: "u_depthTex")
+          }
+          mat.setValue(xformValue, forKey: "u_displayTransform")
+          mat.setValue(enabledNum, forKey: "u_occlusionEnabled")
+          mat.setValue(biasNum,    forKey: "u_occlusionBias")
+          mat.setValue(rangeNum,   forKey: "u_occlusionMaxRange")
         }
       }
     }

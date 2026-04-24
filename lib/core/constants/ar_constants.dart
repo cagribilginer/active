@@ -64,7 +64,14 @@ const int kMaxActiveBeacons = 10;
 
 /// Device drift (metres) from the last placement position that triggers a
 /// proximity refresh — far beacons removed, newly-nearby POIs added.
-const double kProximityRefreshMeters = 40.0;
+const double kProximityRefreshMeters = 20.0;
+
+/// Movement threshold (metres) for re-emitting the discovered-POIs stream
+/// so UI surfaces (Nearby Places sheet, compass overlay) recompute their
+/// "X m away" labels as the user walks. Cheaper than the full proximity
+/// refresh — no Places fetch, no anchor mutation, just a fresh snapshot
+/// with distances computed from the current GPS position.
+const double kDiscoveredDistanceEmitMeters = 10.0;
 
 /// Constant visual-size factor.
 ///
@@ -81,4 +88,3 @@ const double kConstantScaleFactor = 0.02;
 /// Minimum beacon scale — prevents the pillar from becoming invisibly small
 /// when the user is standing directly on top of the POI.
 const double kMinBeaconScale = 0.1;
-

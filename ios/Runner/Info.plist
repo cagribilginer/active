@@ -57,6 +57,7 @@
 	</dict>
 	<key>UIAppFonts</key>
 	<array>
+		<string>MaterialIcons-Regular.otf</string>
 		<string>Fonts/MaterialIcons-Regular.otf</string>
 	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
