@@ -167,7 +167,7 @@ class ARGeospatialController {
     required double latitude,
     required double longitude,
     String? name,
-    double altitudeAboveTerrain = 1.5,
+    double altitudeAboveTerrain = 2.5,
     String? colorHex,
     int? iconCodePoint,
     String? iconFontFamily,
@@ -254,6 +254,14 @@ class ARGeospatialController {
 
   // ── Feature-point debug visualisation ────────────────────────────────────
 
+  Future<void> setSceneDepthOcclusion(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>(kMethodSetSceneDepthOcclusion, {'enabled': enabled});
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] setSceneDepthOcclusion: ${e.message}');
+    }
+  }
+
   /// Toggles ARKit `.showFeaturePoints` debug overlay.
   Future<void> setShowFeaturePoints(bool enabled) async {
     try {
@@ -262,25 +270,6 @@ class ARGeospatialController {
       });
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] setShowFeaturePoints: ${e.message}');
-    }
-  }
-
-  // ── LiDAR SceneDepth occlusion ────────────────────────────────────────────
-
-  /// Runtime toggle for the LiDAR-backed occlusion shader. Only has effect on
-  /// iPhone Pro / iPad Pro. Gate the UI with
-  /// `ArSessionService.sceneDepthSupported` to avoid offering the switch on
-  /// devices where it can't take effect.
-  Future<void> setSceneDepthOcclusion(bool enabled) async {
-    try {
-      await _channel.invokeMethod<void>(
-        kMethodSetSceneDepthOcclusion,
-        {'enabled': enabled},
-      );
-    } on PlatformException catch (e) {
-      debugPrint(
-        '[ARGeospatialController] setSceneDepthOcclusion: ${e.message}',
-      );
     }
   }
 

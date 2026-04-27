@@ -194,12 +194,6 @@ class ArSessionService {
   String _earthState = 'Disabled';
   String get earthState => _earthState;
 
-  // ── LiDAR SceneDepth capability ──────────────────────────────────────────
-  //
-  // Populated from the native accuracy-poll response. True only when the
-  // running ARConfiguration accepted `.smoothedSceneDepth` (iPhone 12 Pro
-  // class hardware and later). UI should gate the occlusion toggle on this
-  // so the switch doesn't appear on non-LiDAR devices.
   bool _sceneDepthSupported = false;
   bool get sceneDepthSupported => _sceneDepthSupported;
 
@@ -1176,17 +1170,6 @@ class ArSessionService {
     await _pollGeospatialAccuracy();
   }
 
-  // ── LiDAR occlusion toggle ──────────────────────────────────────────────────
-
-  /// Forwards the runtime occlusion toggle to native. Exposed through the
-  /// service so UI code can keep using the injected `_arSessionService`
-  /// singleton instead of instantiating a fresh `ARGeospatialController`.
-  ///
-  /// Config-only: this path must NOT tear down the ARSession, clear
-  /// `_activePois`, or drop `_allDiscoveredPois`. LiDAR is an "assistance"
-  /// layer — toggling it off must fall back to GPS/VPS rendering with all
-  /// existing anchors intact so an open `ArPoiInfoCard` and the Nearby
-  /// Places list keep their state without a Places refetch.
   Future<void> setSceneDepthOcclusion(bool enabled) async {
     if (_controller == null) return;
     await _controller!.setSceneDepthOcclusion(enabled);

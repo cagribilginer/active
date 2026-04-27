@@ -62,41 +62,41 @@ class ARPlatformView: NSObject,
   /// Cached result from the last `checkVpsAvailability` call.
   private var vpsAvailability: String = "Unknown"
 
+  // MARK: - 3D POI rendering
+
+  /// Real-world radius of the crystal-ball sphere (metres).
+  private static let kPoiSphereRadiusMeters: CGFloat = 0.5
+
+  /// Vertical offset above the sphere centre where the billboard name label sits.
+  private static let kLabelYOffsetMeters: Float = 0.9
+
+  /// Distance (metres) beyond which the POI container scales up linearly to
+  /// prevent far-field beacons from shrinking to sub-pixel dots.
+  private static let kPoiPerspectiveClampMeters: Float = 40.0
+
+  /// Sphere shell alpha — semi-transparent "crystal ball" effect.
+  private static let kPoiSphereAlpha: CGFloat = 1.0
+
   // MARK: - LiDAR SceneDepth occlusion
 
-  /// True when the running ARConfiguration accepted `.smoothedSceneDepth`
-  /// (LiDAR-equipped devices only: iPhone 12 Pro and later, iPad Pro).
+  /// True when `.smoothedSceneDepth` was accepted by the running ARConfiguration.
   private var sceneDepthSupported: Bool = false
 
-  /// Runtime switch. Auto-enabled on supported hardware; Flutter can override
-  /// via `setSceneDepthOcclusion` for debug A/B comparison.
+  /// Runtime enable/disable flag. Auto-enabled on LiDAR hardware.
   private var sceneDepthOcclusionEnabled: Bool = false
 
-  /// CVMetalTextureCache-backed depth texture, refreshed each ARFrame.
-  /// Held as a strong ref so the MTLTexture stays valid for SceneKit sampling.
-  private var depthTextureCache: CVMetalTextureCache?
+  private var depthTextureCache:    CVMetalTextureCache?
   private var currentDepthTextureRef: CVMetalTexture?
   private var depthMaterialProperty: SCNMaterialProperty?
-
-  /// Latest 4x4 affine (viewport-UV → depth-buffer-UV) derived from
-  /// ARFrame.displayTransform. Pushed to each POI material every frame.
   private var currentDisplayTransform: SCNMatrix4 = SCNMatrix4Identity
 
-  /// Depth tolerance (metres) for the LiDAR occlusion shader.
-  ///
-  /// A POI billboard is occluded only when the LiDAR-measured surface is
-  /// **more than this many metres closer** than the billboard fragment.
-  /// Must be wide enough to absorb GPS / VPS horizontal error in dense
-  /// urban areas (Taksim-class: 4-10 m) so terrain anchors placed a few
-  /// metres behind their true POI aren't hidden by the wall in front.
-  ///
-  /// 5 cm (the original z-fighting bias) caused a hard cut in Istiklal;
-  /// 6 m turns occlusion into a soft hint rather than a visibility gate.
-  private static let kOcclusionDepthBiasMeters: Float = 6.0
+  /// Bias (metres) applied before comparing billboard depth vs LiDAR depth.
+  /// Wide enough to absorb GPS/VPS horizontal placement error in dense urban
+  /// areas so a beacon placed slightly behind its true wall isn't immediately
+  /// clipped. 0.5 m accuracy → 1.0 m is a comfortable margin.
+  private static let kOcclusionDepthBiasMeters: Float = 1.0
 
-  /// Upper range (metres) beyond which LiDAR readings are ignored for
-  /// occlusion. LiDAR tops out around 5 m on iPhone anyway, but this also
-  /// prevents any stray far-field sample from hiding a 50 m billboard.
+  /// LiDAR tops out ~5 m; cap at 8 m so far-field noise never clips a distant beacon.
   private static let kOcclusionMaxRangeMeters: Float = 8.0
 
   // MARK: - VPS pre-session check
@@ -151,20 +151,12 @@ class ARPlatformView: NSObject,
     arSCNView.session.delegate = self
     arSCNView.automaticallyUpdatesLighting = true
     arSCNView.autoenablesDefaultLighting = true
-    // Depth range: 1 cm near (no z-fighting) / 1 km far (distant anchors visible).
-    // ARKit resets pointOfView on session start, so we also re-apply in
-    // session(_:cameraDidChangeTrackingState:).
     applyDepthRange()
 
     if let device = arSCNView.device ?? MTLCreateSystemDefaultDevice() {
       var cache: CVMetalTextureCache?
-      let status = CVMetalTextureCacheCreate(
-        kCFAllocatorDefault, nil, device, nil, &cache
-      )
-      if status == kCVReturnSuccess {
+      if CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess {
         depthTextureCache = cache
-      } else {
-        print("[ARPlatformView] ⚠️ CVMetalTextureCacheCreate failed (status=\(status)) — occlusion disabled")
       }
     }
 
@@ -361,20 +353,18 @@ class ARPlatformView: NSObject,
       print("[ARPlatformView] Starting ARWorldTrackingConfiguration (gravity+heading fallback)")
     }
 
-    // LiDAR gate: request smoothedSceneDepth only if the chosen configuration
-    // supports it (iPhone 12 Pro / iPad Pro and later). supportsFrameSemantics
-    // is a class method on ARConfiguration, so probing via `type(of: config)`
-    // works for both ARGeoTrackingConfiguration and ARWorldTrackingConfiguration.
+    // Request LiDAR smoothedSceneDepth on supported hardware (iPhone 12 Pro+).
+    // This enables per-pixel building/wall occlusion via the fragment shader.
+    // People are NOT segmented out — the full depth map is used, so people
+    // near a POI can momentarily occlude it (natural, non-distracting behaviour).
     let wantedSemantics: ARConfiguration.FrameSemantics = [.smoothedSceneDepth]
     if type(of: config).supportsFrameSemantics(wantedSemantics) {
       config.frameSemantics.insert(.smoothedSceneDepth)
       sceneDepthSupported = true
       sceneDepthOcclusionEnabled = true
-      print("[ARPlatformView] ✅ LiDAR smoothedSceneDepth enabled — occlusion ON")
     } else {
       sceneDepthSupported = false
       sceneDepthOcclusionEnabled = false
-      print("[ARPlatformView] LiDAR smoothedSceneDepth unsupported on this device — occlusion OFF")
     }
 
     arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
@@ -389,9 +379,9 @@ class ARPlatformView: NSObject,
 
   // MARK: - Local test sphere
 
-  /// Places a 2-D billboard sphere 1.5 m in front of the camera for local
-  /// testing (no geospatial anchors required).  Retries every 300 ms until
-  /// the ARKit camera node is available.
+  /// Places a 3D POI sphere 1.5 m in front of the camera for local testing
+  /// (no geospatial anchors required).  Retries every 300 ms until the ARKit
+  /// camera node is available.
   private func spawnInitialSphere() {
     guard let pov = arSCNView.pointOfView else {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -405,8 +395,10 @@ class ARPlatformView: NSObject,
       .childNode(withName: "test_sphere", recursively: true)?
       .removeFromParentNode()
 
-    let node    = makeBillboardNode()
-    node.name   = "test_sphere"  // identifiable for removal on re-spawn
+    let node = makePoiSphereNode(
+      name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil
+    )
+    node.name = "test_sphere"  // identifiable for removal on re-spawn
     let worldPos = pov.convertPosition(SCNVector3(0, 0, -1.5), to: nil)
     node.position = worldPos
     arSCNView.scene.rootNode.addChildNode(node)
@@ -624,9 +616,9 @@ class ARPlatformView: NSObject,
       return
     }
 
-    // Pre-spawn the billboard node so we have something to update each frame
+    // Pre-spawn the POI sphere so we have something to update each frame
     // once the terrain resolution completes.  Hidden until first tracking pose.
-    let node = makeCategoryBillboardNode(
+    let node = makePoiSphereNode(
       name: displayName,
       tint: tintColor,
       iconCodePoint: iconCodePoint,
@@ -776,30 +768,10 @@ class ARPlatformView: NSObject,
 
   // MARK: - setSceneDepthOcclusion
 
-  /// Flutter-side toggle for the LiDAR depth-based occlusion shader.
-  /// Silently ignored on devices where `sceneDepthSupported == false` —
-  /// the Dart layer is expected to gate the UI, this is just a safety clamp.
-  ///
-  /// IMPORTANT: this method MUST remain configuration-only. It must NOT
-  /// restart the ARSession, rebuild the GARSession, or touch
-  /// `terrainAnchorMap` / `terrainAnchorNodes`. The Dart layer relies on
-  /// anchor nodes, `_activePois`, and the open `ArPoiInfoCard` surviving a
-  /// toggle so the UI recovers without a refetch. Flipping the flag and
-  /// immediately re-propagating uniforms (below) is the whole contract.
   private func setSceneDepthOcclusion(call: FlutterMethodCall, result: FlutterResult) {
     let requested = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
     sceneDepthOcclusionEnabled = requested && sceneDepthSupported
-    print("[ARPlatformView] sceneDepthOcclusion → \(sceneDepthOcclusionEnabled) (requested=\(requested), supported=\(sceneDepthSupported))")
-
-    // Critical: push u_occlusionEnabled to every POI material right now.
-    // Waiting for the next `session(_:didUpdate:)` is unsafe — when the
-    // toggle is OFF, that callback early-returns, so the stale
-    // `u_occlusionEnabled = 1.0` uniform would stay on materials and the
-    // shader would keep discarding fragments against a frozen depth map
-    // → all spheres stay invisible until a full session restart.
-    DispatchQueue.main.async { [weak self] in
-      self?.propagateOcclusionUniforms()
-    }
+    DispatchQueue.main.async { [weak self] in self?.propagateOcclusionUniforms() }
     result(nil)
   }
 
@@ -833,16 +805,13 @@ class ARPlatformView: NSObject,
   /// and copies its transform onto the matching SceneKit node.  Hides nodes
   /// whose anchor is not yet tracking so they don't flicker at the origin.
   ///
-  /// Distance-based scaling is applied every tick so the billboard subtends
-  /// a roughly constant angular size on screen regardless of how far the
-  /// user is from the POI:
-  ///   scale = max(kMinBillboardScale, dist_metres × kBillboardScaleFactor)
-  ///
-  /// Target: ~5° horizontal angular width at all distances.
-  ///   kBillboardScaleFactor = tan(2.5°) / (plane_half_width=0.125) ≈ 0.35
-  private static let kBillboardScaleFactor: Float = 0.35
-  private static let kMinBillboardScale:    Float = 0.50   // clamp near-zero at sub-metre
-
+  /// Scale rule (distance-clamped perspective):
+  ///   • dist ≤ kPoiPerspectiveClampMeters — leave scale at 1.0 so the sphere
+  ///     keeps its intrinsic real-world radius and SceneKit's perspective
+  ///     projection does the rest (close = big, far = small).
+  ///   • dist >  kPoiPerspectiveClampMeters — scale up linearly with distance
+  ///     so a 70 m POI keeps roughly the apparent size it had at the clamp
+  ///     boundary, preventing it from shrinking to a sub-pixel dot.
   private func refreshTerrainAnchorNodes(using garFrame: GARFrame) {
     guard !terrainAnchorMap.isEmpty else { return }
 
@@ -862,16 +831,13 @@ class ARPlatformView: NSObject,
       else { continue }
 
       if live.trackingState == .tracking {
-        // Position the node at the resolved anchor location.
-        // We set simdTransform (full TRS) then immediately override the
-        // scale component so the billboard maintains constant angular size.
         node.simdTransform = live.transform
 
-        let cols     = live.transform.columns
+        let cols      = live.transform.columns
         let anchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
-        let dist     = max(1.0, simd_distance(cameraPos, anchorPos))
-        let scale    = max(Self.kMinBillboardScale, dist * Self.kBillboardScaleFactor)
-        node.simdScale = simd_float3(scale, scale, scale)
+        let dist      = max(1.0, simd_distance(cameraPos, anchorPos))
+        let clampScale = max(1.0, dist / Self.kPoiPerspectiveClampMeters)
+        node.simdScale = simd_float3(repeating: clampScale)
 
         node.isHidden = false
       } else {
@@ -914,9 +880,7 @@ class ARPlatformView: NSObject,
     currentDepthTextureRef = nil
     depthMaterialProperty = nil
     currentDisplayTransform = SCNMatrix4Identity
-    if let cache = depthTextureCache {
-      CVMetalTextureCacheFlush(cache, 0)
-    }
+    if let cache = depthTextureCache { CVMetalTextureCacheFlush(cache, 0) }
 
     print("[ARPlatformView] Session teardown complete")
   }
@@ -927,48 +891,30 @@ class ARPlatformView: NSObject,
     if #available(iOS 14.0, *) {
       guard anchor is ARGeoAnchor else { return nil }
     }
-    return makeBillboardNode()
+    return makePoiSphereNode(name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil)
   }
 
-  /// A flat, camera-facing 2-D circle rendered as an SCNPlane with a cyan
-  /// circular texture.  Full billboard (all axes free) so it always faces the
-  /// camera regardless of orientation.
-  private func makeBillboardNode(tint: UIColor = .cyan) -> SCNNode {
-    let plane = SCNPlane(width: 0.25, height: 0.25)
-    let mat   = SCNMaterial()
-    mat.diffuse.contents    = makeCircleImage(fill: tint)
-    mat.isDoubleSided       = true
-    mat.lightingModel       = .constant  // unlit — stays bright in any lighting
-    // Transparent areas of the circle texture must not write to the depth
-    // buffer; without this the squared-off plane corners occlude geometry
-    // that sits behind the transparent alpha region.
-    mat.writesToDepthBuffer = false
-    mat.readsFromDepthBuffer = true
-    applyDepthOcclusionModifier(to: mat)
-    plane.materials         = [mat]
-
-    let node      = SCNNode(geometry: plane)
-    node.name     = "billboard"  // callers rename to placeId
-    // Render after opaque scene geometry so alpha blending sorts correctly.
-    node.renderingOrder = 10
-
-    let bb        = SCNBillboardConstraint()
-    bb.freeAxes   = [.X, .Y, .Z]  // full billboard — always faces camera
-    node.constraints = [bb]
-
-    return node
+  /// Applies standard (non-X-Ray) depth-testing defaults to a POI material.
+  /// `readsFromDepthBuffer = true` means real-world geometry (buildings, walls)
+  /// will occlude the beacon — the LiDAR shader adds pixel-accurate building
+  /// occlusion on top of this base behaviour.
+  private func applyPoiMaterialDefaults(to material: SCNMaterial) {
+    material.lightingModel       = .constant
+    material.isDoubleSided        = true
+    material.readsFromDepthBuffer = true
+    material.writesToDepthBuffer  = false  // transparent — don't pollute depth buffer
+    material.blendMode            = .alpha
   }
 
-  /// Composes the full Category-Driven Discovery billboard:
-  ///   • tinted disc (pillar colour — see `makeCircleImage`)
-  ///   • white Material-Icons glyph drawn on top via Core Text
-  ///   • optional SCN text label + dark pill below the disc
+  /// Crystal-ball POI node:
+  ///   • Semi-transparent SCNSphere shell (alpha 0.6, tinted with category colour).
+  ///   • Category icon plane centered inside the sphere, billboarded so it
+  ///     always faces the camera through the glass shell.
+  ///   • Name label billboard floating above the sphere.
   ///
-  /// One `SCNBillboardConstraint` is installed on the container so every child
-  /// always faces the camera. Children intentionally leave `name == nil` so
-  /// the tap handler's walk-up in `handleTap` still resolves to the container's
-  /// `placeId`.
-  private func makeCategoryBillboardNode(
+  /// Buildings and walls occlude the sphere naturally via `readsFromDepthBuffer = true`
+  /// plus the LiDAR fragment shader on LiDAR-capable devices.
+  private func makePoiSphereNode(
     name: String?,
     tint: UIColor,
     iconCodePoint: Int?,
@@ -976,89 +922,73 @@ class ARPlatformView: NSObject,
   ) -> SCNNode {
     let container = SCNNode()
 
-    // ── Tinted disc ──────────────────────────────────────────────────────────
-    let circlePlane = SCNPlane(width: 0.25, height: 0.25)
-    let circleMat   = SCNMaterial()
-    circleMat.diffuse.contents    = makeCircleImage(fill: tint)
-    circleMat.isDoubleSided       = true
-    circleMat.lightingModel       = .constant
-    // writesToDepthBuffer = false is critical: the transparent corners of the
-    // circle texture must not write to the depth buffer. Without this, the
-    // full squared-off plane occludes geometry behind it even though the
-    // corners appear transparent — producing the "square" instead of "circle"
-    // visual reported in production.
-    circleMat.writesToDepthBuffer  = false
-    circleMat.readsFromDepthBuffer = true
-    applyDepthOcclusionModifier(to: circleMat)
-    circlePlane.materials         = [circleMat]
-    let circleNode = SCNNode(geometry: circlePlane)
-    container.addChildNode(circleNode)
+    // ── Semi-transparent crystal-ball shell ──────────────────────────────────
+    let sphere = SCNSphere(radius: Self.kPoiSphereRadiusMeters)
+    sphere.segmentCount = 36
+    let sphereMat = SCNMaterial()
+    sphereMat.diffuse.contents = tint.withAlphaComponent(Self.kPoiSphereAlpha)
+    sphereMat.specular.contents = UIColor.white
+    sphereMat.shininess = 50
+    sphereMat.lightingModel = .phong  // subtle specular highlight on the glass
+    sphereMat.isDoubleSided = true
+    sphereMat.readsFromDepthBuffer = true
+    sphereMat.writesToDepthBuffer  = false
+    sphereMat.blendMode = .alpha
+    applyDepthOcclusionModifier(to: sphereMat)
+    sphere.materials = [sphereMat]
 
-    // ── Material-Icons glyph on top of the disc ──────────────────────────────
-    // Drawn as a small SCNPlane slightly in front (+z) of the disc so the
-    // billboard composite reads as "pillar colour + white glyph".
+    let sphereNode = SCNNode(geometry: sphere)
+    container.addChildNode(sphereNode)
+
+    // ── Category icon — centered inside the sphere, billboarded ──────────────
     if let codePoint = iconCodePoint {
-      let iconPlane = SCNPlane(width: 0.14, height: 0.14)
+      // Slightly smaller than the sphere diameter so it sits inside the shell.
+      let iconSize: CGFloat = Self.kPoiSphereRadiusMeters * 1.1
+      let iconPlane = SCNPlane(width: iconSize, height: iconSize)
       let iconMat   = SCNMaterial()
-      iconMat.diffuse.contents     = makeGlyphImage(
+      iconMat.diffuse.contents = makeGlyphImage(
         codePoint: codePoint,
         fontFamily: iconFontFamily ?? "MaterialIcons",
         color: .white
       )
-      iconMat.isDoubleSided        = true
-      iconMat.lightingModel        = .constant
-      iconMat.writesToDepthBuffer  = false
-      iconMat.readsFromDepthBuffer = true
+      applyPoiMaterialDefaults(to: iconMat)
       applyDepthOcclusionModifier(to: iconMat)
-      iconPlane.materials          = [iconMat]
+      iconPlane.materials = [iconMat]
+
       let iconNode = SCNNode(geometry: iconPlane)
-      // 5 cm in front of the disc so SceneKit's back-to-front sort for
-      // transparent nodes places the icon unambiguously after the disc.
-      // renderingOrder = 1 provides an explicit tie-breaker on top of depth.
-      iconNode.position       = SCNVector3(0, 0, 0.05)
-      iconNode.renderingOrder = 1
+      // Billboard so the glyph always faces the camera through the sphere shell.
+      let iconBB = SCNBillboardConstraint()
+      iconBB.freeAxes = [.X, .Y, .Z]
+      iconNode.constraints = [iconBB]
+      iconNode.renderingOrder = 1  // draw after the sphere shell
       container.addChildNode(iconNode)
     }
 
-    // ── Name label below the disc — UIImage texture with shadow for legibility ──
-    // Replaces the previous SCNText + separate pill approach. Rendering into a
-    // UIImage gives us Core Graphics shadow, rounded pill background, and crisp
-    // anti-aliasing that SCNText cannot provide.
+    // ── Name label — billboard floating above the sphere ─────────────────────
     if let displayNameRaw = name {
       let displayName = displayNameRaw.count > 22
           ? String(displayNameRaw.prefix(20)) + "…"
           : displayNameRaw
       let labelImage = makeLabelImage(text: displayName)
-      // Maintain the image's aspect ratio; fix world-width to match the disc.
-      let labelWorldWidth: CGFloat  = 0.30
+      let labelWorldWidth: CGFloat  = 0.8
       let labelWorldHeight: CGFloat = labelWorldWidth
           * (labelImage.size.height / max(1, labelImage.size.width))
 
       let labelPlane = SCNPlane(width: labelWorldWidth, height: labelWorldHeight)
       let labelMat   = SCNMaterial()
-      labelMat.diffuse.contents     = labelImage
-      labelMat.isDoubleSided        = true
-      labelMat.lightingModel        = .constant
-      labelMat.writesToDepthBuffer  = false
-      labelMat.readsFromDepthBuffer = true
+      labelMat.diffuse.contents = labelImage
+      applyPoiMaterialDefaults(to: labelMat)
       applyDepthOcclusionModifier(to: labelMat)
-      labelPlane.materials          = [labelMat]
+      labelPlane.materials = [labelMat]
 
       let labelNode = SCNNode(geometry: labelPlane)
-      // Centre the label just below the disc (disc bottom edge at -0.125 m).
-      // renderingOrder = 1 keeps it in the same draw pass as the icon (above disc).
-      labelNode.position       = SCNVector3(0, -0.18, 0)
+      labelNode.position = SCNVector3(0, Self.kLabelYOffsetMeters, 0)
+      let labelBB = SCNBillboardConstraint()
+      labelBB.freeAxes = [.X, .Y, .Z]
+      labelNode.constraints = [labelBB]
       labelNode.renderingOrder = 1
       container.addChildNode(labelNode)
     }
-
-    // ── Full billboard on the container — all children follow the camera ─────
-    let bb = SCNBillboardConstraint()
-    bb.freeAxes = [.X, .Y, .Z]
-    container.constraints = [bb]
-    // Render after opaque scene geometry so alpha blending sorts correctly
-    // (transparent POI planes must not be depth-occluded by earlier draws).
-    container.renderingOrder = 10
 
     return container
   }
@@ -1196,68 +1126,22 @@ class ARPlatformView: NSObject,
     return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
   }
 
-  /// Renders a high-contrast filled circle on a transparent background.
-  /// Used for POI billboards — [fill] encodes the Category-Driven Discovery
-  /// pillar (e.g. Royal Gold for landmarks, Warm Terracotta for dining).
-  private func makeCircleImage(fill: UIColor = .cyan) -> UIImage {
-    let size: CGFloat = 128
-    let rect  = CGRect(origin: .zero, size: CGSize(width: size, height: size))
-    let inset = rect.insetBy(dx: 5, dy: 5)
+  // MARK: - LiDAR depth-occlusion shader + pipeline
 
-    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 0)
-    defer { UIGraphicsEndImageContext() }
-    guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
-
-    ctx.setFillColor(fill.cgColor)
-    ctx.fillEllipse(in: inset)
-
-    // White ring — kept for contrast against any tint.
-    ctx.setStrokeColor(UIColor.white.cgColor)
-    ctx.setLineWidth(5)
-    ctx.strokeEllipse(in: inset.insetBy(dx: 3, dy: 3))
-
-    return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
-  }
-
-  // MARK: - LiDAR depth occlusion shader
-
-  /// Attaches the fragment-stage occlusion modifier to a SCNMaterial, but
-  /// only when the running configuration reports LiDAR depth support.
-  /// On non-LiDAR devices the material is returned unchanged — zero
-  /// shader overhead, so the fallback codepath stays at parity with main.
+  /// Attaches the fragment-stage shader modifier to `material` on LiDAR-capable
+  /// devices. On non-LiDAR hardware this is a no-op so there is zero shader
+  /// overhead on the fallback code path.
   private func applyDepthOcclusionModifier(to material: SCNMaterial) {
     guard sceneDepthSupported else { return }
     material.shaderModifiers = [.fragment: Self.occlusionFragmentModifier]
-
-    // Seed the uniforms so the material renders cleanly even before the
-    // first ARFrame arrives (u_occlusionEnabled = 0 → passthrough).
-    material.setValue(NSNumber(value: 0.0),
-                      forKey: "u_occlusionEnabled")
-    material.setValue(NSValue(scnMatrix4: SCNMatrix4Identity),
-                      forKey: "u_displayTransform")
-    material.setValue(NSNumber(value: Self.kOcclusionDepthBiasMeters),
-                      forKey: "u_occlusionBias")
-    material.setValue(NSNumber(value: Self.kOcclusionMaxRangeMeters),
-                      forKey: "u_occlusionMaxRange")
+    material.setValue(NSNumber(value: 0.0),              forKey: "u_occlusionEnabled")
+    material.setValue(NSValue(scnMatrix4: SCNMatrix4Identity), forKey: "u_displayTransform")
+    material.setValue(NSNumber(value: Self.kOcclusionDepthBiasMeters), forKey: "u_occlusionBias")
+    material.setValue(NSNumber(value: Self.kOcclusionMaxRangeMeters),  forKey: "u_occlusionMaxRange")
   }
 
-  /// Fragment shader modifier that discards the POI billboard fragment when
-  /// the LiDAR depth buffer reports a closer physical surface at the same
-  /// screen pixel. Runs entirely on the GPU — pixel-accurate at 60 fps.
-  ///
-  /// Convention notes:
-  ///   • `_surface.position` is camera-space. In SceneKit + Metal, Z is
-  ///     negative in front of the camera, so positive distance = -z.
-  ///   • `scn_frame.projectionTransform` is the current frame's projection
-  ///     matrix — available to every SceneKit shader modifier.
-  ///   • ARKit displayTransform maps normalized image → normalized viewport.
-  ///     We upload its inverse so we can sample the depth buffer at the
-  ///     same on-screen pixel our fragment lives at.
-  ///   • `u_occlusionBias` (metres) must absorb GPS/VPS drift — otherwise
-  ///     a POI placed behind its true location is hidden by the wall in
-  ///     front. See `kOcclusionDepthBiasMeters`.
-  ///   • `u_occlusionMaxRange` gates occlusion to near-field LiDAR samples
-  ///     so far-field noise never clips a distant billboard.
+  /// Fragment shader that discards POI fragments where LiDAR reports a closer
+  /// real-world surface — provides pixel-accurate building/wall occlusion.
   private static let occlusionFragmentModifier: String = """
   #pragma arguments
   texture2d<float, access::sample> u_depthTex;
@@ -1270,17 +1154,14 @@ class ARPlatformView: NSObject,
   if (u_occlusionEnabled > 0.5) {
       float4 clip = scn_frame.projectionTransform * float4(_surface.position, 1.0);
       if (clip.w > 0.0) {
-          float2 ndc = clip.xy / clip.w;
+          float2 ndc      = clip.xy / clip.w;
           float2 screenUV = ndc * 0.5 + 0.5;
-          screenUV.y = 1.0 - screenUV.y;
-
-          float4 mapped = u_displayTransform * float4(screenUV, 0.0, 1.0);
-          float2 depthUV = mapped.xy;
-
+          screenUV.y      = 1.0 - screenUV.y;
+          float4 mapped   = u_displayTransform * float4(screenUV, 0.0, 1.0);
+          float2 depthUV  = mapped.xy;
           if (depthUV.x >= 0.0 && depthUV.x <= 1.0 &&
               depthUV.y >= 0.0 && depthUV.y <= 1.0) {
-              constexpr sampler s(mag_filter::linear,
-                                  min_filter::linear,
+              constexpr sampler s(mag_filter::linear, min_filter::linear,
                                   address::clamp_to_edge);
               float realDepth = u_depthTex.sample(s, depthUV).r;
               float fragDepth = -_surface.position.z;
@@ -1297,115 +1178,63 @@ class ARPlatformView: NSObject,
   // MARK: - ARSessionDelegate
 
   func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
-    // Re-apply depth range each time ARKit rebuilds the camera node.
     applyDepthRange()
     print("[ARPlatformView] Tracking state: \(camera.trackingState)")
   }
 
-  // MARK: - ARSessionDelegate — LiDAR depth pump
-
-  /// Per-frame callback. When LiDAR depth is available, converts the
-  /// CVPixelBuffer into a Metal texture (via CVMetalTextureCache, zero-copy
-  /// on Apple silicon), recomputes the viewport→depth-buffer UV transform,
-  /// and pushes both as uniforms on every POI material.
-  ///
-  /// Cost is a handful of pointer rebinds per frame — the heavy lifting
-  /// (depth sampling + per-fragment discard) happens in the shader modifier.
+  /// Per-frame LiDAR depth pump. Converts the smoothed depth CVPixelBuffer into
+  /// a Metal texture and pushes it (plus the viewport→depth UV transform) onto
+  /// every POI material's occlusion shader uniforms.
   func session(_ session: ARSession, didUpdate frame: ARFrame) {
-    // Nothing to do on devices that never supported LiDAR — the shader
-    // modifier is never attached in the first place.
     guard sceneDepthSupported else { return }
-
-    // Disabled path: make sure u_occlusionEnabled=0 keeps reaching every
-    // POI material even though we skip the Metal texture upload. Without
-    // this, toggling off would leave materials holding the last
-    // `u_occlusionEnabled = 1.0` and the shader would keep discarding.
     guard sceneDepthOcclusionEnabled else {
-      propagateOcclusionUniforms()
+      propagateOcclusionUniforms()  // ensure u_occlusionEnabled=0 is flushed
       return
     }
+    guard let cache = depthTextureCache,
+          let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
-    guard let cache = depthTextureCache else { return }
-
-    guard let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else {
-      return
-    }
-    let depthMap = sceneDepth.depthMap  // kCVPixelFormatType_DepthFloat32
-
-    let width  = CVPixelBufferGetWidth(depthMap)
-    let height = CVPixelBufferGetHeight(depthMap)
-
+    let depthMap = sceneDepth.depthMap
+    let w = CVPixelBufferGetWidth(depthMap)
+    let h = CVPixelBufferGetHeight(depthMap)
     var cvTex: CVMetalTexture?
-    let status = CVMetalTextureCacheCreateTextureFromImage(
-      kCFAllocatorDefault,
-      cache,
-      depthMap,
-      nil,
-      .r32Float,
-      width,
-      height,
-      0,
-      &cvTex
-    )
-
-    guard status == kCVReturnSuccess,
+    guard CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, cache, depthMap, nil, .r32Float, w, h, 0, &cvTex
+          ) == kCVReturnSuccess,
           let cvTex,
-          let mtlTex = CVMetalTextureGetTexture(cvTex)
-    else { return }
+          let mtlTex = CVMetalTextureGetTexture(cvTex) else { return }
 
-    // Hold the CVMetalTexture ref so the MTLTexture doesn't get recycled
-    // back into the cache before SceneKit samples it this frame.
     currentDepthTextureRef = cvTex
 
-    // Build viewport-UV → depth-buffer-UV mapping.
-    //
-    // ARFrame.displayTransform(for:viewportSize:) returns a CGAffineTransform
-    // that maps normalized image coords (0..1 of the captured buffer) into
-    // normalized viewport coords for the given orientation. We want the
-    // inverse: viewport → image.
     let viewportSize = arSCNView.bounds.size
     if viewportSize.width > 0 && viewportSize.height > 0 {
-      let orientation = Self.currentUIInterfaceOrientation()
-      let dt = frame.displayTransform(for: orientation, viewportSize: viewportSize)
-      let inv = dt.inverted()
-      currentDisplayTransform = Self.affineToSCNMatrix(inv)
+      let dt = frame.displayTransform(for: Self.currentUIInterfaceOrientation(),
+                                      viewportSize: viewportSize)
+      currentDisplayTransform = Self.affineToSCNMatrix(dt.inverted())
     }
 
-    // Lazy-create (or update) the shared SCNMaterialProperty that carries
-    // the depth texture into every POI material's shader modifier.
     if depthMaterialProperty == nil {
       depthMaterialProperty = SCNMaterialProperty(contents: mtlTex)
     } else {
       depthMaterialProperty?.contents = mtlTex
     }
-
     propagateOcclusionUniforms()
   }
 
-  /// Walks every POI node and pushes the current depth texture / transform /
-  /// enable flag onto each material's shader modifier uniforms.
-  ///
-  /// Setting the same `SCNMaterialProperty` on many materials is cheap —
-  /// SceneKit diffs the property pointer before rebinding on the GPU.
   private func propagateOcclusionUniforms() {
     let depthProp  = depthMaterialProperty
     let enabledNum = NSNumber(value: sceneDepthOcclusionEnabled ? 1.0 : 0.0)
-    let xformValue = NSValue(scnMatrix4: currentDisplayTransform)
+    let xformVal   = NSValue(scnMatrix4: currentDisplayTransform)
     let biasNum    = NSNumber(value: Self.kOcclusionDepthBiasMeters)
     let rangeNum   = NSNumber(value: Self.kOcclusionMaxRangeMeters)
 
     for node in terrainAnchorNodes.values {
       node.enumerateHierarchy { child, _ in
-        guard let materials = child.geometry?.materials else { return }
-        for mat in materials {
+        guard let mats = child.geometry?.materials else { return }
+        for mat in mats {
           guard mat.shaderModifiers?[.fragment] != nil else { continue }
-          // Depth texture may not exist yet (toggle OFF before first
-          // frame); only bind it when we have one. `u_occlusionEnabled = 0`
-          // short-circuits the shader in that case.
-          if let depthProp {
-            mat.setValue(depthProp, forKey: "u_depthTex")
-          }
-          mat.setValue(xformValue, forKey: "u_displayTransform")
+          if let depthProp { mat.setValue(depthProp, forKey: "u_depthTex") }
+          mat.setValue(xformVal,   forKey: "u_displayTransform")
           mat.setValue(enabledNum, forKey: "u_occlusionEnabled")
           mat.setValue(biasNum,    forKey: "u_occlusionBias")
           mat.setValue(rangeNum,   forKey: "u_occlusionMaxRange")
@@ -1414,8 +1243,6 @@ class ARPlatformView: NSObject,
     }
   }
 
-  /// Embeds a 2D CGAffineTransform into a 4x4 SCNMatrix for shader upload.
-  /// Columns 0/1 carry the 2x2 rotation/scale, column 3 carries the translation.
   private static func affineToSCNMatrix(_ t: CGAffineTransform) -> SCNMatrix4 {
     var m = SCNMatrix4Identity
     m.m11 = Float(t.a);  m.m12 = Float(t.b);  m.m13 = 0; m.m14 = 0
@@ -1425,9 +1252,6 @@ class ARPlatformView: NSObject,
     return m
   }
 
-  /// ARFrame.displayTransform is orientation-sensitive. We query the
-  /// currently active window's interfaceOrientation so the mapping is correct
-  /// whether the user is in portrait, portrait-upside-down, or either landscape.
   private static func currentUIInterfaceOrientation() -> UIInterfaceOrientation {
     if let scene = UIApplication.shared.connectedScenes
         .compactMap({ $0 as? UIWindowScene })

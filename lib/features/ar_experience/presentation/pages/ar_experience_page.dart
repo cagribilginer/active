@@ -65,9 +65,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   // ── Debug overlay ─────────────────────────────────────────────────────
   bool _showDebugOverlay = false;
   bool _featurePointsEnabled = false;
-  // Matches the native auto-on default for LiDAR-capable devices. The
-  // toggle is still only rendered when `sceneDepthSupported` is true, so
-  // this flag is inert on non-Pro hardware.
   bool _occlusionEnabled = true;
   bool _isVpsBlockingDialogShown = false;
 

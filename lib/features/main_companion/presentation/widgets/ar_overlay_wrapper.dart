@@ -53,7 +53,6 @@ class ArOverlayWrapper extends StatefulWidget {
 class _ArOverlayWrapperState extends State<ArOverlayWrapper> {
   bool _open                 = false;
   bool _featurePointsEnabled = false;
-  // Matches native auto-on default; rendered only when sceneDepthSupported.
   bool _occlusionEnabled     = true;
   bool _clearingAnchors      = false;
   bool _resettingSession     = false;
