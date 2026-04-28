@@ -32,6 +32,10 @@
 	<string>This app uses your location to provide navigation and nearby points of interest even in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Active reads your daily step count to display your activity progress in the status bar.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Active does not write any health data.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
 	<key>UIApplicationSceneManifest</key>
