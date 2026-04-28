@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,9 +41,30 @@ class StepCountNotifier extends AsyncNotifier<int> {
   }
 
   Future<int> _fetch() async {
-    final repo = getIt<HealthRepository>();
-    await repo.requestPermissions();
-    return repo.getTodayStepCount();
+    try {
+      final repo = getIt<HealthRepository>();
+
+      final granted = await repo.requestPermissions().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => false,
+      );
+
+      if (!granted) {
+        debugPrint(
+          '[StepCount] Health permission unavailable; showing 0 steps',
+        );
+        return 0;
+      }
+
+      return await repo.getTodayStepCount().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => 0,
+      );
+    } catch (e) {
+      // Keep the status pill stable even if DI/plugin fails.
+      debugPrint('[StepCount] fetch failed; showing 0 steps: $e');
+      return 0;
+    }
   }
 
   /// Manually triggers a one-off refresh (e.g. pulled-to-refresh).
