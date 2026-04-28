@@ -19,6 +19,7 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/main_companion/presentation/widgets/companion_mute_button.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
@@ -376,6 +377,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     const ProfileIconButton(size: 38),
+                    const SizedBox(height: 12),
+                    const CompanionMuteButton(),
                     const SizedBox(height: 12),
                     _NeoIconButton(
                       icon: _isArActive

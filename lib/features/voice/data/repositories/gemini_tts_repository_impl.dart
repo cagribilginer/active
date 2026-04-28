@@ -66,6 +66,15 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
   }
 
   @override
+  Future<void> setPlaybackVolume(double volume) async {
+    try {
+      await _player.setVolume(volume.clamp(0.0, 1.0));
+    } catch (e) {
+      debugPrint('[GeminiTTS] setPlaybackVolume error: $e');
+    }
+  }
+
+  @override
   Future<void> stop() async {
     try {
       await _player.stop();

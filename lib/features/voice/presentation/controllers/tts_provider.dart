@@ -1,15 +1,25 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'package:active/core/di/service_locator.dart';
+import 'package:active/features/voice/data/audio/tts_audio_session.dart';
 import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
+import 'package:active/features/voice/data/repositories/google_cloud_tts_repository_impl.dart';
 import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/voice/domain/usecases/speak_text_usecase.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // ─── Repository & use-case providers ────────────────────────────────────────
 
 /// Exposes the [TtsRepository] singleton registered in GetIt.
 final ttsRepositoryProvider = Provider<TtsRepository>(
   (ref) => getIt<TtsRepository>(),
+);
+
+/// Same TTS stack as [ttsRepositoryProvider], typed as [GoogleCloudTtsRepositoryImpl]
+/// so callers can use [GoogleCloudTtsRepositoryImpl.streamTextToSpeech].
+final googleCloudTtsRepositoryProvider = Provider<GoogleCloudTtsRepositoryImpl>(
+  (ref) => getIt<GoogleCloudTtsRepositoryImpl>(),
 );
 
 /// Exposes [SpeakTextUseCase] backed by the [ttsRepositoryProvider].
@@ -29,76 +39,83 @@ final class TtsStateIdle extends TtsState {
   const TtsStateIdle();
 }
 
-/// The Gemini TTS API has been called and audio is playing.
+/// The TTS API has been called and audio is playing.
 final class TtsStateSpeaking extends TtsState {
   const TtsStateSpeaking();
 }
 
 /// An error occurred during synthesis or playback.
 final class TtsStateError extends TtsState {
-  final String message;
   const TtsStateError(this.message);
+  final String message;
+}
+
+/// Phase + UI flags for the TTS stack (mute applies to [just_audio] volume).
+@immutable
+class TtsControllerState {
+  const TtsControllerState({
+    required this.phase,
+    this.isMuted = false,
+  });
+
+  final TtsState phase;
+  final bool isMuted;
+
+  TtsControllerState copyWith({
+    TtsState? phase,
+    bool? isMuted,
+  }) {
+    return TtsControllerState(
+      phase: phase ?? this.phase,
+      isMuted: isMuted ?? this.isMuted,
+    );
+  }
 }
 
 // ─── Notifier ────────────────────────────────────────────────────────────────
 
-/// Manages the TTS lifecycle and exposes [speak] / [stop] to the UI layer.
-///
-/// ## Usage from any widget or other notifier
-/// ```dart
-/// // Speak text:
-/// ref.read(ttsProvider.notifier).speak('Welcome to ACTIVE!');
-///
-/// // Stop playback:
-/// ref.read(ttsProvider.notifier).stop();
-///
-/// // Observe state:
-/// final ttsState = ref.watch(ttsProvider);
-/// if (ttsState is TtsStateSpeaking) { … }
-/// ```
-class TtsNotifier extends StateNotifier<TtsState> {
+/// Manages the TTS lifecycle and exposes [speak] / [stop] / [toggleMute].
+class TtsNotifier extends StateNotifier<TtsControllerState> {
   TtsNotifier({
     required SpeakTextUseCase speakUseCase,
     required TtsRepository repository,
   })  : _speakUseCase = speakUseCase,
-        _repository   = repository,
-        super(const TtsStateIdle());
+        _repository = repository,
+        super(const TtsControllerState(phase: TtsStateIdle()));
 
   final SpeakTextUseCase _speakUseCase;
-  final TtsRepository    _repository;
+  final TtsRepository _repository;
 
-  /// Synthesises and plays [text] via Gemini TTS.
-  ///
-  /// [voice] selects the Gemini pre-built voice; defaults to
-  /// [GeminiVoice.defaultVoice] when omitted.
-  ///
-  /// If audio is already playing, it is stopped before starting the new
-  /// request so back-to-back calls never overlap.
-  ///
-  /// Usage:
-  /// ```dart
-  /// // Default voice (Kore):
-  /// ref.read(ttsProvider.notifier).speak('Hello!');
-  ///
-  /// // Specific voice:
-  /// ref.read(ttsProvider.notifier).speak('Hello!', voice: GeminiVoice.aoede);
-  /// ```
   Future<void> speak(
     String text, {
     GeminiVoice voice = GeminiVoice.defaultVoice,
   }) async {
-    if (state is TtsStateSpeaking) {
+    if (state.phase is TtsStateSpeaking) {
       await _repository.stop();
     }
 
-    state = const TtsStateSpeaking();
+    state = state.copyWith(phase: const TtsStateSpeaking());
     try {
+      // ignore: avoid_print
+      print('🎧 BEFORE ensureTtsPlaybackThroughSilentSwitch');
+      await ensureTtsPlaybackThroughSilentSwitch();
+      // ignore: avoid_print
+      print('🎧 AFTER ensureTtsPlaybackThroughSilentSwitch');
       await _speakUseCase(SpeakTextParams(text: text, voice: voice));
-      state = const TtsStateIdle();
+      await _repository.setPlaybackVolume(state.isMuted ? 0.0 : 1.0);
+      state = state.copyWith(phase: const TtsStateIdle());
     } on GeminiTtsException catch (e) {
-      state = TtsStateError(e.message);
+      // ignore: avoid_print
+      print('❌ TTS ERROR: $e');
+      state = state.copyWith(phase: TtsStateError(e.message));
+    } on GoogleCloudTtsException catch (e) {
+      // ignore: avoid_print
+      print('❌ TTS ERROR: $e');
+      state = state.copyWith(phase: TtsStateError(e.message));
     } catch (e) {
-      state = TtsStateError(e.toString());
+      // ignore: avoid_print
+      print('❌ TTS ERROR: $e');
+      state = state.copyWith(phase: TtsStateError(e.toString()));
     }
   }
 
@@ -107,17 +124,25 @@ class TtsNotifier extends StateNotifier<TtsState> {
     try {
       await _repository.stop();
     } finally {
-      state = const TtsStateIdle();
+      state = state.copyWith(phase: const TtsStateIdle());
     }
+  }
+
+  /// Mutes or unmutes AI speech via [AudioPlayer] volume (does not cancel API calls).
+  Future<void> toggleMute() async {
+    final muted = !state.isMuted;
+    state = state.copyWith(isMuted: muted);
+    await _repository.setPlaybackVolume(muted ? 0.0 : 1.0);
   }
 }
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 /// Main entry point for TTS in the Riverpod widget tree.
-final ttsProvider = StateNotifierProvider<TtsNotifier, TtsState>(
+final ttsProvider =
+    StateNotifierProvider<TtsNotifier, TtsControllerState>(
   (ref) => TtsNotifier(
     speakUseCase: ref.watch(speakTextUseCaseProvider),
-    repository:   ref.watch(ttsRepositoryProvider),
+    repository: ref.watch(ttsRepositoryProvider),
   ),
 );

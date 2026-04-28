@@ -124,3 +124,6 @@ venv/
 .venv/
 __pycache__/
 *.pyc
+
+# Google Cloud Service Account Key
+assets/keys/gcp_credentials.json

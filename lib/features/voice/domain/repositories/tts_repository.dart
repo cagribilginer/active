@@ -20,6 +20,9 @@ abstract class TtsRepository {
   /// Stops any in-progress audio playback immediately.
   Future<void> stop();
 
+  /// Sets output level on the underlying player (`0.0` … `1.0`).
+  Future<void> setPlaybackVolume(double volume);
+
   /// Releases the underlying audio player and any held resources.
   Future<void> dispose();
 }

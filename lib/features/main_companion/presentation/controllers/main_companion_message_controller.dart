@@ -119,7 +119,9 @@ class MainCompanionMessageController {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
       }
 
-      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
+      if (!ref.read(ttsProvider).isMuted && response.ttsText.isNotEmpty) {
+        // ignore: avoid_print — explicit console diagnostics for TTS pipeline
+        print('🎙️ Sending text to TTS: ${response.ttsText}');
         unawaited(ref.read(ttsProvider.notifier).speak(response.ttsText));
       }
 

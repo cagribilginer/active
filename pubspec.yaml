@@ -34,6 +34,10 @@ dependencies:
   # Voice & Audio
   record: ^6.2.0
   just_audio: ^0.9.30
+  audio_session: ^0.1.25
+  grpc: ^5.1.0
+  protobuf: ^6.0.0
+  googleapis_auth: ^2.3.0
 
   # Device sensors
   battery_plus: ^6.0.3
@@ -54,6 +58,7 @@ dependencies:
   image_picker: ^1.1.2
 
   # Utilities
+  path_provider: ^2.1.5
   equatable: ^2.0.5
   dartz: ^0.10.1
   uuid: ^4.0.0
@@ -89,3 +94,4 @@ flutter:
 
   assets:
     - .env
+    - assets/keys/gcp_credentials.json

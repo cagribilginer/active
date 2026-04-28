@@ -1,21 +1,16 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 
 /// Glassmorphism status pill anchored at the top of the screen.
 ///
-/// Displays: compass heading placeholder, step count placeholder, mute toggle.
+/// Displays: compass heading placeholder, step count placeholder.
 /// Real sensor data (compass, pedometer) will be wired in a future branch.
-class StatusBarPill extends ConsumerWidget {
+class StatusBarPill extends StatelessWidget {
   const StatusBarPill({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final muted = ref.watch(ttsMutedProvider);
-
+  Widget build(BuildContext context) {
     return Center(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
@@ -45,19 +40,6 @@ class StatusBarPill extends ConsumerWidget {
                 const Text(
                   '—',
                   style: TextStyle(color: Colors.white60, fontSize: 13),
-                ),
-                _divider(),
-                GestureDetector(
-                  onTap: () => ref
-                      .read(ttsMutedProvider.notifier)
-                      .state = !muted,
-                  child: Icon(
-                    muted
-                        ? Icons.volume_off_outlined
-                        : Icons.volume_up_outlined,
-                    color: muted ? Colors.white60 : Colors.white,
-                    size: 15,
-                  ),
                 ),
               ],
             ),

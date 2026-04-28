@@ -5,9 +5,8 @@ import 'package:active/features/companion/domain/repositories/ai_agent_repositor
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
 import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
-import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
+import 'package:active/features/voice/data/repositories/google_cloud_tts_repository_impl.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
@@ -62,7 +61,7 @@ Future<void> setupServiceLocator() async {
 
 
   _setupHttpClient();
-  _setupGeminiTts();
+  _setupCloudTts();
   _setupVoiceRepository();
   _setupAIAgentRepository();
   _setupUserProfileRepository();
@@ -247,21 +246,18 @@ void _setupHttpClient() {
   getIt.registerSingleton<http.Client>(http.Client());
 }
 
-/// Register Gemini TTS datasource and repository.
+/// Register Google Cloud TTS (gRPC SynthesizeSpeech, MP3 file playback) + repository.
 ///
-/// The A.C.T.I.V.E. backend handles LLM via Claude on Bedrock; Gemini is used
-/// **only** for text-to-speech synthesis here.
-void _setupGeminiTts() {
-  getIt.registerLazySingleton<GeminiTtsDatasource>(
-    () => GeminiTtsDatasource(client: getIt<http.Client>()),
+/// Service account JSON: `assets/keys/gcp_credentials.json`.
+void _setupCloudTts() {
+  getIt.registerLazySingleton<GoogleCloudTtsRepositoryImpl>(
+    () => GoogleCloudTtsRepositoryImpl(httpClient: getIt<http.Client>()),
   );
 
   getIt.registerLazySingleton<TtsRepository>(
-    () => GeminiTtsRepositoryImpl(
-      datasource: getIt<GeminiTtsDatasource>(),
-    ),
+    () => getIt<GoogleCloudTtsRepositoryImpl>(),
   );
-  debugPrint('✅ [DI] GeminiTtsRepository registered');
+  debugPrint('✅ [DI] GoogleCloudTtsRepository (SynthesizeSpeech MP3) registered');
 }
 
 /// Register Voice / STT feature repositories.
