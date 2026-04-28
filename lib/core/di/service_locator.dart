@@ -1,6 +1,9 @@
 import 'package:active/core/config/app_env.dart';
 import 'package:active/features/companion/data/repositories/ai_agent_repository_impl.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/features/health/data/datasources/health_kit_datasource.dart';
+import 'package:active/features/health/data/repositories/health_repository_impl.dart';
+import 'package:active/features/health/domain/repositories/health_repository.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
@@ -65,6 +68,7 @@ Future<void> setupServiceLocator() async {
   _setupGeminiTts();
   _setupVoiceRepository();
   _setupAIAgentRepository();
+  _setupHealthRepository();
   _setupUserProfileRepository();
   _setupAdaptiveUiRepository();
 
@@ -269,6 +273,19 @@ void _setupVoiceRepository() {
     () => VoiceRepositoryImpl(stt: getIt<GoogleCloudSttDatasource>()),
   );
   debugPrint('✅ [DI] VoiceRepository (Google Cloud STT) registered');
+}
+
+/// Register Health feature — HealthKit datasource + repository.
+///
+/// iOS-only: the [HealthKitDatasource] wraps the `health` plugin which
+/// delegates to Apple HealthKit at runtime. On non-iOS platforms the
+/// repository is still registered but every call will return 0 / false.
+void _setupHealthRepository() {
+  getIt.registerLazySingleton<HealthKitDatasource>(HealthKitDatasource.new);
+  getIt.registerLazySingleton<HealthRepository>(
+    () => HealthRepositoryImpl(datasource: getIt<HealthKitDatasource>()),
+  );
+  debugPrint('✅ [DI] HealthRepository registered');
 }
 
 /// Register User Profile feature repositories
