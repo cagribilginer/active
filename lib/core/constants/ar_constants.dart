@@ -52,7 +52,7 @@ const double kReanchorImprovementThreshold = 5.0;
 /// rendered as an AR sphere. POIs beyond this cutoff are skipped during
 /// placement and removed during proximity refresh, so the scene only shows
 /// beacons that feel connected to the user's immediate surroundings.
-const double kMaxBeaconRenderMeters = 80.0;
+const double kMaxBeaconRenderMeters = 40.0;
 
 /// Upper bound on simultaneously live AR anchors.
 ///
@@ -63,14 +63,14 @@ const int kMaxActiveBeacons = 10;
 
 /// Device drift (metres) from the last placement position that triggers a
 /// proximity refresh — far beacons removed, newly-nearby POIs added.
-const double kProximityRefreshMeters = 20.0;
+const double kProximityRefreshMeters = 10.0;
 
 /// Movement threshold (metres) for re-emitting the discovered-POIs stream
 /// so UI surfaces (Nearby Places sheet, compass overlay) recompute their
 /// "X m away" labels as the user walks. Cheaper than the full proximity
 /// refresh — no Places fetch, no anchor mutation, just a fresh snapshot
 /// with distances computed from the current GPS position.
-const double kDiscoveredDistanceEmitMeters = 10.0;
+const double kDiscoveredDistanceEmitMeters = 5.0;
 
 /// Constant visual-size factor.
 ///
