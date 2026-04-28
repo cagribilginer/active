@@ -6,8 +6,8 @@ class PlaceModel {
     required this.name,
     required this.lat,
     required this.lng,
-    required this.rating,
-    required this.userRatingsTotal,
+    this.rating,
+    this.userRatingsTotal,
     this.openNow,
     this.types = const [],
     this.priceLevel,
@@ -18,8 +18,8 @@ class PlaceModel {
   final String name;
   final double lat;
   final double lng;
-  final double rating;
-  final int userRatingsTotal;
+  final double? rating;
+  final int? userRatingsTotal;
 
   /// `true` / `false` when the API supplied `opening_hours.open_now`;
   /// `null` when the venue has no hours data (common for newly-listed places).
@@ -59,8 +59,8 @@ class PlaceModel {
       name: json['name'] as String? ?? 'Unknown',
       lat: (location?['lat'] as num?)?.toDouble() ?? 0.0,
       lng: (location?['lng'] as num?)?.toDouble() ?? 0.0,
-      rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
-      userRatingsTotal: (json['user_ratings_total'] as num?)?.toInt() ?? 0,
+      rating: (json['rating'] as num?)?.toDouble(),
+      userRatingsTotal: (json['user_ratings_total'] as num?)?.toInt(),
       openNow: openingHours?['open_now'] as bool?,
       types: (json['types'] as List<dynamic>?)?.cast<String>() ?? const [],
       priceLevel: (json['price_level'] as num?)?.toInt(),
@@ -73,6 +73,7 @@ class PlaceModel {
         ? '${distanceKm!.toStringAsFixed(2)} km'
         : '?';
     final status = openNow == null ? 'UNKNOWN' : (openNow! ? 'OPEN' : 'CLOSED');
-    return '$name | ⭐ $rating ($userRatingsTotal) | $status | $dist';
+    final r = rating != null ? '⭐ ${rating!.toStringAsFixed(1)} ($userRatingsTotal)' : 'no rating';
+    return '$name | $r | $status | $dist';
   }
 }

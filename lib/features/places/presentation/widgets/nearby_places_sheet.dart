@@ -187,6 +187,12 @@ class _PoiTile extends StatelessWidget {
   final ArPoi      poi;
   final VoidCallback onTap;
 
+  static String _formatCount(int n) {
+    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(0)}K';
+    return n.toString();
+  }
+
   @override
   Widget build(BuildContext context) {
     final category = poi.category;
@@ -196,7 +202,9 @@ class _PoiTile extends StatelessWidget {
         ? '${(poi.distanceKm! * 1000).round()} m away'
         : null;
 
-    // Subtitle: prefer today's hours (when available), then category + distance.
+    // Subtitle: prefer today's exact hours range (when the Hive record has been
+    // enriched via a previous Place Details fetch), then fall back to
+    // category + distance.
     final hoursLabel = eval.todayHours;
     final String subtitle;
     if (hoursLabel != null && distLabel != null) {
@@ -208,6 +216,9 @@ class _PoiTile extends StatelessWidget {
     } else {
       subtitle = category.label;
     }
+
+    final rating = poi.rating;
+    final reviewCount = poi.userRatingsTotal;
 
     return ListTile(
       onTap: onTap,
@@ -222,17 +233,48 @@ class _PoiTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(
-        subtitle,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Colors.grey.shade600,
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            subtitle,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Colors.grey.shade600,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (rating != null) ...[
+            const SizedBox(height: 3),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.star_rounded, size: 13, color: Color(0xFFFFCC00)),
+                const SizedBox(width: 3),
+                Text(
+                  rating.toStringAsFixed(1),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF374151),
+                  ),
+                ),
+                if (reviewCount != null) ...[
+                  const SizedBox(width: 3),
+                  Text(
+                    '(${_formatCount(reviewCount)})',
+                    style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
       ),
       trailing: eval.status == OpeningStatus.unknown
           ? null
-          : _StatusBadge(eval: eval),
+          : PoiStatusChip(eval: eval),
     );
   }
 }
@@ -256,32 +298,6 @@ class _CategoryAvatar extends StatelessWidget {
         ),
         alignment: Alignment.center,
         child: Icon(category.icon, color: Colors.white, size: 22),
-      ),
-    );
-  }
-}
-
-/// Colour-coded opening-status badge for list tiles.
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.eval});
-
-  final OpeningEval eval;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: eval.status.listBgColor,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        eval.status.label,
-        style: TextStyle(
-          color: eval.status.listColor,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
       ),
     );
   }

@@ -8,11 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'package:active/core/di/service_locator.dart';
-
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
-import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_mini_map_debug_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
@@ -112,63 +109,31 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   // ── AR node tap → fetch + show card ──────────────────────���───────────────
 
-  Future<void> _onArNodeTapped(String nodeName) async {
+  void _onArNodeTapped(String nodeName) {
     debugPrint('[AR] Node tapped: $nodeName');
     if (!mounted) return;
 
-    // Primary path: the tapped node is a real-world POI currently rendered by
-    // the AR session. `activePoiById` also walks the Hive cache so taps still
-    // resolve after a session reset. When this resolves we seed the card with
-    // the POI's own category + name so the user never sees "Unknown Place"
-    // while Places enrichment is in flight.
+    // Seed the card instantly from the in-memory / Hive-cached ArPoi.
+    // Background enrichment from _enrichNearbyHours already populates
+    // weekday hours before the user taps, so no secondary fetch is needed.
     final livePoi = _arSessionService.activePoiById(nodeName);
-    if (livePoi != null) {
-      setState(() {
-        _showPoiCard = true;
-        _loadingDetails = true;
-        _poiDetails = PlaceDetails(
-          name: livePoi.name,
-          types: livePoi.types,
-          rating: livePoi.rating,
-          userRatingsTotal: livePoi.userRatingsTotal,
-          isOpen: livePoi.openNow,
-          placeId: livePoi.placeId,
-          priceLevel: livePoi.priceLevel,
-          crowdLevel: livePoi.estimatedCrowdLevel,
-        );
-      });
+    if (livePoi == null) return;
 
-      final enriched = await PlaceDetailsService.fetch(
-        query: livePoi.name,
-        lat: livePoi.lat,
-        lng: livePoi.lng,
-        // Pass the already-known placeId to skip the Find Place hop and go
-        // straight to the Place Details API (which returns weekday_text).
+    setState(() {
+      _showPoiCard = true;
+      _loadingDetails = false;
+      _poiDetails = PlaceDetails(
+        name: livePoi.name,
+        types: livePoi.types,
+        rating: livePoi.rating,
+        userRatingsTotal: livePoi.userRatingsTotal,
+        isOpen: livePoi.openNow,
         placeId: livePoi.placeId,
+        priceLevel: livePoi.priceLevel,
+        openingWeekdayText: livePoi.openingWeekdayText,
+        crowdLevel: livePoi.estimatedCrowdLevel,
       );
-      if (!mounted) return;
-
-      // Write enriched opening hours back into the Hive cache so that
-      // subsequent opens of the Nearby Places sheet show correct status badges
-      // and hours strings without another network call.
-      if (enriched != null && enriched.openingWeekdayText.isNotEmpty) {
-        unawaited(
-          getIt<NearbyPoiService>().enrichCacheWithHours(
-            placeId: livePoi.placeId,
-            weekdayText: enriched.openingWeekdayText,
-            openNow: enriched.isOpen,
-          ),
-        );
-      }
-
-      setState(() {
-        _poiDetails = (enriched ?? _poiDetails)?.copyWith(
-          crowdLevel: livePoi.estimatedCrowdLevel,
-        );
-        _loadingDetails = false;
-      });
-      return;
-    }
+    });
   }
 
   void _closePoiCard() {
@@ -226,10 +191,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     if (_hasShownVpsBlockingDialogThisSession) return;
 
     _hasShownVpsBlockingDialogThisSession = true;
-    await showVpsUnavailableDialog();
+    final result = await showVpsUnavailableDialog();
 
     if (!mounted) return;
-    await _pauseAr();
+    if (result == VpsUnavailableDialogResult.exitAr) {
+      await _pauseAr();
+    }
   }
 
   Future<void> _onARGeospatialViewCreated(

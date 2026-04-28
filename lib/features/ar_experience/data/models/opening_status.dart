@@ -246,3 +246,32 @@ abstract final class OpeningStatusHelper {
     return names[(weekday - 1).clamp(0, 6)];
   }
 }
+
+// ── Shared status chip widget ─────────────────────────────────────────────────
+
+/// Colour-coded opening-status badge used in both the Nearby Places list tiles
+/// and the POI detail sheet.  Renders identically on any light background.
+class PoiStatusChip extends StatelessWidget {
+  const PoiStatusChip({super.key, required this.eval});
+
+  final OpeningEval eval;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: eval.status.listBgColor,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        eval.status.label,
+        style: TextStyle(
+          color: eval.status.listColor,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}

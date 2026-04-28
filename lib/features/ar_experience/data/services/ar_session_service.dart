@@ -24,6 +24,7 @@ import 'package:active/core/constants/ar_constants.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/places/domain/place_category.dart';
@@ -536,11 +537,105 @@ class ArSessionService {
       }
       _emitDiscoveredPois();
       debugPrint('[AR] GPS-first discovery: ${pois.length} POIs populated');
+
+      // Background-enrich the closest POIs with weekday opening hours so the
+      // Nearby Places list shows exact hours without requiring a tap first.
+      // Only fetches for records that don't already have hours in Hive.
+      unawaited(_enrichNearbyHours(pois));
     } catch (e) {
       debugPrint('[AR] _discoverPois (non-fatal): $e');
       // _discoveryStarted stays true — rely on the proximity refresh to retry
       // when the user moves rather than hammering Places on every poll tick.
     }
+  }
+
+  /// Enriches the closest [_kEnrichBatchSize] POIs with weekday opening hours
+  /// from the Place Details API, writing each result back into Hive and the
+  /// in-memory map so the Nearby Places list updates incrementally.
+  ///
+  /// Skips POIs that already have hours cached (from a previous session or tap).
+  /// Runs fire-and-forget after GPS-first discovery.
+  static const int _kEnrichBatchSize = 30;
+
+  Future<void> _enrichNearbyHours(List<ArPoi> pois) async {
+    if (!getIt.isRegistered<NearbyPoiService>()) return;
+    final nearbyService = getIt<NearbyPoiService>();
+
+    // Sort by distance and take the closest N that lack weekday hours.
+    final toEnrich = [...pois]
+      ..sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
+
+    var enriched = 0;
+    for (final poi in toEnrich) {
+      if (enriched >= _kEnrichBatchSize) break;
+      if (poi.openingWeekdayText.isNotEmpty) continue;
+
+      try {
+        final details = await PlaceDetailsService.fetch(
+          query: poi.name,
+          lat: poi.lat,
+          lng: poi.lng,
+          placeId: poi.placeId,
+        );
+        if (details == null || details.openingWeekdayText.isEmpty) continue;
+
+        await nearbyService.enrichCacheWithHours(
+          placeId: poi.placeId,
+          weekdayText: details.openingWeekdayText,
+          openNow: details.isOpen,
+        );
+
+        // Patch the in-memory entry so the list refreshes without another
+        // Places fetch, then emit immediately so each row updates as it arrives.
+        final existing = _allDiscoveredPois[poi.placeId];
+        if (existing != null) {
+          _allDiscoveredPois[poi.placeId] = ArPoi(
+            placeId: existing.placeId,
+            name: existing.name,
+            lat: existing.lat,
+            lng: existing.lng,
+            rating: existing.rating,
+            userRatingsTotal: existing.userRatingsTotal,
+            openNow: details.isOpen ?? existing.openNow,
+            types: existing.types,
+            priceLevel: existing.priceLevel,
+            distanceKm: existing.distanceKm,
+            openingWeekdayText: details.openingWeekdayText,
+          );
+          _emitDiscoveredPois();
+        }
+
+        enriched++;
+        debugPrint('[AR] enriched hours: ${poi.name}');
+      } catch (e) {
+        debugPrint('[AR] _enrichNearbyHours ${poi.placeId} (non-fatal): $e');
+      }
+    }
+  }
+
+  /// Called by the tap handler after Place Details enrichment completes, so
+  /// the Nearby Places list reflects the newly-cached hours without a reload.
+  void updatePoiHours({
+    required String placeId,
+    required List<String> weekdayText,
+    bool? openNow,
+  }) {
+    final existing = _allDiscoveredPois[placeId];
+    if (existing == null) return;
+    _allDiscoveredPois[placeId] = ArPoi(
+      placeId: existing.placeId,
+      name: existing.name,
+      lat: existing.lat,
+      lng: existing.lng,
+      rating: existing.rating,
+      userRatingsTotal: existing.userRatingsTotal,
+      openNow: openNow ?? existing.openNow,
+      types: existing.types,
+      priceLevel: existing.priceLevel,
+      distanceKm: existing.distanceKm,
+      openingWeekdayText: weekdayText,
+    );
+    _emitDiscoveredPois();
   }
 
   // ── Beacon placement ──────────────────────────────────────────────────────────
@@ -972,6 +1067,7 @@ class ArSessionService {
             types: p.types,
             priceLevel: p.priceLevel,
             distanceKm: km,
+            openingWeekdayText: p.openingWeekdayText,
           );
         })
         .toList(growable: false);

@@ -8,8 +8,8 @@ import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
-import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/data/models/opening_status.dart';
+import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
@@ -22,6 +22,7 @@ import 'package:active/features/ar_experience/presentation/widgets/ar_poi_compas
 import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_status_overlay.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
+
 /// AR Experience Page — Geospatial mode with hAcc-gated beacon placement.
 ///
 /// Flow:
@@ -196,8 +197,27 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     // precision.  The _buildVpsWarningLayer() overlay stays visible as an
     // ongoing indicator.
     _isVpsBlockingDialogShown = true;
-    await showVpsUnavailableDialog();
+    final result = await showVpsUnavailableDialog();
     _isVpsBlockingDialogShown = false;
+
+    if (!mounted) return;
+    if (result == VpsUnavailableDialogResult.exitAr) {
+      _confidenceSub?.cancel();
+      _confidenceSub = null;
+      _stopScanHintTimer();
+      _anchorBannerTimer?.cancel();
+      _locationVerifiedTimer?.cancel();
+      setState(() {
+        _isArActive = false;
+        _anchorPlacedBannerName = null;
+        _showLocationVerified = false;
+        _showDebugOverlay = false;
+        _featurePointsEnabled = false;
+      });
+      ref.read(geospatialProvider.notifier).reset();
+      ref.read(arExperienceNotifierProvider.notifier).reset();
+      return;
+    }
 
     if (mounted) setState(() {});
   }
@@ -1073,29 +1093,14 @@ class _InfoRow extends StatelessWidget {
 // ── Real-world POI bottom sheet ────────────────────────────────────────────
 
 /// Renders the rich Places card (rating, status, type, crowd, price level).
-/// Seeds from the in-memory [ArPoi] so the user sees content immediately,
-/// then asynchronously enriches with [PlaceDetailsService] for fields that
-/// Nearby Search doesn't return (e.g. weekday opening hours, price level).
-class _RealPoiDetailSheet extends StatefulWidget {
+/// All data comes from the in-memory [ArPoi] — background enrichment in
+/// [ArSessionService._enrichNearbyHours] populates weekday hours before the
+/// user taps, so no secondary network call is needed here.
+class _RealPoiDetailSheet extends StatelessWidget {
   const _RealPoiDetailSheet({required this.poi});
   final ArPoi poi;
 
-  @override
-  State<_RealPoiDetailSheet> createState() => _RealPoiDetailSheetState();
-}
-
-class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
-  PlaceDetails? _details;
-  bool _enriching = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _details = _seedFromArPoi(widget.poi);
-    _enrich();
-  }
-
-  PlaceDetails _seedFromArPoi(ArPoi p) => PlaceDetails(
+  PlaceDetails _detailsFromPoi(ArPoi p) => PlaceDetails(
     name: p.name,
     rating: p.rating,
     userRatingsTotal: p.userRatingsTotal,
@@ -1103,37 +1108,13 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
     isOpen: p.openNow,
     placeId: p.placeId,
     priceLevel: p.priceLevel,
+    openingWeekdayText: p.openingWeekdayText,
     crowdLevel: p.estimatedCrowdLevel,
   );
 
-  Future<void> _enrich() async {
-    try {
-      final fresh = await PlaceDetailsService.fetch(
-        query: widget.poi.name,
-        lat: widget.poi.lat,
-        lng: widget.poi.lng,
-        placeId: widget.poi.placeId,
-      );
-      if (!mounted) return;
-      if (fresh == null) {
-        // API unavailable — keep the seed data from ArPoi.
-        setState(() => _enriching = false);
-        return;
-      }
-      setState(() {
-        // Keep the locally-derived crowd estimate; let the API fill the rest.
-        _details = fresh.copyWith(crowdLevel: _details?.crowdLevel);
-        _enriching = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _enriching = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final d = _details ?? _seedFromArPoi(widget.poi);
+    final d = _detailsFromPoi(poi);
 
     final eval = OpeningStatusHelper.evaluate(
       weekdayText: d.openingWeekdayText,
@@ -1195,12 +1176,6 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
                   ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              if (_enriching)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
             ],
           ),
           const SizedBox(height: 16),
@@ -1224,21 +1199,7 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
                   style: TextStyle(fontSize: 13, color: Colors.black54),
                 )
               else
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: eval.status.listBgColor,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    eval.status.label,
-                    style: TextStyle(
-                      color: eval.status.listColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
+                PoiStatusChip(eval: eval),
               if (eval.todayHours != null) ...[
                 const SizedBox(width: 8),
                 Text(
@@ -1253,10 +1214,10 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
           _InfoRow(label: 'Category', value: categoryLabel),
           _InfoRow(label: 'Crowd', value: d.crowdLevel ?? '—'),
           if (priceLabel != null) _InfoRow(label: 'Price', value: priceLabel),
-          if (widget.poi.distanceKm != null)
+          if (poi.distanceKm != null)
             _InfoRow(
               label: 'Distance',
-              value: '${(widget.poi.distanceKm! * 1000).toStringAsFixed(0)} m',
+              value: '${(poi.distanceKm! * 1000).toStringAsFixed(0)} m',
             ),
           if (d.openingWeekdayText.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -1279,7 +1240,7 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
           ],
           const SizedBox(height: 12),
           Text(
-            'Place ID: ${widget.poi.placeId}',
+            'Place ID: ${poi.placeId}',
             style: const TextStyle(color: Colors.grey, fontSize: 11),
           ),
         ],
