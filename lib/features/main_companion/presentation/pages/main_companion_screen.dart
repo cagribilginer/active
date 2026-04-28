@@ -19,6 +19,7 @@ import 'package:active/features/ar_experience/presentation/controllers/ar_experi
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:uuid/uuid.dart';
@@ -633,8 +634,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-            // ── 2D mini-map (heading-up, OSM tiles) ───────────────────────────
-            if (_isArActive)
+            // ── 2D mini-map — shown only while a navigation route is active.
+            // Hidden by default; surfaces when the user taps "Go" in the
+            // Nearby Places sheet (or any other caller populates
+            // activeRouteProvider) and disappears when the route is cleared.
+            if (ref.watch(activeRouteProvider) != null)
               Positioned(
                 left: 0,
                 right: 0,

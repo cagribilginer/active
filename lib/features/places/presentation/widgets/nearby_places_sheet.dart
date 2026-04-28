@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/models/opening_status.dart';
-import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/poi_category_filter_provider.dart';
+import 'package:active/features/navigation/presentation/controllers/start_route_action.dart';
 import 'package:active/features/places/domain/place_category.dart';
 
 /// Modal bottom sheet that lists every POI discovered within the Places
@@ -84,16 +83,7 @@ class NearbyPlacesSheet extends ConsumerWidget {
                         itemCount: pois.length,
                         separatorBuilder: (_, __) =>
                             const Divider(indent: 72, endIndent: 16),
-                        itemBuilder: (context, i) => _PoiTile(
-                          poi: pois[i],
-                          onTap: () {
-                            // Keep the sheet open; let the AR card surface on
-                            // top via MainCompanionScreen's nodeTaps listener.
-                            Navigator.of(context).pop();
-                            getIt<ArSessionService>()
-                                .simulateNodeTap(pois[i].placeId);
-                          },
-                        ),
+                        itemBuilder: (context, i) => _PoiTile(poi: pois[i]),
                       ),
               ),
             ],
@@ -181,11 +171,10 @@ class _DragHandle extends StatelessWidget {
   }
 }
 
-class _PoiTile extends StatelessWidget {
-  const _PoiTile({required this.poi, required this.onTap});
+class _PoiTile extends ConsumerWidget {
+  const _PoiTile({required this.poi});
 
-  final ArPoi      poi;
-  final VoidCallback onTap;
+  final ArPoi poi;
 
   static String _formatCount(int n) {
     if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
@@ -194,7 +183,7 @@ class _PoiTile extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final category = poi.category;
     final eval      = poi.openingEval;
 
@@ -221,7 +210,6 @@ class _PoiTile extends StatelessWidget {
     final reviewCount = poi.userRatingsTotal;
 
     return ListTile(
-      onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
       leading: _CategoryAvatar(category: category, dim: eval.shouldDim),
       title: Text(
@@ -272,9 +260,31 @@ class _PoiTile extends StatelessWidget {
           ],
         ],
       ),
-      trailing: eval.status == OpeningStatus.unknown
-          ? null
-          : PoiStatusChip(eval: eval),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (eval.status != OpeningStatus.unknown) ...[
+            PoiStatusChip(eval: eval),
+            const SizedBox(width: 8),
+          ],
+          FilledButton.tonalIcon(
+            onPressed: () {
+              // Dismiss immediately; route fetch is fire-and-forget and
+              // publishes its result via activeRouteProvider.
+              Navigator.of(context).pop();
+              startRouteToPoi(ref, poi);
+            },
+            icon: const Icon(Icons.navigation_rounded, size: 16),
+            label: const Text('Go'),
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

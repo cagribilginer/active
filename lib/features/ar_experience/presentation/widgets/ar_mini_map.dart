@@ -15,6 +15,8 @@ import 'package:latlong2/latlong.dart' hide Path;
 
 import 'package:active/core/config/app_env.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/companion/presentation/controllers/location_provider.dart';
+import 'package:active/features/navigation/data/models/route_result.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 
 /// 1x1 fully transparent PNG used as the fallback image for tiles that
@@ -225,12 +227,23 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     final locationAsync = ref.watch(arLocationStreamProvider);
     final route = ref.watch(activeRouteProvider);
 
-    final location = locationAsync.valueOrNull;
-    final hasFix = location?.latitude != null && location?.longitude != null;
-    final center = hasFix
-        ? LatLng(location!.latitude!, location.longitude!)
-        : _fallbackCenter;
-    final headingDeg = location?.smoothedHeading ?? 0.0;
+    // Prefer the AR session stream (gives us a smoothed heading), but when AR
+    // is inactive the stream never emits — fall back to the general geolocator
+    // provider so the map still pins to the user's real location.
+    final arLocation = locationAsync.valueOrNull;
+    final hasArFix =
+        arLocation?.latitude != null && arLocation?.longitude != null;
+    final fallbackLocation = hasArFix
+        ? null
+        : ref.watch(locationNotifierProvider).valueOrNull;
+    final hasFallbackFix = fallbackLocation != null;
+    final hasFix = hasArFix || hasFallbackFix;
+    final center = hasArFix
+        ? LatLng(arLocation!.latitude!, arLocation.longitude!)
+        : hasFallbackFix
+            ? LatLng(fallbackLocation.latitude, fallbackLocation.longitude)
+            : _fallbackCenter;
+    final headingDeg = arLocation?.smoothedHeading ?? 0.0;
     final headingRad = headingDeg * math.pi / 180.0;
 
     if (hasFix) _maybeRecenter(center);
@@ -251,21 +264,31 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       }
     }
 
-    return SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: ClipOval(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xFF0A1626),
-            border: Border.all(color: Colors.white70, width: 2),
-            shape: BoxShape.circle,
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x66000000),
-                blurRadius: 12,
-                offset: Offset(0, 4),
-              ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (route != null) ...[
+          _RouteEtaOverlay(
+            route: route,
+            onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+          ),
+          const SizedBox(height: 8),
+        ],
+        SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: ClipOval(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFF0A1626),
+                border: Border.all(color: Colors.white70, width: 2),
+                shape: BoxShape.circle,
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x66000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
             ],
           ),
           child: Stack(
@@ -364,6 +387,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
           ),
         ),
       ),
+    ),
+      ],
     );
   }
 }
@@ -390,6 +415,81 @@ class _RouteSplit {
   const _RouteSplit({required this.travelled, required this.remaining});
   final List<LatLng> travelled;
   final List<LatLng> remaining;
+}
+
+/// Compact pill shown above the mini-map while a route is active. Displays
+/// distance + walking duration and hosts the X that clears the route
+/// (which in turn hides the mini-map via the route-gated mount point).
+class _RouteEtaOverlay extends StatelessWidget {
+  const _RouteEtaOverlay({required this.route, required this.onCancel});
+
+  final RouteResult route;
+  final VoidCallback onCancel;
+
+  String get _distanceLabel {
+    final meters = route.distanceMeters;
+    if (meters < 1000) return '$meters m';
+    return '${(meters / 1000).toStringAsFixed(1)} km';
+  }
+
+  String get _durationLabel {
+    final minutes = (route.durationSeconds / 60).round();
+    if (minutes < 1) return '<1 min';
+    return '$minutes min';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xEE0A1626),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white24, width: 1),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 12, right: 4, top: 4, bottom: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.directions_walk_rounded,
+              size: 16,
+              color: Color(0xFF4FC3F7),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '$_distanceLabel · $_durationLabel',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 4),
+            InkWell(
+              onTap: onCancel,
+              borderRadius: BorderRadius.circular(20),
+              child: const Padding(
+                padding: EdgeInsets.all(4),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: Colors.white70,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _RadarGridPainter extends CustomPainter {

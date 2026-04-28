@@ -16,3 +16,13 @@ final activeRouteProvider =
     StateNotifierProvider<ActiveRouteNotifier, RouteResult?>(
       (ref) => ActiveRouteNotifier(),
     );
+
+/// Tracks the in-flight state of a route request initiated by UI actions
+/// (e.g. the "Go" button in the Nearby Places sheet). Separate from
+/// [activeRouteProvider] so the committed route model stays a simple
+/// `RouteResult?` — UIs that care about fetch progress watch this instead.
+enum RouteRequestStatus { idle, loading, failed }
+
+final routeRequestStatusProvider = StateProvider<RouteRequestStatus>(
+  (ref) => RouteRequestStatus.idle,
+);
