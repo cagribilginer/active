@@ -15,9 +15,28 @@ import 'package:active/features/ar_experience/data/models/cached_poi.dart';
 /// All Hive access is async-safe because [Hive.openBox] returns an already
 /// opened box handle after the first call.
 class PoiCache {
-  static const String _poiBoxName = 'poi_cache_v1';
-  static const String _metaBoxName = 'poi_cache_meta_v1';
+  // Version history
+  //   v1: radius 100 m, single Places call, no type filter.
+  //   v2: radius 500 m, single Places call, no type filter (retail-heavy).
+  //   v3: radius 500 m, per-pillar type fan-out (dining/nightlife/culture).
+  //
+  // Each bump wipes the previous generation so the stale, differently-shaped
+  // cache entries can't short-circuit the new fetch logic in
+  // [NearbyPoiService.fetchAround].
+  static const String _poiBoxName = 'poi_cache_v3';
+  static const String _metaBoxName = 'poi_cache_meta_v3';
   static const String _metaKey = 'origin';
+
+  // Previous box names — deleted on init so old generations don't linger on
+  // disk forever.
+  static const List<String> _legacyPoiBoxNames = [
+    'poi_cache_v1',
+    'poi_cache_v2',
+  ];
+  static const List<String> _legacyMetaBoxNames = [
+    'poi_cache_meta_v1',
+    'poi_cache_meta_v2',
+  ];
 
   Box<CachedPoi>? _poiBox;
   Box<PoiCacheMeta>? _metaBox;
@@ -28,11 +47,30 @@ class PoiCache {
   /// install), the boxes are deleted from disk and recreated empty so the app
   /// can continue without the cache — data will be re-fetched on next use.
   Future<void> init() async {
+    // One-shot cleanup of older cache generations. Safe to run every launch:
+    // [deleteBoxFromDisk] is a no-op if the box doesn't exist.
+    for (final name in _legacyPoiBoxNames) {
+      try {
+        await Hive.deleteBoxFromDisk(name);
+      } catch (e) {
+        debugPrint('[PoiCache] legacy delete $name non-fatal: $e');
+      }
+    }
+    for (final name in _legacyMetaBoxNames) {
+      try {
+        await Hive.deleteBoxFromDisk(name);
+      } catch (e) {
+        debugPrint('[PoiCache] legacy delete $name non-fatal: $e');
+      }
+    }
+
     try {
       _poiBox ??= await Hive.openBox<CachedPoi>(_poiBoxName);
       _metaBox ??= await Hive.openBox<PoiCacheMeta>(_metaBoxName);
     } catch (e) {
-      debugPrint('[PoiCache] init failed ($e) — wiping stale boxes and rebuilding');
+      debugPrint(
+        '[PoiCache] init failed ($e) — wiping stale boxes and rebuilding',
+      );
       await Hive.deleteBoxFromDisk(_poiBoxName);
       await Hive.deleteBoxFromDisk(_metaBoxName);
       _poiBox = await Hive.openBox<CachedPoi>(_poiBoxName);
@@ -104,11 +142,7 @@ class PoiCache {
   Future<void> updateOrigin(double lat, double lng) async {
     await _meta.put(
       _metaKey,
-      PoiCacheMeta(
-        originLat: lat,
-        originLng: lng,
-        recordedAt: DateTime.now(),
-      ),
+      PoiCacheMeta(originLat: lat, originLng: lng, recordedAt: DateTime.now()),
     );
   }
 
@@ -131,7 +165,7 @@ class PoiCache {
     if (origin == null) return false;
     final distKm =
         _haversineMeters(origin.originLat, origin.originLng, fromLat, fromLng) /
-            1000.0;
+        1000.0;
     if (distKm > km) {
       debugPrint(
         '[PoiCache] movement invalidation — ${distKm.toStringAsFixed(2)} km '
@@ -156,8 +190,8 @@ double _haversineMeters(double lat1, double lng1, double lat2, double lng2) {
   final phi2 = lat2 * math.pi / 180.0;
   final dPhi = (lat2 - lat1) * math.pi / 180.0;
   final dLam = (lng2 - lng1) * math.pi / 180.0;
-  final a = math.sin(dPhi / 2) * math.sin(dPhi / 2) +
-      math.cos(phi1) * math.cos(phi2) *
-          math.sin(dLam / 2) * math.sin(dLam / 2);
+  final a =
+      math.sin(dPhi / 2) * math.sin(dPhi / 2) +
+      math.cos(phi1) * math.cos(phi2) * math.sin(dLam / 2) * math.sin(dLam / 2);
   return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
 }

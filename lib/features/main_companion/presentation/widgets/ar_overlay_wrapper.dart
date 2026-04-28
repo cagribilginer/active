@@ -23,7 +23,6 @@
 
 import 'package:flutter/material.dart';
 
-import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 
 // ── Layout constants ──────────────────────────────────────────────────────────
@@ -54,6 +53,7 @@ class ArOverlayWrapper extends StatefulWidget {
 class _ArOverlayWrapperState extends State<ArOverlayWrapper> {
   bool _open                 = false;
   bool _featurePointsEnabled = false;
+  bool _occlusionEnabled     = true;
   bool _clearingAnchors      = false;
   bool _resettingSession     = false;
 
@@ -65,7 +65,14 @@ class _ArOverlayWrapperState extends State<ArOverlayWrapper> {
     final next = !_featurePointsEnabled;
     setState(() => _featurePointsEnabled = next);
     debugPrint('[AR_HUD] featurePoints → $next');
-    ARGeospatialController().setShowFeaturePoints(next);
+    widget.arSessionService.setShowFeaturePoints(next);
+  }
+
+  void _toggleOcclusion() {
+    final next = !_occlusionEnabled;
+    setState(() => _occlusionEnabled = next);
+    debugPrint('[AR_HUD] sceneDepthOcclusion → $next');
+    widget.arSessionService.setSceneDepthOcclusion(next);
   }
 
   Future<void> _clearAnchors() async {
@@ -124,10 +131,12 @@ class _ArOverlayWrapperState extends State<ArOverlayWrapper> {
           child:    _Sidebar(
             svc:                   widget.arSessionService,
             featurePointsEnabled:  _featurePointsEnabled,
+            occlusionEnabled:      _occlusionEnabled,
             clearingAnchors:       _clearingAnchors,
             resettingSession:      _resettingSession,
             onClose:               _togglePanel,
             onToggleFeaturePoints: _toggleFeaturePoints,
+            onToggleOcclusion:     _toggleOcclusion,
             onClearAnchors:        _clearAnchors,
             onResetSession:        _resetSession,
           ),
@@ -164,20 +173,24 @@ class _Sidebar extends StatelessWidget {
   const _Sidebar({
     required this.svc,
     required this.featurePointsEnabled,
+    required this.occlusionEnabled,
     required this.clearingAnchors,
     required this.resettingSession,
     required this.onClose,
     required this.onToggleFeaturePoints,
+    required this.onToggleOcclusion,
     required this.onClearAnchors,
     required this.onResetSession,
   });
 
   final ArSessionService svc;
   final bool             featurePointsEnabled;
+  final bool             occlusionEnabled;
   final bool             clearingAnchors;
   final bool             resettingSession;
   final VoidCallback     onClose;
   final VoidCallback     onToggleFeaturePoints;
+  final VoidCallback     onToggleOcclusion;
   final VoidCallback     onClearAnchors;
   final VoidCallback     onResetSession;
 
@@ -264,6 +277,14 @@ class _Sidebar extends StatelessWidget {
                     value:    featurePointsEnabled,
                     onToggle: onToggleFeaturePoints,
                   ),
+                  if (svc.sceneDepthSupported) ...[
+                    const SizedBox(height: 6),
+                    _CheckRow(
+                      label:    'LiDAR Occlusion',
+                      value:    occlusionEnabled,
+                      onToggle: onToggleOcclusion,
+                    ),
+                  ],
                 ],
               ),
             ),

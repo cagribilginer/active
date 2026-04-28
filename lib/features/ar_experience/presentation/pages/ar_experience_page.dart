@@ -8,10 +8,11 @@ import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
-import 'package:active/features/ar_experience/domain/entities/ar_anchor_entity.dart';
+import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/geospatial_provider.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_debug_test_page.dart';
@@ -28,7 +29,7 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 ///   1. User taps "Start AR" → ARView initialises, native session configured.
 ///   2. [ArSessionService] polls horizontal accuracy every 2 s.
 ///   3. When hAcc ≤ 10 m, the service auto-places terrain anchors for nearby
-///      real-world POIs (production) or a local sphere (home-test).
+///      real-world POIs via [NearbyPoiService] + ARCore Geospatial.
 ///   4. Beacons are placed exactly once per AR session.
 class ArExperiencePage extends ConsumerStatefulWidget {
   const ArExperiencePage({super.key});
@@ -53,10 +54,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   String? _anchorPlacedBannerName;
   Timer? _anchorBannerTimer;
 
-  /// POIs shown on the compass overlay. Populated from real-world service
-  /// data (production) or mock POIs (home-test). Kept for the session lifetime.
-  List<PoiData> _activePois = const [];
-
   // ── Scan-hint toast ───────────────────────────────────────────────────────
   Timer? _scanHintTimer;
   bool _showScanHint = false;
@@ -69,6 +66,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   // ── Debug overlay ─────────────────────────────────────────────────────
   bool _showDebugOverlay = false;
   bool _featurePointsEnabled = false;
+  bool _occlusionEnabled = true;
   bool _isVpsBlockingDialogShown = false;
 
   @override
@@ -107,37 +105,11 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   void _onBeaconTapped(String nodeId) {
     if (!mounted) return;
 
-    // Real-world path — node name == Google Place ID.
     final realPoi = _arSessionService.activePoiById(nodeId);
-    if (realPoi != null) {
-      ref.read(geospatialProvider.notifier).markNodeTapped(realPoi.placeId);
-      _showRealPoiDetail(realPoi);
-      return;
-    }
+    if (realPoi == null) return;
 
-    // Home-test fallback — node name matches a mock POI id.
-    final pois = fetchMockPOIs();
-    final tapped = {for (final p in pois) p.id: p}[nodeId];
-    if (tapped == null) return;
-
-    ref.read(geospatialProvider.notifier).markNodeTapped(tapped.id);
-
-    final placed = ref.read(geospatialProvider).placedAnchors;
-    final anchor = placed.firstWhere(
-      (a) => a.poiId == tapped.id || a.id == tapped.id,
-      orElse: () => ArAnchorEntity(
-        id: tapped.id,
-        poiId: tapped.id,
-        poiName: tapped.name,
-        latitude: tapped.latitude,
-        longitude: tapped.longitude,
-        altitude: tapped.altitude,
-        description: tapped.description,
-        metadata: {'altitudeAboveTerrain': tapped.altitudeAboveTerrain},
-        createdAt: DateTime.now(),
-      ),
-    );
-    _showPoiDetail(anchor, tapped);
+    ref.read(geospatialProvider.notifier).markNodeTapped(realPoi.placeId);
+    _showRealPoiDetail(realPoi);
   }
 
   // ── Plane tap while calibrating ───────────────────────────────────────────
@@ -174,15 +146,8 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   void _onFirstAnchorPlaced(String anchorId) {
     if (!mounted) return;
-    // Real-world path: look up from the service's active POI map.
     final realPoi = _arSessionService.activePoiById(anchorId);
-    final displayName =
-        realPoi?.name ??
-        _activePois
-            .where((p) => p.id == anchorId)
-            .map((p) => p.name)
-            .firstOrNull ??
-        'Beacon';
+    final displayName = realPoi?.name ?? 'Beacon';
 
     _anchorBannerTimer?.cancel();
     setState(() => _anchorPlacedBannerName = displayName);
@@ -193,38 +158,16 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   // ── Anchor update handler ────────────────────────────────────────────────
 
-  /// Called when the session service emits an anchor update (real-world
-  /// beacons finished placing). Populates [_activePois] for the compass
-  /// overlay and Riverpod state.
+  /// Called when the session service emits an anchor update — kept as a
+  /// cheap hook to force a rebuild so banners / accuracy rows re-evaluate.
+  /// POI data itself flows through [filteredActivePoisProvider], so this
+  /// handler no longer seeds any local state.
   void _onAnchorUpdate(List<ArAnchorInfo> anchors) {
-    if (!mounted || kHomeTestMode) return;
-    final realPois = _arSessionService.activePois;
-    if (realPois.isEmpty) return;
-
-    _activePois = realPois.values.map(_arPoiToPoiData).toList();
-    ref
-        .read(geospatialProvider.notifier)
-        .setAnchors(
-          _activePois
-              .map(
-                (poi) => ArAnchorEntity(
-                  id: poi.id,
-                  poiId: poi.id,
-                  poiName: poi.name,
-                  latitude: poi.latitude,
-                  longitude: poi.longitude,
-                  altitude: poi.altitude,
-                  description: poi.description,
-                  metadata: {'altitudeAboveTerrain': poi.altitudeAboveTerrain},
-                  createdAt: DateTime.now(),
-                ),
-              )
-              .toList(),
-        );
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
   }
 
-  /// Bridges [ArPoi] (from NearbyPoiService) to [PoiData] (for compass overlay).
+  /// Bridges [ArPoi] (from the AR session) to [PoiData] (for compass overlay).
   static PoiData _arPoiToPoiData(ArPoi p) => PoiData(
     id: p.placeId,
     name: p.name,
@@ -232,6 +175,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     longitude: p.lng,
     altitude: 0,
     description: p.types.join(', '),
+    category: p.category,
   );
 
   Future<void> _onVpsBlockEvent(VpsStatusEvent event) async {
@@ -240,34 +184,42 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       'reason=${event.reason}',
     );
     if (!mounted || !_isArActive) return;
-    if (event.isAvailable) return;
+    if (event.isAvailable) {
+      // VPS localised — refresh warning banners and return.
+      setState(() {});
+      return;
+    }
     if (_isVpsBlockingDialogShown) return;
 
+    // Show the informational dialog so the user knows VPS is degraded or
+    // unavailable.  We do NOT pop the page — terrain anchors still resolve
+    // via GPS accuracy, so the AR experience can continue at ~5-10 m
+    // precision.  The _buildVpsWarningLayer() overlay stays visible as an
+    // ongoing indicator.
     _isVpsBlockingDialogShown = true;
-    await showVpsUnavailableDialog();
+    final result = await showVpsUnavailableDialog();
+    _isVpsBlockingDialogShown = false;
 
     if (!mounted) return;
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
+    if (result == VpsUnavailableDialogResult.exitAr) {
+      _confidenceSub?.cancel();
+      _confidenceSub = null;
+      _stopScanHintTimer();
+      _anchorBannerTimer?.cancel();
+      _locationVerifiedTimer?.cancel();
+      setState(() {
+        _isArActive = false;
+        _anchorPlacedBannerName = null;
+        _showLocationVerified = false;
+        _showDebugOverlay = false;
+        _featurePointsEnabled = false;
+      });
+      ref.read(geospatialProvider.notifier).reset();
+      ref.read(arExperienceNotifierProvider.notifier).reset();
+      return;
     }
-    _isVpsBlockingDialogShown = false;
-  }
 
-  Future<void> _onTestWarningDialogPressed() async {
-    if (!mounted || _isVpsBlockingDialogShown) return;
-    debugPrint('[ArExperiencePage] Manual VPS warning dialog test triggered');
-    _isVpsBlockingDialogShown = true;
-    await showVpsUnavailableDialog();
-    _isVpsBlockingDialogShown = false;
-  }
-
-  void _showPoiDetail(ArAnchorEntity anchor, PoiData? poiData) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => _PoiDetailSheet(anchor: anchor, poiData: poiData),
-    );
+    if (mounted) setState(() {});
   }
 
   /// Bottom-sheet for a real-world Place: hydrates from in-memory [ArPoi]
@@ -315,34 +267,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
       if (_arSessionService.isVpsLocalized && !_showLocationVerified) {
         _showLocationVerifiedBanner();
       }
-      // Home-test: seed compass overlay with mock POI.
-      // Real-world: _onAnchorUpdate populates _activePois once beacons are placed.
-      if (kHomeTestMode && _activePois.isEmpty) {
-        _activePois = fetchMockPOIs()
-            .where((p) => p.id == 'poi_mutlu_mini_market')
-            .toList();
-        ref
-            .read(geospatialProvider.notifier)
-            .setAnchors(
-              _activePois
-                  .map(
-                    (poi) => ArAnchorEntity(
-                      id: poi.id,
-                      poiId: poi.id,
-                      poiName: poi.name,
-                      latitude: poi.latitude,
-                      longitude: poi.longitude,
-                      altitude: poi.altitude,
-                      description: poi.description,
-                      metadata: {
-                        'altitudeAboveTerrain': poi.altitudeAboveTerrain,
-                      },
-                      createdAt: DateTime.now(),
-                    ),
-                  )
-                  .toList(),
-            );
-      }
     } else {
       ref
           .read(geospatialProvider.notifier)
@@ -371,7 +295,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   void _toggleFeaturePoints() {
     final next = !_featurePointsEnabled;
     _featurePointsEnabled = next;
-    ARGeospatialController().setShowFeaturePoints(next);
+    _arSessionService.setShowFeaturePoints(next);
+    setState(() {});
+  }
+
+  void _toggleSceneDepthOcclusion() {
+    final next = !_occlusionEnabled;
+    _occlusionEnabled = next;
+    _arSessionService.setSceneDepthOcclusion(next);
     setState(() {});
   }
 
@@ -410,6 +341,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     ref.watch(arExperienceNotifierProvider);
     final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
     final geoState = ref.watch(geospatialProvider);
+
+    // POIs come straight from the AR session's live stream — already filtered
+    // by [poiCategoryFilterProvider] and synced with native anchors.
+    final compassPois = ref
+        .watch(filteredActivePoisProvider)
+        .map<PoiData>(_arPoiToPoiData)
+        .toList(growable: false);
 
     return Scaffold(
       appBar: AppBar(
@@ -529,13 +467,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             ),
 
           // ── Compass overlay ───────────────────────────────────────────────
-          if (_isArActive && _activePois.isNotEmpty)
+          if (_isArActive && compassPois.isNotEmpty)
             Positioned(
               bottom: 220,
               left: 0,
               right: 0,
               child: ArPoiCompassOverlay(
-                pois: _activePois,
+                pois: compassPois,
                 arSessionService: _arSessionService,
               ),
             ),
@@ -594,28 +532,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                           style: TextStyles.body2.copyWith(color: Colors.white),
                         ),
                         const Spacer(),
-                        if (_arSessionService.isBeaconPlaced)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(
-                                0xFF00FF65,
-                              ).withValues(alpha: 0.90),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Text(
-                              'MUTLU ✓',
-                              style: TextStyle(
-                                color: Colors.black87,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ),
                       ],
                     ),
                     const SizedBox(height: 16),
@@ -639,7 +555,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                   _showDebugOverlay = false;
                                   _featurePointsEnabled = false;
                                 });
-                                _activePois = const [];
                                 ref.read(geospatialProvider.notifier).reset();
                                 arNotifier.reset();
                               } else {
@@ -703,68 +618,6 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               ),
             ),
           ),
-
-          // ── Beacon label (shown when placed) ──────────────────────────────
-          if (_isArActive && _arSessionService.isBeaconPlaced)
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 100,
-              left: 24,
-              right: 24,
-              child: IgnorePointer(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC000000),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: const Color(0xFF00FF65),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF00FF65),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'MUTLU MINI MARKET',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontFamily: 'Courier',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          '● PLACED',
-                          style: TextStyle(
-                            color: Color(0xFF00FF65),
-                            fontFamily: 'Courier',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
 
           // ── Debug overlay (long-press top-left to toggle) ─────────────────
           if (_isArActive) ...[
@@ -1124,29 +977,29 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 ],
               ),
             ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: 170,
-              height: 34,
-              child: TextButton(
-                onPressed: _onTestWarningDialogPressed,
-                style: TextButton.styleFrom(
-                  backgroundColor: const Color(0xFF2C2C2C),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: const Text(
-                  'Test Warning Dialog',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
+            if (_arSessionService.sceneDepthSupported) ...[
+              const SizedBox(height: 6),
+              GestureDetector(
+                onTap: _toggleSceneDepthOcclusion,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _occlusionEnabled
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank,
+                      color: Colors.cyanAccent,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'LiDAR Occlusion',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -1201,120 +1054,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
             'Move to an open area.';
       case GeospatialStatus.ready:
         if (_arSessionService.isBeaconPlaced) {
-          return 'Beacon placed ✓ — point toward Mutlu Market.';
+          return 'Beacons placed ✓ — look around to see nearby places.';
         }
-        return 'Good GPS lock. Placing beacon…';
+        return 'Good GPS lock. Placing beacons…';
       case GeospatialStatus.nodeTapped:
         return 'POI selected: ${state.tappedNodeId ?? ''}';
     }
-  }
-}
-
-// ── POI detail bottom sheet ───────────────────────────────────────────────────
-
-class _PoiDetailSheet extends StatelessWidget {
-  const _PoiDetailSheet({required this.anchor, this.poiData});
-  final ArAnchorEntity anchor;
-  final PoiData? poiData;
-
-  @override
-  Widget build(BuildContext context) {
-    final description = poiData?.description ?? anchor.description;
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        20,
-        12,
-        20,
-        MediaQuery.of(context).viewInsets.bottom + 28,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: Colors.blue.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.place, color: Colors.blue, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  anchor.poiName,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (description != null && description.isNotEmpty) ...[
-            Text(
-              description,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Colors.grey.shade700,
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Divider(),
-            const SizedBox(height: 10),
-          ],
-          _InfoRow(
-            label: 'Latitude',
-            value: anchor.latitude.toStringAsFixed(7),
-          ),
-          _InfoRow(
-            label: 'Longitude',
-            value: anchor.longitude.toStringAsFixed(7),
-          ),
-          _InfoRow(
-            label: 'Altitude',
-            value: '${anchor.altitude.toStringAsFixed(1)} m WGS84',
-          ),
-          _InfoRow(
-            label: 'Eye-level',
-            value: '${poiData?.altitudeAboveTerrain ?? 1.5} m above terrain',
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Anchor placed ${_formatDate(anchor.createdAt)}',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: Colors.grey),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatDate(DateTime dt) {
-    final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${dt.day}/${dt.month}/${dt.year}';
   }
 }
 
@@ -1348,29 +1093,14 @@ class _InfoRow extends StatelessWidget {
 // ── Real-world POI bottom sheet ────────────────────────────────────────────
 
 /// Renders the rich Places card (rating, status, type, crowd, price level).
-/// Seeds from the in-memory [ArPoi] so the user sees content immediately,
-/// then asynchronously enriches with [PlaceDetailsService] for fields that
-/// Nearby Search doesn't return (e.g. weekday opening hours, price level).
-class _RealPoiDetailSheet extends StatefulWidget {
+/// All data comes from the in-memory [ArPoi] — background enrichment in
+/// [ArSessionService._enrichNearbyHours] populates weekday hours before the
+/// user taps, so no secondary network call is needed here.
+class _RealPoiDetailSheet extends StatelessWidget {
   const _RealPoiDetailSheet({required this.poi});
   final ArPoi poi;
 
-  @override
-  State<_RealPoiDetailSheet> createState() => _RealPoiDetailSheetState();
-}
-
-class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
-  PlaceDetails? _details;
-  bool _enriching = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _details = _seedFromArPoi(widget.poi);
-    _enrich();
-  }
-
-  PlaceDetails _seedFromArPoi(ArPoi p) => PlaceDetails(
+  PlaceDetails _detailsFromPoi(ArPoi p) => PlaceDetails(
     name: p.name,
     rating: p.rating,
     userRatingsTotal: p.userRatingsTotal,
@@ -1378,41 +1108,23 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
     isOpen: p.openNow,
     placeId: p.placeId,
     priceLevel: p.priceLevel,
+    openingWeekdayText: p.openingWeekdayText,
     crowdLevel: p.estimatedCrowdLevel,
   );
 
-  Future<void> _enrich() async {
-    try {
-      final fresh = await PlaceDetailsService.fetch(
-        query: widget.poi.name,
-        lat: widget.poi.lat,
-        lng: widget.poi.lng,
-      );
-      if (!mounted) return;
-      if (fresh == null) {
-        // API unavailable — keep the seed data from ArPoi.
-        setState(() => _enriching = false);
-        return;
-      }
-      setState(() {
-        // Keep the locally-derived crowd estimate; let the API fill the rest.
-        _details = fresh.copyWith(crowdLevel: _details?.crowdLevel);
-        _enriching = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _enriching = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final d = _details ?? _seedFromArPoi(widget.poi);
+    final d = _detailsFromPoi(poi);
+
+    final eval = OpeningStatusHelper.evaluate(
+      weekdayText: d.openingWeekdayText,
+      openNow: d.isOpen,
+    );
+
     final priceLabel = d.priceLevel == null
         ? null
         : (d.priceLevel! <= 0 ? 'Free' : '\$' * d.priceLevel!.clamp(1, 4));
     final categoryLabel = d.types.isEmpty ? '—' : d.categoryLabel;
-    final openLabel = d.isOpen == null ? '—' : (d.isOpen! ? 'Open' : 'Closed');
     final ratingLabel = d.rating == null
         ? '—'
         : '${d.rating!.toStringAsFixed(1)}'
@@ -1450,10 +1162,10 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: Colors.blue.withValues(alpha: 0.15),
+                  color: d.category.color.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.place, color: Colors.blue, size: 22),
+                child: Icon(d.category.icon, color: d.category.color, size: 22),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1464,24 +1176,48 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
                   ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              if (_enriching)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
             ],
           ),
           const SizedBox(height: 16),
-          _InfoRow(label: 'Status', value: openLabel),
+          // ── Status row with colour-coded badge ─────────────────────────────
+          Row(
+            children: [
+              const SizedBox(
+                width: 80,
+                child: Text(
+                  'Status',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              if (eval.status == OpeningStatus.unknown)
+                const Text(
+                  '—',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                )
+              else
+                PoiStatusChip(eval: eval),
+              if (eval.todayHours != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  eval.todayHours!,
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
           _InfoRow(label: 'Rating', value: ratingLabel),
           _InfoRow(label: 'Category', value: categoryLabel),
           _InfoRow(label: 'Crowd', value: d.crowdLevel ?? '—'),
           if (priceLabel != null) _InfoRow(label: 'Price', value: priceLabel),
-          if (widget.poi.distanceKm != null)
+          if (poi.distanceKm != null)
             _InfoRow(
               label: 'Distance',
-              value: '${(widget.poi.distanceKm! * 1000).toStringAsFixed(0)} m',
+              value: '${(poi.distanceKm! * 1000).toStringAsFixed(0)} m',
             ),
           if (d.openingWeekdayText.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -1504,7 +1240,7 @@ class _RealPoiDetailSheetState extends State<_RealPoiDetailSheet> {
           ],
           const SizedBox(height: 12),
           Text(
-            'Place ID: ${widget.poi.placeId}',
+            'Place ID: ${poi.placeId}',
             style: const TextStyle(color: Colors.grey, fontSize: 11),
           ),
         ],

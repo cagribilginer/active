@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -26,7 +27,6 @@ import 'package:active/features/main_companion/presentation/widgets/ar_overlay_w
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
-import 'package:active/features/places/presentation/controllers/nearby_places_provider.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
 import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
@@ -115,34 +115,31 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   // ── AR node tap → fetch + show card ──────────────────────���───────────────
 
-  Future<void> _onArNodeTapped(String nodeName) async {
+  void _onArNodeTapped(String nodeName) {
     debugPrint('[AR] Node tapped: $nodeName');
     if (!mounted) return;
 
-    final isMutlu = nodeName == 'poi_mutlu_mini_market';
+    // Seed the card instantly from the in-memory / Hive-cached ArPoi.
+    // Background enrichment from _enrichNearbyHours already populates
+    // weekday hours before the user taps, so no secondary fetch is needed.
+    final livePoi = _arSessionService.activePoiById(nodeName);
+    if (livePoi == null) return;
 
-    // Show card immediately; only fetch live data for the real geospatial beacon.
     setState(() {
       _showPoiCard = true;
-      _loadingDetails = isMutlu;
-      _poiDetails = null;
-    });
-
-    if (isMutlu) {
-      final details = await PlaceDetailsService.fetch(
-        query: 'Mutlu Mini Market',
-        lat: 41.0846294,
-        lng: 29.0024227,
+      _loadingDetails = false;
+      _poiDetails = PlaceDetails(
+        name: livePoi.name,
+        types: livePoi.types,
+        rating: livePoi.rating,
+        userRatingsTotal: livePoi.userRatingsTotal,
+        isOpen: livePoi.openNow,
+        placeId: livePoi.placeId,
+        priceLevel: livePoi.priceLevel,
+        openingWeekdayText: livePoi.openingWeekdayText,
+        crowdLevel: livePoi.estimatedCrowdLevel,
       );
-      if (!mounted) return;
-      setState(() {
-        _poiDetails = details?.copyWith(
-          crowdLevel: 'Low',
-          recommendedPath: 'Straight & Safe',
-        );
-        _loadingDetails = false;
-      });
-    }
+    });
   }
 
   void _closePoiCard() {
@@ -200,10 +197,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     if (_hasShownVpsBlockingDialogThisSession) return;
 
     _hasShownVpsBlockingDialogThisSession = true;
-    await showVpsUnavailableDialog();
+    final result = await showVpsUnavailableDialog();
 
     if (!mounted) return;
-    await _pauseAr();
+    if (result == VpsUnavailableDialogResult.exitAr) {
+      await _pauseAr();
+    }
   }
 
   Future<void> _onARGeospatialViewCreated(
@@ -220,7 +219,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _startArSession(ARGeospatialController controller) async {
-    await _arSessionService.onControllerReady(controller);
+    // Guard the "initializing" pill so it cannot persist if ARKit/Geospatial
+    // stalls (e.g. weak VPS, no signal). The camera feed is already visible —
+    // we just need to clear the small pill so the user isn't misled.
+    await _arSessionService
+        .onControllerReady(controller)
+        .timeout(const Duration(seconds: 6), onTimeout: () {});
     if (!mounted) return;
     setState(() => _isArViewReady = true);
   }
@@ -283,9 +287,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _openNearbyPlaces() async {
-    // Kick off the fetch, then open the sheet — the sheet reacts to provider state.
-    ref.read(nearbyPlacesProvider.notifier).fetchNearby();
-    if (!mounted) return;
+    // The sheet reads from [filteredDiscoveredPoisProvider], which surfaces
+    // every POI in the current 500 m discovery set and hosts the global
+    // category chips — no separate Places fetch needed.
     await NearbyPlacesSheet.show(context);
   }
 
@@ -668,9 +672,17 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             ),
 
             if (_isArActive && !_isArViewReady)
-              const ColoredBox(
-                color: Color(0xBB000000),
-                child: Center(child: CircularProgressIndicator()),
+              const Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 56),
+                    child: _ArInitializingPill(),
+                  ),
+                ),
               ),
 
             // ── POI Info Card — slides down from the top when a beacon is tapped
@@ -967,6 +979,56 @@ class _PermissionStateView extends StatelessWidget {
           ] else
             const CircularProgressIndicator(),
         ],
+      ),
+    );
+  }
+}
+
+/// Small top-center pill shown while AR initializes. Scoped rigorously: the
+/// `BackdropFilter` lives inside a `ClipRRect` so the SaveLayer is bounded to
+/// the pill's rounded rectangle and never dims the full camera feed.
+class _ArInitializingPill extends StatelessWidget {
+  const _ArInitializingPill();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: Colors.white,
+                  ),
+                ),
+                SizedBox(width: 10),
+                Text(
+                  'Initializing AR…',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

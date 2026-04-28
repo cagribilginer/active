@@ -1,5 +1,7 @@
 import 'package:hive/hive.dart';
 
+import 'package:active/features/places/domain/place_category.dart';
+
 /// Persisted POI record keyed by Google [placeId].
 ///
 /// A single Hive row holds both Nearby-Search fields (name, lat/lng, rating,
@@ -59,6 +61,8 @@ class CachedPoi {
 
   bool isFresh({Duration ttl = const Duration(hours: 24)}) =>
       DateTime.now().difference(cachedAt) < ttl;
+
+  PlaceCategory get category => PlaceCategory.fromTypes(types);
 }
 
 /// Origin of the last Nearby-Search sweep — used to detect when the user has
@@ -84,7 +88,8 @@ class CachedPoiAdapter extends TypeAdapter<CachedPoi> {
   @override
   CachedPoi read(BinaryReader reader) {
     final fields = <int, dynamic>{
-      for (var i = 0; i < reader.readByte(); i++) reader.readByte(): reader.read(),
+      for (var i = 0; i < reader.readByte(); i++)
+        reader.readByte(): reader.read(),
     };
     return CachedPoi(
       placeId: fields[0] as String? ?? '',
@@ -96,10 +101,9 @@ class CachedPoiAdapter extends TypeAdapter<CachedPoi> {
       openNow: fields[6] as bool?,
       types: (fields[7] as List?)?.cast<String>() ?? const [],
       priceLevel: (fields[8] as num?)?.toInt(),
-      openingWeekdayText:
-          (fields[9] as List?)?.cast<String>() ?? const [],
-      cachedAt: fields[10] as DateTime? ??
-          DateTime.fromMillisecondsSinceEpoch(0),
+      openingWeekdayText: (fields[9] as List?)?.cast<String>() ?? const [],
+      cachedAt:
+          fields[10] as DateTime? ?? DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 
@@ -139,12 +143,16 @@ class PoiCacheMetaAdapter extends TypeAdapter<PoiCacheMeta> {
   @override
   PoiCacheMeta read(BinaryReader reader) {
     final fields = <int, dynamic>{
-      for (var i = 0; i < reader.readByte(); i++) reader.readByte(): reader.read(),
+      for (var i = 0; i < reader.readByte(); i++)
+        reader.readByte(): reader.read(),
     };
     return PoiCacheMeta(
-      originLat: fields[0] as double,
-      originLng: fields[1] as double,
-      recordedAt: fields[2] as DateTime,
+      // Be tolerant of schema drift / partial writes:
+      // legacy meta rows have been observed with nulls here.
+      originLat: (fields[0] as num?)?.toDouble() ?? 0.0,
+      originLng: (fields[1] as num?)?.toDouble() ?? 0.0,
+      recordedAt:
+          fields[2] as DateTime? ?? DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 

@@ -14,6 +14,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/constants/ar_constants.dart';
+
 class AnchorResult {
   final String anchorId;
   const AnchorResult({required this.anchorId});
@@ -148,6 +150,13 @@ class ARGeospatialController {
   ///   renders a labeled billboard (circle + text) instead of a plain circle.
   /// [altitudeAboveTerrain] — vertical offset above the resolved ground
   ///   elevation (metres).  Defaults to 1.5 m (eye level).
+  /// [colorHex] — `#RRGGBB` tint for the billboard disc (Category-Driven
+  ///   Discovery pillar colour).
+  /// [iconCodePoint] / [iconFontFamily] — Material Icon to draw on top of
+  ///   the disc. Pass `PlaceCategory.icon.codePoint` /
+  ///   `PlaceCategory.icon.fontFamily` so the native bridge can render the
+  ///   pillar glyph via Core Text. Nil-safe — omitting both falls back to a
+  ///   plain tinted circle.
   ///
   /// Returns the [placeId] as an [AnchorResult] so the caller can later
   /// [removeAnchor] it.  The native side resolves terrain asynchronously —
@@ -158,7 +167,10 @@ class ARGeospatialController {
     required double latitude,
     required double longitude,
     String? name,
-    double altitudeAboveTerrain = 1.5,
+    double altitudeAboveTerrain = 2.5,
+    String? colorHex,
+    int? iconCodePoint,
+    String? iconFontFamily,
   }) async {
     final raw = await _channel
         .invokeMethod<Map<Object?, Object?>>('placeTerrainAnchor', {
@@ -167,6 +179,9 @@ class ARGeospatialController {
           'longitude': longitude,
           'altitudeAboveTerrain': altitudeAboveTerrain,
           if (name != null) 'name': name,
+          if (colorHex != null) 'colorHex': colorHex,
+          if (iconCodePoint != null) 'iconCodePoint': iconCodePoint,
+          if (iconFontFamily != null) 'iconFontFamily': iconFontFamily,
         });
 
     final anchorId = raw?['anchorId'] as String?;
@@ -238,6 +253,14 @@ class ARGeospatialController {
   }
 
   // ── Feature-point debug visualisation ────────────────────────────────────
+
+  Future<void> setSceneDepthOcclusion(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>(kMethodSetSceneDepthOcclusion, {'enabled': enabled});
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] setSceneDepthOcclusion: ${e.message}');
+    }
+  }
 
   /// Toggles ARKit `.showFeaturePoints` debug overlay.
   Future<void> setShowFeaturePoints(bool enabled) async {

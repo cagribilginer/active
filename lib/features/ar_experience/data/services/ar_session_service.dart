@@ -24,8 +24,10 @@ import 'package:active/core/constants/ar_constants.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
+import 'package:active/features/places/domain/place_category.dart';
 
 // ── Geospatial confidence ──────────────────────────────────────────────────────
 //
@@ -100,11 +102,6 @@ class ArAnchorInfo {
 // ── Service ────────────────────────────────────────────────────────────────────
 
 class ArSessionService {
-  // ── Target POI (home-test fallback) ─────────────────────────────────────────
-  static const double _kMutluLat = 41.08467562554491;
-  static const double _kMutluLng = 29.00239606279868;
-  static const String _kMutluId = 'poi_mutlu_mini_market';
-
   // ── Controller (injected when UiKitView is ready) ────────────────────────────
   ARGeospatialController? _controller;
 
@@ -113,6 +110,18 @@ class ArSessionService {
   // tap handler so the UI can show the correct POI for each tapped sphere.
   final Map<String, ArPoi> _activePois = {};
   Map<String, ArPoi> get activePois => Map.unmodifiable(_activePois);
+
+  // Snapshot of every POI ever discovered this session — whether or not it is
+  // currently rendered as an anchor. Used by [applyCategoryFilter] to re-spawn
+  // anchors when a user re-enables a category, so we don't have to hit the
+  // Places API again.
+  final Map<String, ArPoi> _allDiscoveredPois = {};
+
+  // Currently-enabled [PlaceCategory] pillars. Any POI whose category is not
+  // in this set is kept out of the native scene (no anchor placed) and out of
+  // the [activePoisStream] surface. Defaults to all four pillars so legacy
+  // callers that never touch the filter see the old behaviour.
+  Set<PlaceCategory> _activeCategories = {...PlaceCategory.pillars};
 
   /// Tap lookup for a placed sphere.
   ///
@@ -141,6 +150,13 @@ class ArSessionService {
   bool _placingBeacon = false;
   String _trackingState = 'notAvailable';
 
+  // Set to true after the first GPS-triggered Places fetch completes (whether
+  // or not POIs were found).  Unlike [_beaconPlaced], this flag is NOT reset
+  // by VPS-accuracy re-anchoring — the Nearby Places list must stay populated
+  // during the brief re-anchor window.  Only reset on full session teardown
+  // (onControllerReady / pause).
+  bool _discoveryStarted = false;
+
   // ── Accuracy state ───────────────────────────────────────────────────────────
   double _horizontalAccuracy = double.infinity;
   double? _deviceLat;
@@ -155,6 +171,20 @@ class ArSessionService {
   double? _lastPlacementLng;
   bool _refreshingProximity = false;
 
+  // Position snapshot at the last discoveredPoisStream emit. Tier B of the
+  // proximity pipeline uses this to re-emit fresh distance labels for the
+  // Nearby Places sheet every [kDiscoveredDistanceEmitMeters] of walking
+  // without triggering the heavier Places fetch on every tick.
+  double? _lastDiscoveredEmitLat;
+  double? _lastDiscoveredEmitLng;
+
+  // Prevents concurrent executions of applyCategoryFilter. When a toggle fires
+  // while a prior apply is in flight, the new _activeCategories is already
+  // committed (line 1 of applyCategoryFilter) so the in-flight pass will use
+  // the latest state. Skipping the native add/remove work for the second call
+  // avoids both ConcurrentModificationError and duplicate anchor placement.
+  bool _applyingFilter = false;
+
   GeospatialConfidence _confidence = GeospatialConfidence.none;
   GeospatialConfidence get confidence => _confidence;
 
@@ -164,6 +194,9 @@ class ArSessionService {
 
   String _earthState = 'Disabled';
   String get earthState => _earthState;
+
+  bool _sceneDepthSupported = false;
+  bool get sceneDepthSupported => _sceneDepthSupported;
 
   /// True only when VPS is geographically available **and** the device has
   /// achieved sub-10 m horizontal accuracy through visual localization.
@@ -194,6 +227,8 @@ class ArSessionService {
       StreamController<List<ArAnchorInfo>>.broadcast();
   final _locationController = StreamController<ArLocationUpdate>.broadcast();
   final _vpsBlockController = StreamController<VpsStatusEvent>.broadcast();
+  final _activePoisController = StreamController<List<ArPoi>>.broadcast();
+  final _discoveredPoisController = StreamController<List<ArPoi>>.broadcast();
 
   StreamSubscription<VpsStatusEvent>? _vpsStatusSub;
   StreamSubscription<String>? _nativeNodeTapSub;
@@ -227,6 +262,25 @@ class ArSessionService {
   /// If [VpsStatusEvent.isAvailable] is false, the AR experience must be blocked.
   Stream<VpsStatusEvent> get vpsBlockStream => _vpsBlockController.stream;
 
+  /// Emits the full list of POIs currently rendered as live AR anchors.
+  ///
+  /// Single source of truth for any UI that needs to mirror the AR scene
+  /// (filter bar, Nearby Places sheet, compass overlay). Seeded via
+  /// [_emitActivePois] after every placement, proximity refresh, filter
+  /// toggle, or session teardown.
+  Stream<List<ArPoi>> get activePoisStream => _activePoisController.stream;
+
+  /// Emits every POI discovered around the user within the Places fetch
+  /// radius (see [NearbyPoiService.defaultRadiusMeters]) — regardless of
+  /// whether it is currently rendered as an AR anchor. Consumed by the
+  /// Nearby Places sheet so the list can show the full walkable set while
+  /// the AR camera view remains capped to the closest anchors.
+  Stream<List<ArPoi>> get discoveredPoisStream =>
+      _discoveredPoisController.stream;
+
+  /// Current snapshot of discovered POIs (see [discoveredPoisStream]).
+  Map<String, ArPoi> get discoveredPois => Map.unmodifiable(_allDiscoveredPois);
+
   ArLocationUpdate? _latestLocation;
 
   /// Latest location snapshot — seeds the compass overlay on first build.
@@ -251,11 +305,17 @@ class ArSessionService {
     _trackingState = 'normal';
     _beaconPlaced = false;
     _placingBeacon = false;
+    _discoveryStarted = false;
     _placementHAcc = double.infinity;
     _lastPlacementLat = null;
     _lastPlacementLng = null;
+    _lastDiscoveredEmitLat = null;
+    _lastDiscoveredEmitLng = null;
     _refreshingProximity = false;
     _activePois.clear();
+    _allDiscoveredPois.clear();
+    _emitActivePois();
+    _emitDiscoveredPois();
 
     // Listen for native VPS pre-session check results.
     _vpsStatusSub?.cancel();
@@ -283,20 +343,9 @@ class ArSessionService {
       if (!_nodeTapController.isClosed) _nodeTapController.add(nodeId);
     });
 
-    // Start ARKit session. In home-test / local mode skip the 10-s VPS
-    // pre-session timer so it never fires the "unavailable" block event.
-    await controller.initSession(skipVpsCheck: kHomeTestMode).catchError((
-      dynamic e,
-    ) {
+    await controller.initSession().catchError((dynamic e) {
       debugPrint('[AR] initSession (non-fatal): $e');
     });
-
-    // In local-test mode, spawn a billboard sphere in front of the camera.
-    if (kHomeTestMode) {
-      await controller.spawnLocalSphere().catchError((dynamic e) {
-        debugPrint('[AR] spawnLocalSphere (non-fatal): $e');
-      });
-    }
 
     // Fire initial VPS availability check (async, non-blocking).
     _checkVpsAvailability();
@@ -346,12 +395,6 @@ class ArSessionService {
         _deviceLng = lng;
       }
 
-      // ── Home Test Mode: override with mock position ────────────────────────
-      if (kHomeTestMode) {
-        _deviceLat = kMockDeviceLat;
-        _deviceLng = kMockDeviceLng;
-      }
-
       final rawHdg = (raw['heading'] as num?)?.toDouble();
       if (rawHdg != null) _smoothedHeading = _applyHeadingEma(rawHdg);
 
@@ -361,6 +404,7 @@ class ArSessionService {
         _vpsAvailability = VpsAvailabilityX.fromString(vpsStr);
       }
       _earthState = (raw['earthState'] as String?) ?? 'Disabled';
+      _sceneDepthSupported = (raw['sceneDepthSupported'] as bool?) ?? false;
 
       // Re-check VPS availability when still unknown (server may not have
       // responded yet on first poll). Gated so the pose tick running at ~30 Hz
@@ -399,40 +443,19 @@ class ArSessionService {
         );
       }
 
-      // Strict VPS block policy: unavailable always overrides accuracy/test mode.
-      if (_vpsAvailability == VpsAvailability.unavailable &&
-          _confidence != GeospatialConfidence.none) {
-        _confidence = GeospatialConfidence.none;
-        if (!_confidenceController.isClosed) {
-          _confidenceController.add(_confidence);
-        }
-        debugPrint(
-          '[AR] VPS unavailable: confidence forced to none '
-          '(strict priority over HomeTestMode)',
-        );
+      // GPS-first discovery: populate [_allDiscoveredPois] and the Nearby
+      // Places list as soon as we have a GPS fix — before VPS accuracy locks.
+      // [_discoveryStarted] is set synchronously inside [_discoverPois] to
+      // prevent re-entry on subsequent poll ticks.
+      if (!_discoveryStarted && _deviceLat != null && _deviceLng != null) {
+        await _discoverPois();
       }
 
-      // ── Home Test Mode: bypass accuracy gate ──────────────────────────────
-      if (kHomeTestMode &&
-          _vpsAvailability != VpsAvailability.unavailable &&
-          _confidence != GeospatialConfidence.ready) {
-        _confidence = GeospatialConfidence.ready;
-        if (!_confidenceController.isClosed) {
-          _confidenceController.add(_confidence);
-        }
-        debugPrint(
-          '[AR] HomeTestMode: confidence forced to ready '
-          '(real hAcc=${hAcc.toStringAsFixed(1)} m)',
-        );
-      }
-
-      // Gate: place geospatial beacon exactly once when accuracy is sufficient.
-      // Disabled in home-test mode — the local sphere is spawned via
-      // spawnLocalSphere() in onControllerReady instead.
-      if (!kHomeTestMode &&
-          _confidence.canPlaceBeacon &&
-          !_beaconPlaced &&
-          !_placingBeacon) {
+      // Terrain-anchor placement: gated on VPS geospatial accuracy so that
+      // anchors are resolved with a sufficiently accurate position.  Discovery
+      // (above) is intentionally decoupled so the list populates even when
+      // hAcc never drops below the threshold (e.g. indoors, VPS unavailable).
+      if (_confidence.canPlaceBeacon && !_beaconPlaced && !_placingBeacon) {
         await _placeBeacon();
       }
 
@@ -448,8 +471,15 @@ class ArSessionService {
         // Next poll cycle will re-trigger _placeBeacon().
       }
 
-      // Walk-around: refresh which POIs are in-range as the user moves.
+      // Walk-around pipeline — three tiers of decreasing frequency so the AR
+      // scene and the Nearby Places sheet stay bound to the user's live
+      // position without hammering the Places API on every tick:
+      //   A. Evict anchors now beyond the 80 m cutoff (every tick, sync).
+      //   B. Re-emit discovered distances every ≥10 m of drift (sync).
+      //   C. Places fetch + top-N ranked replacement every ≥20 m (async).
       if (_beaconPlaced) {
+        _evictOutOfRangeAnchors();
+        _maybeEmitDiscoveredDistances();
         unawaited(_maybeRefreshProximityBeacons());
       }
     } catch (e) {
@@ -475,15 +505,142 @@ class ArSessionService {
     return _smoothedHeading!;
   }
 
+  // ── GPS-first discovery ───────────────────────────────────────────────────────
+
+  /// Fetches POIs around the device on the first GPS fix and populates
+  /// [_allDiscoveredPois] / [discoveredPoisStream] immediately — without
+  /// waiting for a VPS accuracy lock.
+  ///
+  /// Sets [_discoveryStarted] synchronously before the async fetch so that
+  /// concurrent poll ticks cannot trigger a second call.  Terrain-anchor
+  /// placement remains separately gated on [_confidence.canPlaceBeacon]; by
+  /// the time VPS locks in [NearbyPoiService] will return a Hive cache hit
+  /// (populated here) at negligible cost.
+  Future<void> _discoverPois() async {
+    if (_discoveryStarted) return;
+    if (_deviceLat == null || _deviceLng == null) return;
+    if (!getIt.isRegistered<NearbyPoiService>()) return;
+
+    _discoveryStarted =
+        true; // synchronous — blocks re-entry before first await
+    debugPrint(
+      '[AR] GPS-first discovery — '
+      '${_deviceLat!.toStringAsFixed(5)}, ${_deviceLng!.toStringAsFixed(5)}',
+    );
+    try {
+      final pois = await getIt<NearbyPoiService>().fetchAround(
+        lat: _deviceLat!,
+        lng: _deviceLng!,
+      );
+      for (final poi in pois) {
+        _allDiscoveredPois[poi.placeId] = poi;
+      }
+      _emitDiscoveredPois();
+      debugPrint('[AR] GPS-first discovery: ${pois.length} POIs populated');
+
+      // Background-enrich the closest POIs with weekday opening hours so the
+      // Nearby Places list shows exact hours without requiring a tap first.
+      // Only fetches for records that don't already have hours in Hive.
+      unawaited(_enrichNearbyHours(pois));
+    } catch (e) {
+      debugPrint('[AR] _discoverPois (non-fatal): $e');
+      // _discoveryStarted stays true — rely on the proximity refresh to retry
+      // when the user moves rather than hammering Places on every poll tick.
+    }
+  }
+
+  /// Enriches the closest [_kEnrichBatchSize] POIs with weekday opening hours
+  /// from the Place Details API, writing each result back into Hive and the
+  /// in-memory map so the Nearby Places list updates incrementally.
+  ///
+  /// Skips POIs that already have hours cached (from a previous session or tap).
+  /// Runs fire-and-forget after GPS-first discovery.
+  static const int _kEnrichBatchSize = 30;
+
+  Future<void> _enrichNearbyHours(List<ArPoi> pois) async {
+    if (!getIt.isRegistered<NearbyPoiService>()) return;
+    final nearbyService = getIt<NearbyPoiService>();
+
+    // Sort by distance and take the closest N that lack weekday hours.
+    final toEnrich = [...pois]
+      ..sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
+
+    var enriched = 0;
+    for (final poi in toEnrich) {
+      if (enriched >= _kEnrichBatchSize) break;
+      if (poi.openingWeekdayText.isNotEmpty) continue;
+
+      try {
+        final details = await PlaceDetailsService.fetch(
+          query: poi.name,
+          lat: poi.lat,
+          lng: poi.lng,
+          placeId: poi.placeId,
+        );
+        if (details == null || details.openingWeekdayText.isEmpty) continue;
+
+        await nearbyService.enrichCacheWithHours(
+          placeId: poi.placeId,
+          weekdayText: details.openingWeekdayText,
+          openNow: details.isOpen,
+        );
+
+        // Patch the in-memory entry so the list refreshes without another
+        // Places fetch, then emit immediately so each row updates as it arrives.
+        final existing = _allDiscoveredPois[poi.placeId];
+        if (existing != null) {
+          _allDiscoveredPois[poi.placeId] = ArPoi(
+            placeId: existing.placeId,
+            name: existing.name,
+            lat: existing.lat,
+            lng: existing.lng,
+            rating: existing.rating,
+            userRatingsTotal: existing.userRatingsTotal,
+            openNow: details.isOpen ?? existing.openNow,
+            types: existing.types,
+            priceLevel: existing.priceLevel,
+            distanceKm: existing.distanceKm,
+            openingWeekdayText: details.openingWeekdayText,
+          );
+          _emitDiscoveredPois();
+        }
+
+        enriched++;
+        debugPrint('[AR] enriched hours: ${poi.name}');
+      } catch (e) {
+        debugPrint('[AR] _enrichNearbyHours ${poi.placeId} (non-fatal): $e');
+      }
+    }
+  }
+
+  /// Called by the tap handler after Place Details enrichment completes, so
+  /// the Nearby Places list reflects the newly-cached hours without a reload.
+  void updatePoiHours({
+    required String placeId,
+    required List<String> weekdayText,
+    bool? openNow,
+  }) {
+    final existing = _allDiscoveredPois[placeId];
+    if (existing == null) return;
+    _allDiscoveredPois[placeId] = ArPoi(
+      placeId: existing.placeId,
+      name: existing.name,
+      lat: existing.lat,
+      lng: existing.lng,
+      rating: existing.rating,
+      userRatingsTotal: existing.userRatingsTotal,
+      openNow: openNow ?? existing.openNow,
+      types: existing.types,
+      priceLevel: existing.priceLevel,
+      distanceKm: existing.distanceKm,
+      openingWeekdayText: weekdayText,
+    );
+    _emitDiscoveredPois();
+  }
+
   // ── Beacon placement ──────────────────────────────────────────────────────────
 
-  /// Places one or more billboard anchors and lets the native scene render
-  /// them.  Branches on [kHomeTestMode]:
-  ///
-  ///   • home-test → single ARGeoAnchor at the Mutlu Market mock coordinate
-  ///     (kept for offline development).
-  ///   • production → up to [NearbyPoiService.maxPois] real terrain anchors
-  ///     resolved through Google Places + ARCore Geospatial.
+  /// Places one or more billboard anchors via Google Places + ARCore Geospatial.
   Future<void> _placeBeacon() async {
     if (_beaconPlaced || _placingBeacon || !isReadyForNodePlacement) return;
     if (_deviceLat == null || _deviceLng == null) return;
@@ -491,11 +648,7 @@ class ArSessionService {
 
     _placingBeacon = true;
     try {
-      if (kHomeTestMode) {
-        await _placeMockBeacon();
-      } else {
-        await _placeRealWorldBeacons();
-      }
+      await _placeRealWorldBeacons();
     } catch (e) {
       debugPrint('[AR] _placeBeacon error: $e');
     } finally {
@@ -503,38 +656,7 @@ class ArSessionService {
     }
   }
 
-  /// Mock path: drops a single ARGeoAnchor at the Mutlu Market coordinate so
-  /// the home-test scenario keeps working without any Places traffic.
-  Future<void> _placeMockBeacon() async {
-    final distance = haversineDistance(
-      _deviceLat!,
-      _deviceLng!,
-      _kMutluLat,
-      _kMutluLng,
-    );
-
-    final result = await _controller!.placeAnchor(
-      latitude: _kMutluLat,
-      longitude: _kMutluLng,
-      altitude: null, // terrain-relative
-    );
-
-    _beaconPlaced = true;
-    _placementHAcc = _horizontalAccuracy;
-    debugPrint(
-      '[AR] ✅ Mock beacon placed  '
-      'dist=${distance.toStringAsFixed(1)} m  '
-      'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m  '
-      'anchor=${result.anchorId}',
-    );
-
-    _emitAnchorUpdate();
-    if (!_firstAnchorController.isClosed) {
-      _firstAnchorController.add(_kMutluId);
-    }
-  }
-
-  /// Real-world path: queries [NearbyPoiService] for live POIs around the
+  /// Queries [NearbyPoiService] for live POIs around the
   /// device, then asks the native bridge to resolve a terrain anchor for each.
   ///
   /// Each POI's `placeId` doubles as the SCNNode name on the native side, so
@@ -563,10 +685,30 @@ class ArSessionService {
       return;
     }
 
+    // Cache every POI the service has ever seen, regardless of filter, so a
+    // later [applyCategoryFilter] can re-spawn without another Places hit,
+    // and the Nearby Places sheet can surface the full walkable set even
+    // when the AR camera view is capped.
+    for (final poi in pois) {
+      _allDiscoveredPois[poi.placeId] = poi;
+    }
+    _emitDiscoveredPois();
+
+    // Sort by distance so the top-N cap keeps the closest anchors, not a
+    // random slice of whatever order Places returned.
+    final sortedByDistance = [...pois]
+      ..sort((a, b) {
+        final da = haversineDistance(_deviceLat!, _deviceLng!, a.lat, a.lng);
+        final db = haversineDistance(_deviceLat!, _deviceLng!, b.lat, b.lng);
+        return da.compareTo(db);
+      });
+
     var placed = 0;
     var skipped = 0;
+    var filtered = 0;
+    var capped = 0;
     String? firstId;
-    for (final poi in pois) {
+    for (final poi in sortedByDistance) {
       final distM = haversineDistance(
         _deviceLat!,
         _deviceLng!,
@@ -581,12 +723,23 @@ class ArSessionService {
         );
         continue;
       }
+      if (!_activeCategories.contains(poi.category)) {
+        filtered++;
+        continue;
+      }
+      if (_activePois.length >= kMaxActiveBeacons) {
+        capped++;
+        continue;
+      }
       try {
         final result = await _controller!.placeTerrainAnchor(
           placeId: poi.placeId,
           latitude: poi.lat,
           longitude: poi.lng,
           name: poi.name,
+          colorHex: poi.category.colorHex,
+          iconCodePoint: poi.category.icon.codePoint,
+          iconFontFamily: poi.category.icon.fontFamily,
         );
         _activePois[result.anchorId] = poi;
         firstId ??= result.anchorId;
@@ -599,8 +752,10 @@ class ArSessionService {
     if (placed == 0) {
       debugPrint(
         '[AR] _placeRealWorldBeacons: 0 placed '
-        '(skipped=$skipped, fetched=${pois.length})',
+        '(skipped=$skipped, filtered=$filtered, fetched=${pois.length})',
       );
+      // Even when nothing was placed, re-emit so listeners drop stale state.
+      _emitActivePois();
       return;
     }
 
@@ -610,16 +765,97 @@ class ArSessionService {
     _lastPlacementLng = _deviceLng;
     debugPrint(
       '[AR] ✅ Placed $placed/${pois.length} real-world terrain beacons  '
-      '(skipped=$skipped, >${kMaxBeaconRenderMeters.toStringAsFixed(0)} m)  '
+      '(skipped=$skipped, filtered=$filtered, capped=$capped, '
+      '>${kMaxBeaconRenderMeters.toStringAsFixed(0)} m)  '
       'hAcc=${_horizontalAccuracy.toStringAsFixed(1)} m',
     );
     _emitAnchorUpdate();
+    _emitActivePois();
     if (firstId != null && !_firstAnchorController.isClosed) {
       _firstAnchorController.add(firstId);
     }
   }
 
-  // ── Proximity refresh ─────────────────────────────────────────────────────
+  // ── Tier A: per-tick out-of-range eviction ───────────────────────────────
+
+  /// Runs on every accuracy-poll tick (no network, no awaits). Removes
+  /// anchors whose haversine distance to the current device position exceeds
+  /// [kMaxBeaconRenderMeters] so the AR scene stays bound to the user's
+  /// live position rather than the initial placement anchor.
+  ///
+  /// Fire-and-forget native removal: the session-side map is updated
+  /// synchronously, so subsequent ticks never see the evicted entries and
+  /// cannot double-evict. A failure inside the native removeAnchor is
+  /// logged but never surfaced — the anchor is gone from our perspective.
+  void _evictOutOfRangeAnchors() {
+    if (_controller == null) return;
+    if (_deviceLat == null || _deviceLng == null) return;
+    if (_activePois.isEmpty) return;
+    // Don't race with an in-flight proximity / filter pass — both mutate
+    // _activePois across awaits and expect their snapshot to stay stable.
+    if (_refreshingProximity || _applyingFilter) return;
+
+    final toRemove = <String>[];
+    for (final entry in _activePois.entries) {
+      final d = haversineDistance(
+        _deviceLat!,
+        _deviceLng!,
+        entry.value.lat,
+        entry.value.lng,
+      );
+      if (d > kMaxBeaconRenderMeters) toRemove.add(entry.key);
+    }
+    if (toRemove.isEmpty) return;
+
+    for (final id in toRemove) {
+      _activePois.remove(id);
+      unawaited(
+        _controller!.removeAnchor(id).catchError((Object e) {
+          debugPrint('[AR] evict removeAnchor($id) non-fatal: $e');
+        }),
+      );
+    }
+    debugPrint(
+      '[AR] 🗑 evicted ${toRemove.length} anchor(s) beyond '
+      '${kMaxBeaconRenderMeters.toStringAsFixed(0)} m',
+    );
+    _emitAnchorUpdate();
+    _emitActivePois();
+  }
+
+  // ── Tier B: live distance labels for the Nearby Places sheet ─────────────
+
+  /// Re-emits [discoveredPoisStream] with distances recomputed from the
+  /// current GPS position whenever the user has drifted at least
+  /// [kDiscoveredDistanceEmitMeters] since the last emit.
+  ///
+  /// Cheap (no Places fetch, no anchor mutation) — a single map pass that
+  /// rebuilds [ArPoi] snapshots with fresh `distanceKm` values inside
+  /// [_emitDiscoveredPois]. Movement-gated so we don't flood Riverpod with
+  /// ~30 Hz rebuilds when the user is standing still.
+  void _maybeEmitDiscoveredDistances() {
+    if (_deviceLat == null || _deviceLng == null) return;
+    if (_allDiscoveredPois.isEmpty) return;
+
+    if (_lastDiscoveredEmitLat == null || _lastDiscoveredEmitLng == null) {
+      _lastDiscoveredEmitLat = _deviceLat;
+      _lastDiscoveredEmitLng = _deviceLng;
+      return;
+    }
+    final drift = haversineDistance(
+      _lastDiscoveredEmitLat!,
+      _lastDiscoveredEmitLng!,
+      _deviceLat!,
+      _deviceLng!,
+    );
+    if (drift < kDiscoveredDistanceEmitMeters) return;
+
+    _lastDiscoveredEmitLat = _deviceLat;
+    _lastDiscoveredEmitLng = _deviceLng;
+    _emitDiscoveredPois();
+  }
+
+  // ── Tier C: proximity refresh (network + top-N ranked replacement) ───────
 
   /// Called each accuracy-poll tick once the initial placement has finished.
   ///
@@ -629,8 +865,10 @@ class ArSessionService {
   /// newly-nearby POIs from [NearbyPoiService] (cache-only path stays free).
   /// VPS-resolved anchors that remain in range are never disturbed.
   Future<void> _maybeRefreshProximityBeacons() async {
-    if (kHomeTestMode) return;
     if (!_beaconPlaced || _refreshingProximity) return;
+    // Don't race with an in-flight category-filter pass — both paths mutate
+    // _activePois and _allDiscoveredPois.
+    if (_applyingFilter) return;
     if (_controller == null) return;
     if (_deviceLat == null || _deviceLng == null) return;
     if (_lastPlacementLat == null || _lastPlacementLng == null) return;
@@ -645,13 +883,92 @@ class ArSessionService {
 
     _refreshingProximity = true;
     try {
-      // 1. Drop anchors that drifted beyond the render cutoff.
+      var discoveredChanged = false;
+
+      // 1. Refresh the discovered-POI cache for this location. Tier A has
+      //    already evicted anchors beyond the render cutoff on recent ticks;
+      //    this pass is about keeping _allDiscoveredPois fresh for the top-N
+      //    diff below and for the Nearby Places sheet.
+      if (getIt.isRegistered<NearbyPoiService>()) {
+        try {
+          final pois = await getIt<NearbyPoiService>().fetchAround(
+            lat: _deviceLat!,
+            lng: _deviceLng!,
+          );
+          for (final poi in pois) {
+            _allDiscoveredPois[poi.placeId] = poi;
+            discoveredChanged = true;
+          }
+
+          // Prune discovered entries that have fallen outside the Places
+          // fetch radius so the sheet doesn't carry stale results from a
+          // previous block after the user has walked away.
+          final sheetRadiusM = NearbyPoiService.defaultRadiusMeters.toDouble();
+          final stale = _allDiscoveredPois.entries
+              .where((e) {
+                final d = haversineDistance(
+                  _deviceLat!,
+                  _deviceLng!,
+                  e.value.lat,
+                  e.value.lng,
+                );
+                return d > sheetRadiusM;
+              })
+              .map((e) => e.key)
+              .toList(growable: false);
+          for (final id in stale) {
+            _allDiscoveredPois.remove(id);
+            discoveredChanged = true;
+          }
+        } catch (e) {
+          debugPrint('[AR] proximity fetchAround failed (non-fatal): $e');
+        }
+      }
+
+      // 2. Compute the target top-N set: every discovered POI within the
+      //    render cutoff whose category is currently enabled, sorted by
+      //    ascending distance and capped at kMaxActiveBeacons. This is the
+      //    canonical list of what the AR scene SHOULD display given the
+      //    user's current position.
+      final target = _allDiscoveredPois.values
+          .where((p) => _activeCategories.contains(p.category))
+          .where((p) {
+            final d = haversineDistance(
+              _deviceLat!,
+              _deviceLng!,
+              p.lat,
+              p.lng,
+            );
+            return d <= kMaxBeaconRenderMeters;
+          })
+          .toList(growable: false)
+        ..sort((a, b) {
+          final da = haversineDistance(
+            _deviceLat!,
+            _deviceLng!,
+            a.lat,
+            a.lng,
+          );
+          final db = haversineDistance(
+            _deviceLat!,
+            _deviceLng!,
+            b.lat,
+            b.lng,
+          );
+          return da.compareTo(db);
+        });
+      final targetIds = <String>{
+        for (final p in target.take(kMaxActiveBeacons)) p.placeId,
+      };
+
+      // 3. Remove anchors that fell out of the top-N — either because they
+      //    drifted beyond the cutoff, their category was disabled, or a
+      //    closer POI displaced them. This is the ranked-replacement step
+      //    that was missing from the old implementation.
       var removed = 0;
-      final toRemove = <String>[];
-      _activePois.forEach((id, poi) {
-        final d = haversineDistance(_deviceLat!, _deviceLng!, poi.lat, poi.lng);
-        if (d > kMaxBeaconRenderMeters) toRemove.add(id);
-      });
+      final toRemove = _activePois.keys
+          .where((id) => !targetIds.contains(id))
+          .toList(growable: false);
       for (final id in toRemove) {
         try {
           await _controller!.removeAnchor(id);
@@ -662,40 +979,26 @@ class ArSessionService {
         }
       }
 
-      // 2. Add newly-nearby POIs we aren't already tracking.
+      // 4. Place anchors for target entries we aren't already rendering.
       var added = 0;
-      if (getIt.isRegistered<NearbyPoiService>()) {
+      for (final poi in target.take(kMaxActiveBeacons)) {
+        if (_activePois.containsKey(poi.placeId)) continue;
         try {
-          final pois = await getIt<NearbyPoiService>().fetchAround(
-            lat: _deviceLat!,
-            lng: _deviceLng!,
+          final result = await _controller!.placeTerrainAnchor(
+            placeId: poi.placeId,
+            latitude: poi.lat,
+            longitude: poi.lng,
+            name: poi.name,
+            colorHex: poi.category.colorHex,
+            iconCodePoint: poi.category.icon.codePoint,
+            iconFontFamily: poi.category.icon.fontFamily,
           );
-          for (final poi in pois) {
-            if (_activePois.containsKey(poi.placeId)) continue;
-            final d = haversineDistance(
-              _deviceLat!,
-              _deviceLng!,
-              poi.lat,
-              poi.lng,
-            );
-            if (d > kMaxBeaconRenderMeters) continue;
-            try {
-              final result = await _controller!.placeTerrainAnchor(
-                placeId: poi.placeId,
-                latitude: poi.lat,
-                longitude: poi.lng,
-                name: poi.name,
-              );
-              _activePois[result.anchorId] = poi;
-              added++;
-            } catch (e) {
-              debugPrint(
-                '[AR] proximity placeTerrainAnchor (${poi.placeId}) failed: $e',
-              );
-            }
-          }
+          _activePois[result.anchorId] = poi;
+          added++;
         } catch (e) {
-          debugPrint('[AR] proximity fetchAround failed (non-fatal): $e');
+          debugPrint(
+            '[AR] proximity placeTerrainAnchor (${poi.placeId}) failed: $e',
+          );
         }
       }
 
@@ -709,6 +1012,10 @@ class ArSessionService {
           'active=${_activePois.length}',
         );
         _emitAnchorUpdate();
+        _emitActivePois();
+      }
+      if (discoveredChanged) {
+        _emitDiscoveredPois();
       }
     } finally {
       _refreshingProximity = false;
@@ -723,15 +1030,176 @@ class ArSessionService {
       _anchorUpdateController.add(const []);
       return;
     }
-    if (_activePois.isNotEmpty) {
-      _anchorUpdateController.add([
-        for (final id in _activePois.keys) ArAnchorInfo(id: id, isActive: true),
-      ]);
+    _anchorUpdateController.add([
+      for (final id in _activePois.keys) ArAnchorInfo(id: id, isActive: true),
+    ]);
+  }
+
+  /// Pushes the current [_activePois] snapshot onto [activePoisStream]. Called
+  /// from every code path that mutates the map (placement, proximity refresh,
+  /// filter toggles, clear / pause / dispose) so listeners never drift.
+  void _emitActivePois() {
+    if (_activePoisController.isClosed) return;
+    _activePoisController.add(List.unmodifiable(_activePois.values));
+  }
+
+  /// Pushes the current [_allDiscoveredPois] snapshot onto
+  /// [discoveredPoisStream]. Called from every path that mutates the map
+  /// (placement, proximity refresh, clear / pause / dispose). Each entry's
+  /// `distanceKm` is recomputed from the current device position so UI rows
+  /// show a live distance without the sheet having to do it itself.
+  void _emitDiscoveredPois() {
+    if (_discoveredPoisController.isClosed) return;
+    final lat = _deviceLat;
+    final lng = _deviceLng;
+    final snapshot = _allDiscoveredPois.values
+        .map((p) {
+          if (lat == null || lng == null) return p;
+          final km = haversineDistance(lat, lng, p.lat, p.lng) / 1000.0;
+          return ArPoi(
+            placeId: p.placeId,
+            name: p.name,
+            lat: p.lat,
+            lng: p.lng,
+            rating: p.rating,
+            userRatingsTotal: p.userRatingsTotal,
+            openNow: p.openNow,
+            types: p.types,
+            priceLevel: p.priceLevel,
+            distanceKm: km,
+            openingWeekdayText: p.openingWeekdayText,
+          );
+        })
+        .toList(growable: false);
+    _discoveredPoisController.add(List.unmodifiable(snapshot));
+  }
+
+  // ── Category filter (single source of truth) ──────────────────────────────
+
+  /// Applies the given set of enabled [PlaceCategory] pillars to the live AR
+  /// scene:
+  ///   • removes every anchor whose POI category is no longer enabled,
+  ///   • re-spawns anchors for POIs in [_allDiscoveredPois] whose category
+  ///     just came back on and that are still within render range,
+  ///   • emits a fresh snapshot on [activePoisStream].
+  ///
+  /// Safe to call before the session is ready — the filter state is stored
+  /// and reapplied during the next [_placeRealWorldBeacons] / proximity pass.
+  Future<void> applyCategoryFilter(Set<PlaceCategory> enabled) async {
+    // Always commit the new filter set immediately so that any concurrent
+    // placement pass (running while this call is in flight) sees the latest
+    // desired state.
+    _activeCategories = {...enabled};
+
+    if (_controller == null) {
+      _emitActivePois();
       return;
     }
-    _anchorUpdateController.add(const [
-      ArAnchorInfo(id: _kMutluId, isActive: true),
-    ]);
+
+    // Guard: if a previous apply is still awaiting native calls, the state
+    // above is already updated — bail out rather than running two concurrent
+    // passes that would both mutate _activePois and risk
+    // ConcurrentModificationError.
+    if (_applyingFilter) {
+      _emitActivePois();
+      return;
+    }
+    _applyingFilter = true;
+
+    try {
+      // 1. Drop anchors whose category is now disabled.
+      //    Snapshot the keys first so we don't iterate a live map while
+      //    awaiting removeAnchor (the accuracy-poll timer can fire between
+      //    awaits and mutate _activePois).
+      final toRemove = _activePois.entries
+          .where((e) => !_activeCategories.contains(e.value.category))
+          .map((e) => e.key)
+          .toList(growable: false);
+
+      for (final id in toRemove) {
+        try {
+          await _controller!.removeAnchor(id);
+        } catch (e) {
+          debugPrint(
+            '[AR] applyCategoryFilter removeAnchor($id) non-fatal: $e',
+          );
+        }
+        _activePois.remove(id);
+      }
+
+      // 2. Re-spawn anchors for enabled categories we've already discovered.
+      //    Snapshot _allDiscoveredPois.values so a concurrent proximity refresh
+      //    cannot modify the map while we are iterating it (Dart's Map.values
+      //    is a lazy view — safe to snapshot, not safe to await inside).
+      //    Sort by distance so the top-N cap keeps the closest anchors when
+      //    toggling a category back on in a dense area.
+      if (_deviceLat != null && _deviceLng != null) {
+        final discovered = _allDiscoveredPois.values.toList(growable: false)
+          ..sort((a, b) {
+            final da = haversineDistance(
+              _deviceLat!,
+              _deviceLng!,
+              a.lat,
+              a.lng,
+            );
+            final db = haversineDistance(
+              _deviceLat!,
+              _deviceLng!,
+              b.lat,
+              b.lng,
+            );
+            return da.compareTo(db);
+          });
+        for (final poi in discovered) {
+          if (_activePois.containsKey(poi.placeId)) continue;
+          if (!_activeCategories.contains(poi.category)) continue;
+          if (_activePois.length >= kMaxActiveBeacons) break;
+          final d = haversineDistance(
+            _deviceLat!,
+            _deviceLng!,
+            poi.lat,
+            poi.lng,
+          );
+          if (d > kMaxBeaconRenderMeters) continue;
+          try {
+            final result = await _controller!.placeTerrainAnchor(
+              placeId: poi.placeId,
+              latitude: poi.lat,
+              longitude: poi.lng,
+              name: poi.name,
+              colorHex: poi.category.colorHex,
+              iconCodePoint: poi.category.icon.codePoint,
+              iconFontFamily: poi.category.icon.fontFamily,
+            );
+            _activePois[result.anchorId] = poi;
+          } catch (e) {
+            debugPrint(
+              '[AR] applyCategoryFilter placeTerrainAnchor '
+              '(${poi.placeId}) failed: $e',
+            );
+          }
+        }
+      }
+    } finally {
+      _applyingFilter = false;
+    }
+
+    debugPrint(
+      '[AR] 🎛 applyCategoryFilter  enabled=${_activeCategories.length}  '
+      'active=${_activePois.length}  discovered=${_allDiscoveredPois.length}',
+    );
+    _emitAnchorUpdate();
+    _emitActivePois();
+  }
+
+  /// Synthetically dispatches a node-tap event for the given [placeId], as if
+  /// the user had touched the 3D sphere. Lets UI surfaces outside the AR view
+  /// (e.g. Nearby Places list rows) share the exact same tap pipeline that
+  /// MainCompanionScreen / ArExperiencePage already wire up to [nodeTaps].
+  void simulateNodeTap(String placeId) {
+    if (_nodeTapController.isClosed) return;
+    debugPrint('[AR] simulateNodeTap → $placeId');
+    _nodeTapController.add(placeId);
   }
 
   // ── External hooks ────────────────────────────────────────────────────────────
@@ -759,10 +1227,7 @@ class ArSessionService {
       return;
     }
 
-    // Real-world session may have placed many; mock session places one.
-    final ids = _activePois.isNotEmpty
-        ? _activePois.keys.toList(growable: false)
-        : <String>[_kMutluId];
+    final ids = _activePois.keys.toList(growable: false);
 
     for (final id in ids) {
       try {
@@ -778,7 +1243,10 @@ class ArSessionService {
     _placementHAcc = double.infinity;
     _lastPlacementLat = null;
     _lastPlacementLng = null;
+    _lastDiscoveredEmitLat = null;
+    _lastDiscoveredEmitLng = null;
     _emitAnchorUpdate();
+    _emitActivePois();
     debugPrint(
       '[AR] clearAnchors: ${ids.length} beacon(s) cleared — awaiting re-placement',
     );
@@ -796,6 +1264,19 @@ class ArSessionService {
     _emitAnchorUpdate();
     debugPrint('[AR] debugResetPlacementState: re-polling accuracy...');
     await _pollGeospatialAccuracy();
+  }
+
+  Future<void> setSceneDepthOcclusion(bool enabled) async {
+    if (_controller == null) return;
+    await _controller!.setSceneDepthOcclusion(enabled);
+  }
+
+  /// Forwards the feature-point debug toggle to the injected controller,
+  /// keeping the service-owned singleton as the single source of channel
+  /// traffic.
+  Future<void> setShowFeaturePoints(bool enabled) async {
+    if (_controller == null) return;
+    await _controller!.setShowFeaturePoints(enabled);
   }
 
   // ── Pause ─────────────────────────────────────────────────────────────────────
@@ -819,13 +1300,22 @@ class ArSessionService {
     _confidence = GeospatialConfidence.none;
     _vpsAvailability = VpsAvailability.unknown;
     _earthState = 'Disabled';
+    _sceneDepthSupported = false;
     _beaconPlaced = false;
     _placingBeacon = false;
+    _discoveryStarted = false;
     _placementHAcc = double.infinity;
     _lastPlacementLat = null;
     _lastPlacementLng = null;
+    _lastDiscoveredEmitLat = null;
+    _lastDiscoveredEmitLng = null;
     _refreshingProximity = false;
     _activePois.clear();
+    // Intentionally keep [_allDiscoveredPois] populated across camera toggles
+    // so the Nearby Places sheet can still surface the last-known 500 m set
+    // when the user closes the camera. The map is cleared on full teardown
+    // (dispose) and on the next [onControllerReady] bring-up.
+    _emitActivePois();
 
     debugPrint('[AR] Session paused');
   }
@@ -846,5 +1336,7 @@ class ArSessionService {
     await _anchorUpdateController.close();
     await _locationController.close();
     await _vpsBlockController.close();
+    await _activePoisController.close();
+    await _discoveredPoisController.close();
   }
 }

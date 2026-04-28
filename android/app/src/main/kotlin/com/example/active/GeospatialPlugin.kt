@@ -201,6 +201,25 @@ class GeospatialPlugin(
         val heading           = (call.argument<Any>("heading")              as Number).toDouble()
         val altAboveTerrain   = (call.argument<Any>("altitudeAboveTerrain") as? Number)?.toDouble() ?: 0.0
         val label             = call.argument<String?>("label")
+        // Category-Driven Discovery metadata. Wire-protocol parity with iOS
+        // `placeTerrainAnchor`; this plugin currently owns anchor resolution
+        // only — the Android billboard pipeline is not wired up yet, so these
+        // args are accepted and ignored for now.
+        //
+        // TODO(android): mirror iconCodePoint / colorHex rendering when the
+        // Android billboard pipeline lands. iOS reference: see
+        // `makeCategoryBillboardNode` + `makeGlyphImage` in
+        // ios/Runner/ARPlatformView.swift.
+        val colorHex          = call.argument<String?>("colorHex")
+        val iconCodePoint     = call.argument<Any?>("iconCodePoint") as? Number
+        val iconFontFamily    = call.argument<String?>("iconFontFamily")
+        if (colorHex != null || iconCodePoint != null) {
+            Log.d(
+                TAG,
+                "[Geo] category metadata received (pending Android renderer): " +
+                    "tint=$colorHex icon=$iconCodePoint/$iconFontFamily"
+            )
+        }
 
         val session = arSession ?: run {
             result.error("NO_SESSION", "AR session not initialised.", null)

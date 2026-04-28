@@ -6,24 +6,27 @@
 import 'package:flutter/material.dart';
 import 'package:active/core/navigation/app_navigator.dart';
 
+enum VpsUnavailableDialogResult { exitAr, continueAnyway }
+
 /// Shows the VPS unavailable dialog as a non-dismissible modal.
 ///
-/// Returns when the user taps the action button. The caller is responsible
-/// for navigating away (e.g. popping the AR screen).
-Future<void> showVpsUnavailableDialog([BuildContext? context]) {
+/// Returns the user's chosen action.
+Future<VpsUnavailableDialogResult> showVpsUnavailableDialog([
+  BuildContext? context,
+]) {
   final dialogContext = context ?? appNavigatorKey.currentContext;
   if (dialogContext == null) {
     debugPrint('[VpsUnavailableDialog] No navigator context available');
-    return Future<void>.value();
+    return Future.value(VpsUnavailableDialogResult.continueAnyway);
   }
 
-  return showDialog<void>(
+  return showDialog<VpsUnavailableDialogResult>(
     context: dialogContext,
     useRootNavigator: true,
     barrierDismissible: false,
     barrierColor: Colors.black87,
     builder: (_) => const VpsUnavailableDialog(),
-  );
+  ).then((value) => value ?? VpsUnavailableDialogResult.continueAnyway);
 }
 
 class VpsUnavailableDialog extends StatelessWidget {
@@ -74,7 +77,8 @@ class VpsUnavailableDialog extends StatelessWidget {
                   const Text(
                     'The Google Visual Positioning Service (VPS) is not '
                     'available at your current location. High-precision '
-                    'positioning is required for this experience.',
+                    'positioning may be degraded, but you can continue using '
+                    'AR with GPS-based accuracy.',
                     style: TextStyle(
                       color: _bodyText,
                       fontSize: 15,
@@ -86,30 +90,64 @@ class VpsUnavailableDialog extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 30),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      style: TextButton.styleFrom(
-                        backgroundColor: const Color(0xFF2C2C2C),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(26),
+                  Column(
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: TextButton(
+                          onPressed: () => Navigator.of(context).pop(
+                            VpsUnavailableDialogResult.continueAnyway,
+                          ),
+                          style: TextButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                          ),
+                          child: const Text(
+                            'Continue',
+                            style: TextStyle(
+                              color: Colors.black,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'Roboto',
+                              letterSpacing: 0.2,
+                              height: 1.2,
+                            ),
+                          ),
                         ),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
                       ),
-                      child: const Text(
-                        'Exit AR',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: 'Roboto',
-                          letterSpacing: 0.2,
-                          height: 1.2,
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: TextButton(
+                          onPressed: () => Navigator.of(context).pop(
+                            VpsUnavailableDialogResult.exitAr,
+                          ),
+                          style: TextButton.styleFrom(
+                            backgroundColor: const Color(0xFF2C2C2C),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(26),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                          ),
+                          child: const Text(
+                            'Exit AR',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: 'Roboto',
+                              letterSpacing: 0.2,
+                              height: 1.2,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ],
               ),

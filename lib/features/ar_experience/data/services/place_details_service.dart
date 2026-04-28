@@ -9,6 +9,13 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:active/core/config/app_env.dart';
+import 'package:active/features/places/domain/place_category.dart';
+
+// ── API endpoints ─────────────────────────────────────────────────────────────
+
+const _kFindPlaceUrl  = 'https://maps.googleapis.com/maps/api/place/findplacefromtext/json';
+const _kDetailsUrl    = 'https://maps.googleapis.com/maps/api/place/details/json';
+const _kNearbyUrl     = 'https://maps.googleapis.com/maps/api/place/nearbysearch/json';
 
 // ── Model ─────────────────────────────────────────────────────────────────────
 
@@ -46,32 +53,11 @@ class PlaceDetails {
     this.recommendedPath,
   });
 
-  /// Maps the first recognised Google Place type to a human-readable category.
-  String get categoryLabel {
-    const typeMap = {
-      'grocery_or_supermarket': 'Bakkal',
-      'convenience_store'     : 'Bakkal',
-      'supermarket'           : 'Süpermarket',
-      'food'                  : 'Yiyecek & İçecek',
-      'store'                 : 'Mağaza',
-      'bakery'                : 'Fırın',
-      'cafe'                  : 'Kafe',
-      'restaurant'            : 'Restoran',
-    };
-    for (final t in types) {
-      final label = typeMap[t];
-      if (label != null) return label;
-    }
-    // Last-resort: prettify the first non-generic type.
-    final meaningful = types.where((t) => t != 'establishment' && t != 'point_of_interest');
-    if (meaningful.isNotEmpty) {
-      return meaningful.first
-          .split('_')
-          .map((w) => w[0].toUpperCase() + w.substring(1))
-          .join(' ');
-    }
-    return 'İşletme';
-  }
+  /// Category-Driven Discovery pillar for this place.
+  PlaceCategory get category => PlaceCategory.fromTypes(types);
+
+  /// Human-readable category label (delegates to [PlaceCategory.label]).
+  String get categoryLabel => category.label;
 
   PlaceDetails copyWith({
     String?       name,
@@ -106,118 +92,175 @@ class PlaceDetails {
 class PlaceDetailsService {
   PlaceDetailsService._();
 
-  /// Session-level cache: one entry per place name query.
+  /// Session-level cache: keyed by `placeId` when known, else by query string.
   static final Map<String, PlaceDetails> _cache = {};
 
-  /// Fetches the latest details for the given POI from Google Places API.
+  /// Fetches rich details (including [PlaceDetails.openingWeekdayText]) for
+  /// the given POI from Google Places APIs.
   ///
-  /// Strategy (two-step with automatic fallback):
-  ///   1. **Find Place** — `findplacefromtext` with a 300 m circle bias.
-  ///      Works well when the business is indexed under the exact query string.
-  ///   2. **Nearby Search** — `nearbysearch` with keyword match (50 m radius).
-  ///      More reliable for small local shops that may be listed under a
-  ///      slightly different name or only discoverable by proximity.
+  /// Strategy:
+  ///   1. **Place Details API** — called directly when [placeId] is supplied,
+  ///      or after resolving it via Find Place otherwise.  This is the only
+  ///      Google Places endpoint that returns `opening_hours.weekday_text`,
+  ///      which powers the "Closing Soon" / "Opening Soon" 30-minute logic.
+  ///   2. **Find Place** — resolves `place_id` from [query] + location bias
+  ///      when [placeId] is not already known.
+  ///   3. **Nearby Search fallback** — used when both of the above fail; gives
+  ///      basic fields (`open_now`, rating) without weekday hours.
   ///
-  /// Returns cached data if a previous call succeeded this session, or
-  /// `null` if both API calls fail (so the caller keeps its seed data).
+  /// Results are session-cached so repeated taps on the same beacon are free.
+  /// Pass [placeId] whenever it is already known to skip the Find Place hop.
   static Future<PlaceDetails?> fetch({
     required String query,
     required double lat,
     required double lng,
+    String? placeId,
   }) async {
-    if (_cache.containsKey(query)) return _cache[query]!;
+    // Use placeId as cache key when known — it's the canonical stable handle.
+    final cacheKey = placeId ?? query;
+    if (_cache.containsKey(cacheKey)) return _cache[cacheKey]!;
 
-    final apiKey = resolveRoutesApiKey();
+    final apiKey = resolvePlacesApiKey();
     if (apiKey.isEmpty) {
       debugPrint('[PlaceDetails] No Places API key — skipping enrichment');
       return null;
     }
 
     try {
-      // ── Step 1: Find Place (circle:300 m bias) ─────────────────────────────
-      final findUri = Uri.https(
-        'maps.googleapis.com',
-        '/maps/api/place/findplacefromtext/json',
-        {
-          'input'       : query,
-          'inputtype'   : 'textquery',
-          'fields'      : 'name,rating,user_ratings_total,types,opening_hours,price_level,place_id',
-          'locationbias': 'circle:300@$lat,$lng',
-          'key'         : apiKey,
-        },
-      );
-
-      debugPrint('[PlaceDetails] findplacefromtext → $findUri');
-      final findResp = await http.get(findUri).timeout(const Duration(seconds: 8));
-
-      if (findResp.statusCode == 200) {
-        final body       = jsonDecode(findResp.body) as Map<String, dynamic>;
-        final candidates = body['candidates'] as List<dynamic>?;
-        if (candidates != null && candidates.isNotEmpty) {
-          final details = _parseCandidate(candidates.first as Map<String, dynamic>, query);
-          debugPrint('[PlaceDetails] ✓ findplacefromtext  ${details.name}  '
-              'rating=${details.rating}  types=${details.types.take(3).join(', ')}');
-          _cache[query] = details;
-          return details;
-        }
-        debugPrint('[PlaceDetails] findplacefromtext: no candidates — trying nearbysearch');
-      } else {
-        debugPrint('[PlaceDetails] findplacefromtext HTTP ${findResp.statusCode} — trying nearbysearch');
+      // ── Step 1: Resolve placeId if not already provided ───────────────────
+      String? resolvedId = placeId;
+      if (resolvedId == null) {
+        resolvedId = await _findPlaceId(
+          query: query, lat: lat, lng: lng, apiKey: apiKey,
+        );
+        debugPrint('[PlaceDetails] findplacefromtext → placeId=$resolvedId');
       }
 
-      // ── Step 2: Nearby Search fallback (50 m radius, keyword match) ────────
-      final nearbyUri = Uri.https(
-        'maps.googleapis.com',
-        '/maps/api/place/nearbysearch/json',
-        {
-          'location': '$lat,$lng',
-          'radius'  : '50',
-          'keyword' : query,
-          'key'     : apiKey,
-        },
-      );
-
-      debugPrint('[PlaceDetails] nearbysearch → $nearbyUri');
-      final nearbyResp = await http.get(nearbyUri).timeout(const Duration(seconds: 8));
-
-      if (nearbyResp.statusCode == 200) {
-        final body    = jsonDecode(nearbyResp.body) as Map<String, dynamic>;
-        final results = body['results'] as List<dynamic>?;
-        if (results != null && results.isNotEmpty) {
-          final details = _parseCandidate(results.first as Map<String, dynamic>, query);
-          debugPrint('[PlaceDetails] ✓ nearbysearch  ${details.name}  '
-              'rating=${details.rating}  types=${details.types.take(3).join(', ')}');
-          _cache[query] = details;
+      // ── Step 2: Place Details API (returns weekday_text) ──────────────────
+      if (resolvedId != null) {
+        final details = await _fetchByPlaceId(
+          placeId: resolvedId, apiKey: apiKey, fallbackName: query,
+        );
+        if (details != null) {
+          debugPrint(
+            '[PlaceDetails] ✓ Details API  ${details.name}  '
+            'open=${details.isOpen}  '
+            'hours=${details.openingWeekdayText.length} days',
+          );
+          _cache[cacheKey] = details;
           return details;
         }
-        debugPrint('[PlaceDetails] nearbysearch: no results');
-      } else {
-        debugPrint('[PlaceDetails] nearbysearch HTTP ${nearbyResp.statusCode}');
+        debugPrint('[PlaceDetails] Details API returned null — trying Nearby fallback');
       }
 
-      return null;
+      // ── Step 3: Nearby Search fallback (no weekday_text, but has open_now) ─
+      final details = await _nearbySearchFallback(
+        query: query, lat: lat, lng: lng, apiKey: apiKey,
+      );
+      if (details != null) {
+        debugPrint(
+          '[PlaceDetails] ✓ Nearby fallback  ${details.name}  '
+          'open=${details.isOpen}',
+        );
+        _cache[cacheKey] = details;
+      }
+      return details;
     } catch (e) {
       debugPrint('[PlaceDetails] fetch error (non-fatal): $e');
       return null;
     }
   }
 
-  /// Converts a raw candidate / result map into a [PlaceDetails] object.
+  // ── Private helpers ────────────────────────────────────────────────────────
+
+  /// Resolves a `place_id` from the Find Place endpoint (only requests the
+  /// `place_id` field to minimise quota usage).
+  static Future<String?> _findPlaceId({
+    required String query,
+    required double lat,
+    required double lng,
+    required String apiKey,
+  }) async {
+    final uri = Uri.parse(_kFindPlaceUrl).replace(queryParameters: {
+      'input'       : query,
+      'inputtype'   : 'textquery',
+      'fields'      : 'place_id',
+      'locationbias': 'circle:300@$lat,$lng',
+      'key'         : apiKey,
+    });
+    final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return null;
+    final body       = jsonDecode(resp.body) as Map<String, dynamic>;
+    final candidates = body['candidates'] as List<dynamic>?;
+    if (candidates == null || candidates.isEmpty) return null;
+    return (candidates.first as Map<String, dynamic>)['place_id'] as String?;
+  }
+
+  /// Calls the Place Details API for [placeId] and parses the response.
+  /// Returns `null` when the API returns a non-OK status.
+  static Future<PlaceDetails?> _fetchByPlaceId({
+    required String placeId,
+    required String apiKey,
+    required String fallbackName,
+  }) async {
+    final uri = Uri.parse(_kDetailsUrl).replace(queryParameters: {
+      'place_id': placeId,
+      'fields'  : 'name,rating,user_ratings_total,types,opening_hours,price_level,place_id',
+      'key'     : apiKey,
+    });
+    final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return null;
+    final body   = jsonDecode(resp.body) as Map<String, dynamic>;
+    final status = body['status'] as String? ?? 'UNKNOWN';
+    if (status != 'OK') {
+      debugPrint('[PlaceDetails] Details API status: $status');
+      return null;
+    }
+    final result = body['result'] as Map<String, dynamic>?;
+    if (result == null) return null;
+    return _parseCandidate(result, fallbackName);
+  }
+
+  /// Nearby Search fallback: supplies `open_now` + basic fields when the
+  /// Place Details call fails.  Does NOT return `weekday_text`.
+  static Future<PlaceDetails?> _nearbySearchFallback({
+    required String query,
+    required double lat,
+    required double lng,
+    required String apiKey,
+  }) async {
+    final uri = Uri.parse(_kNearbyUrl).replace(queryParameters: {
+      'location': '$lat,$lng',
+      'radius'  : '50',
+      'keyword' : query,
+      'key'     : apiKey,
+    });
+    final resp = await http.get(uri).timeout(const Duration(seconds: 8));
+    if (resp.statusCode != 200) return null;
+    final body    = jsonDecode(resp.body) as Map<String, dynamic>;
+    final results = body['results'] as List<dynamic>?;
+    if (results == null || results.isEmpty) return null;
+    return _parseCandidate(results.first as Map<String, dynamic>, query);
+  }
+
+  /// Parses a raw Place API result / candidate map into a [PlaceDetails].
   static PlaceDetails _parseCandidate(Map<String, dynamic> c, String fallbackName) {
     final hours = c['opening_hours'] as Map<String, dynamic>?;
     return PlaceDetails(
-      name              : (c['name'] as String?)        ?? fallbackName,
+      name              : (c['name'] as String?)              ?? fallbackName,
       rating            : (c['rating'] as num?)?.toDouble(),
       userRatingsTotal  : (c['user_ratings_total'] as num?)?.toInt(),
       types             : (c['types'] as List<dynamic>?)?.cast<String>() ?? const [],
       isOpen            : hours?['open_now'] as bool?,
       placeId           : c['place_id'] as String?,
       priceLevel        : (c['price_level'] as num?)?.toInt(),
+      // weekday_text is populated by Place Details API; absent from Find Place
+      // and Nearby Search responses.
       openingWeekdayText:
           (hours?['weekday_text'] as List<dynamic>?)?.cast<String>() ?? const [],
     );
   }
 
-  /// Clears the session cache (call when AR session resets).
+  /// Clears the session cache (call when the AR session resets).
   static void clearCache() => _cache.clear();
 }

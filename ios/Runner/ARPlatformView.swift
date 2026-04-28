@@ -2,7 +2,10 @@ import ARCoreGARSession
 import ARCoreGeospatial
 import ARKit
 import CoreLocation
+import CoreText
+import CoreVideo
 import Flutter
+import Metal
 import SceneKit
 import UIKit
 
@@ -59,13 +62,53 @@ class ARPlatformView: NSObject,
   /// Cached result from the last `checkVpsAvailability` call.
   private var vpsAvailability: String = "Unknown"
 
+  // MARK: - 3D POI rendering
+
+  /// Real-world radius of the crystal-ball sphere (metres).
+  private static let kPoiSphereRadiusMeters: CGFloat = 0.5
+
+  /// Vertical offset above the sphere centre where the billboard name label sits.
+  private static let kLabelYOffsetMeters: Float = 0.9
+
+  /// Distance (metres) beyond which the POI container scales up linearly to
+  /// prevent far-field beacons from shrinking to sub-pixel dots.
+  private static let kPoiPerspectiveClampMeters: Float = 40.0
+
+  /// Sphere shell alpha — semi-transparent "crystal ball" effect.
+  private static let kPoiSphereAlpha: CGFloat = 1.0
+
+  // MARK: - LiDAR SceneDepth occlusion
+
+  /// True when `.smoothedSceneDepth` was accepted by the running ARConfiguration.
+  private var sceneDepthSupported: Bool = false
+
+  /// Runtime enable/disable flag. Auto-enabled on LiDAR hardware.
+  private var sceneDepthOcclusionEnabled: Bool = false
+
+  private var depthTextureCache:    CVMetalTextureCache?
+  private var currentDepthTextureRef: CVMetalTexture?
+  private var depthMaterialProperty: SCNMaterialProperty?
+  private var currentDisplayTransform: SCNMatrix4 = SCNMatrix4Identity
+
+  /// Bias (metres) applied before comparing billboard depth vs LiDAR depth.
+  /// Wide enough to absorb GPS/VPS horizontal placement error in dense urban
+  /// areas so a beacon placed slightly behind its true wall isn't immediately
+  /// clipped. 0.5 m accuracy → 1.0 m is a comfortable margin.
+  private static let kOcclusionDepthBiasMeters: Float = 1.0
+
+  /// LiDAR tops out ~5 m; cap at 8 m so far-field noise never clips a distant beacon.
+  private static let kOcclusionMaxRangeMeters: Float = 8.0
+
   // MARK: - VPS pre-session check
 
   /// Timer that monitors earth tracking state after session init.
   /// If after 10 s the device has not localized, we emit `vpsStatusChanged`.
   private var vpsCheckTimer: Timer?
   private var vpsCheckElapsed: Int = 0
-  private static let vpsCheckTimeoutSeconds = 10
+  /// Seconds to wait for earth-tracking before giving up on the pre-session
+  /// check.  10 s was too short in slow-network / cold-start conditions;
+  /// 30 s gives ARCore enough time to receive its first VPS network response.
+  private static let vpsCheckTimeoutSeconds = 30
 
   // MARK: - Init
 
@@ -73,10 +116,17 @@ class ARPlatformView: NSObject,
     arSCNView = ARSCNView(frame: frame)
     super.init()
 
+    // Register Material Icons before anything that calls makeGlyphImage.
+    // UIAppFonts can silently fail when Xcode copies the .otf to the bundle
+    // root (flat) while Info.plist declares "Fonts/MaterialIcons-Regular.otf"
+    // (with a subdirectory prefix). CTFontManagerRegisterFontsForURL bypasses
+    // that mismatch by locating and registering the file directly.
+    ARPlatformView.registerMaterialIconsFont()
     setupARSCNView()
     setupLocationManager()
     setupGARSession()
     setupMethodChannel(messenger: messenger)
+    verifyBundledFonts()
   }
 
   deinit {
@@ -101,10 +151,14 @@ class ARPlatformView: NSObject,
     arSCNView.session.delegate = self
     arSCNView.automaticallyUpdatesLighting = true
     arSCNView.autoenablesDefaultLighting = true
-    // Depth range: 1 cm near (no z-fighting) / 1 km far (distant anchors visible).
-    // ARKit resets pointOfView on session start, so we also re-apply in
-    // session(_:cameraDidChangeTrackingState:).
     applyDepthRange()
+
+    if let device = arSCNView.device ?? MTLCreateSystemDefaultDevice() {
+      var cache: CVMetalTextureCache?
+      if CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess {
+        depthTextureCache = cache
+      }
+    }
 
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
     arSCNView.addGestureRecognizer(tap)
@@ -185,6 +239,75 @@ class ARPlatformView: NSObject,
     methodChannel = channel
   }
 
+  // MARK: - Font registration + availability check
+
+  /// Registers MaterialIcons-Regular.otf via Core Text at process scope so that
+  /// UIFont can resolve it by PostScript name for `makeGlyphImage`.
+  ///
+  /// UIAppFonts in Info.plist is unreliable when Xcode flattens the OTF to the
+  /// bundle root (file reference, not folder reference): the plist entry
+  /// "Fonts/MaterialIcons-Regular.otf" doesn't match the actual path
+  /// "MaterialIcons-Regular.otf", so iOS silently skips registration.
+  /// CTFontManagerRegisterFontsForURL finds the file directly and registers it.
+  private static func registerMaterialIconsFont() {
+    let resource = "MaterialIcons-Regular"
+    let ext      = "otf"
+
+    // Search the bundle root first (Xcode file-reference copy), then Fonts/.
+    let url = Bundle.main.url(forResource: resource, withExtension: ext)
+           ?? Bundle.main.url(forResource: resource, withExtension: ext, subdirectory: "Fonts")
+
+    guard let fontURL = url else {
+      print("[ARPlatformView] ❌ '\(resource).\(ext)' not found in bundle "
+            + "(checked root and Fonts/) — icons will use fallback dot")
+      return
+    }
+
+    var cfError: Unmanaged<CFError>?
+    let registered = CTFontManagerRegisterFontsForURL(
+      fontURL as CFURL, .process, &cfError
+    )
+
+    var errorDomain: String?
+    var errorCode: CFIndex?
+    var errorDescription: String?
+    if let unmanagedError = cfError {
+      let cfErr = unmanagedError.takeRetainedValue()
+      errorDomain = CFErrorGetDomain(cfErr) as String
+      errorCode = CFErrorGetCode(cfErr)
+      errorDescription = CFErrorCopyDescription(cfErr) as String
+    }
+
+    if registered {
+      let registeredPath = fontURL.path
+      print("[ARPlatformView] ✅ CTFontManager registered '\(resource)' from \(registeredPath)")
+    } else if errorDomain == (kCTFontManagerErrorDomain as String),
+              errorCode == Int(CTFontManagerError.alreadyRegistered.rawValue) {
+      print("[ARPlatformView] ℹ️ '\(resource)' already registered — skipping")
+    } else {
+      let description = errorDescription ?? "unknown error"
+      print("[ARPlatformView] ⚠️ CTFontManager failed for '\(resource)': "
+            + "\(description)")
+    }
+  }
+
+  /// Verifies that the Material Icons font responds to UIFont lookups after
+  /// `registerMaterialIconsFont()` has run.
+  private func verifyBundledFonts() {
+    let postScriptName = "MaterialIcons-Regular"
+    if UIFont(name: postScriptName, size: 16) != nil {
+      print("[ARPlatformView] ✅ UIFont('\(postScriptName)') resolves — icons will render correctly")
+    } else if UIFont(name: "MaterialIcons", size: 16) != nil {
+      print("[ARPlatformView] ✅ UIFont('MaterialIcons') resolves — icons will render correctly")
+    } else {
+      let materialFamilies = UIFont.familyNames.filter {
+        $0.localizedCaseInsensitiveContains("material")
+      }
+      print("[ARPlatformView] ⚠️ UIFont cannot resolve MaterialIcons after CTFontManager registration. "
+            + "Material families in registry: \(materialFamilies)")
+    }
+  }
+
   // MARK: - MethodChannel dispatch
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -196,6 +319,7 @@ class ARPlatformView: NSObject,
     case "getGeospatialAccuracy":   getGeospatialAccuracy(result: result)
     case "checkVpsAvailability":    checkVpsAvailability(result: result)
     case "setShowFeaturePoints":    setShowFeaturePoints(call: call, result: result)
+    case "setSceneDepthOcclusion":  setSceneDepthOcclusion(call: call, result: result)
     case "spawnLocalSphere":        spawnLocalSphere(result: result)
     default:                        result(FlutterMethodNotImplemented)
     }
@@ -229,6 +353,20 @@ class ARPlatformView: NSObject,
       print("[ARPlatformView] Starting ARWorldTrackingConfiguration (gravity+heading fallback)")
     }
 
+    // Request LiDAR smoothedSceneDepth on supported hardware (iPhone 12 Pro+).
+    // This enables per-pixel building/wall occlusion via the fragment shader.
+    // People are NOT segmented out — the full depth map is used, so people
+    // near a POI can momentarily occlude it (natural, non-distracting behaviour).
+    let wantedSemantics: ARConfiguration.FrameSemantics = [.smoothedSceneDepth]
+    if type(of: config).supportsFrameSemantics(wantedSemantics) {
+      config.frameSemantics.insert(.smoothedSceneDepth)
+      sceneDepthSupported = true
+      sceneDepthOcclusionEnabled = true
+    } else {
+      sceneDepthSupported = false
+      sceneDepthOcclusionEnabled = false
+    }
+
     arSCNView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     startFrameFeedTimer()
     if !skipVpsCheck {
@@ -241,9 +379,9 @@ class ARPlatformView: NSObject,
 
   // MARK: - Local test sphere
 
-  /// Places a 2-D billboard sphere 1.5 m in front of the camera for local
-  /// testing (no geospatial anchors required).  Retries every 300 ms until
-  /// the ARKit camera node is available.
+  /// Places a 3D POI sphere 1.5 m in front of the camera for local testing
+  /// (no geospatial anchors required).  Retries every 300 ms until the ARKit
+  /// camera node is available.
   private func spawnInitialSphere() {
     guard let pov = arSCNView.pointOfView else {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -257,8 +395,10 @@ class ARPlatformView: NSObject,
       .childNode(withName: "test_sphere", recursively: true)?
       .removeFromParentNode()
 
-    let node    = makeBillboardNode()
-    node.name   = "test_sphere"  // identifiable for removal on re-spawn
+    let node = makePoiSphereNode(
+      name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil
+    )
+    node.name = "test_sphere"  // identifiable for removal on re-spawn
     let worldPos = pov.convertPosition(SCNVector3(0, 0, -1.5), to: nil)
     node.position = worldPos
     arSCNView.scene.rootNode.addChildNode(node)
@@ -345,17 +485,25 @@ class ARPlatformView: NSObject,
 
       // ── 3. Timeout — earth never started tracking ───────────────────
       if self.vpsCheckElapsed >= ARPlatformView.vpsCheckTimeoutSeconds {
-        let reason: String
-        if self.vpsAvailability == "Unavailable" {
-          reason = "VPS not available at this location"
-        } else if !earthTracking {
-          reason = "Localization failed after \(ARPlatformView.vpsCheckTimeoutSeconds)s"
-        } else {
-          reason = "VPS status unknown — location may not be accurate"
-        }
-        self.emitVpsStatus(isAvailable: false, reason: reason)
         timer.invalidate()
         self.vpsCheckTimer = nil
+
+        if self.vpsAvailability == "Unavailable" {
+          // ARCore confirmed VPS is absent at this location — inform Flutter
+          // so the UI can show the "unavailable" warning banner.  Terrain
+          // anchors may still resolve using GPS; we don't block placement.
+          self.emitVpsStatus(isAvailable: false, reason: "VPS not available at this location")
+        } else if self.vpsAvailability == "Unknown" {
+          // No network response yet — treat as soft degraded, not a hard
+          // block.  Emit available=true so Flutter does NOT pop the page;
+          // the GPS-accuracy gate in Dart will control placement timing.
+          self.emitVpsStatus(isAvailable: true, reason: "VPS status unknown — proceeding with GPS accuracy")
+          print("[ARPlatformView][VPS] Timeout with Unknown status — allowing GPS-based terrain anchors")
+        } else {
+          // vpsAvailability == "Available" but earth not yet tracking.
+          // Emit available=false as a soft signal; Dart no longer pops on it.
+          self.emitVpsStatus(isAvailable: false, reason: "Localization failed after \(ARPlatformView.vpsCheckTimeoutSeconds)s")
+        }
       }
     }
 
@@ -440,8 +588,26 @@ class ARPlatformView: NSObject,
       return
     }
 
-    let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 1.5
+    let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 2.5
     let displayName         = args["name"] as? String
+    let tintColor           = (args["colorHex"] as? String).flatMap(UIColor.fromHex) ?? .cyan
+    // Category-Driven Discovery: Flutter forwards IconData.codePoint + fontFamily
+    // so the native billboard can draw the Material Icon glyph on top of the
+    // tinted disc. Nil-safe — omitting both falls back to the plain tinted
+    // circle used by the legacy path.
+    let iconCodePoint   = args["iconCodePoint"] as? Int
+    let iconFontFamily  = args["iconFontFamily"] as? String ?? "MaterialIcons"
+
+    // Diagnostic: confirm icon parameters arrived from Flutter intact.
+    if let cp = iconCodePoint {
+      print("[ARPlatformView] placeTerrainAnchor '\(placeId)' "
+            + "— iconCodePoint=0x\(String(cp, radix: 16)) "
+            + "fontFamily='\(iconFontFamily)' "
+            + "colorHex='\(args["colorHex"] as? String ?? "nil")'")
+    } else {
+      print("[ARPlatformView] placeTerrainAnchor '\(placeId)' "
+            + "— no iconCodePoint received (plain disc will be rendered)")
+    }
 
     guard let garSess = garSession else {
       result(FlutterError(code: "GAR_NOT_READY",
@@ -450,14 +616,14 @@ class ARPlatformView: NSObject,
       return
     }
 
-    // Pre-spawn the billboard node so we have something to update each frame
+    // Pre-spawn the POI sphere so we have something to update each frame
     // once the terrain resolution completes.  Hidden until first tracking pose.
-    let node: SCNNode
-    if let name = displayName {
-      node = makeLabeledBillboardNode(name: name)
-    } else {
-      node = makeBillboardNode()
-    }
+    let node = makePoiSphereNode(
+      name: displayName,
+      tint: tintColor,
+      iconCodePoint: iconCodePoint,
+      iconFontFamily: iconFontFamily
+    )
     node.name     = placeId
     node.isHidden = true
     arSCNView.scene.rootNode.addChildNode(node)
@@ -600,6 +766,15 @@ class ARPlatformView: NSObject,
     result(nil)
   }
 
+  // MARK: - setSceneDepthOcclusion
+
+  private func setSceneDepthOcclusion(call: FlutterMethodCall, result: FlutterResult) {
+    let requested = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
+    sceneDepthOcclusionEnabled = requested && sceneDepthSupported
+    DispatchQueue.main.async { [weak self] in self?.propagateOcclusionUniforms() }
+    result(nil)
+  }
+
   // MARK: - GARSession frame feed
 
   private func startFrameFeedTimer() {
@@ -629,6 +804,14 @@ class ARPlatformView: NSObject,
   /// Walks `garFrame.anchors`, finds each tracked terrain anchor we placed,
   /// and copies its transform onto the matching SceneKit node.  Hides nodes
   /// whose anchor is not yet tracking so they don't flicker at the origin.
+  ///
+  /// Scale rule (distance-clamped perspective):
+  ///   • dist ≤ kPoiPerspectiveClampMeters — leave scale at 1.0 so the sphere
+  ///     keeps its intrinsic real-world radius and SceneKit's perspective
+  ///     projection does the rest (close = big, far = small).
+  ///   • dist >  kPoiPerspectiveClampMeters — scale up linearly with distance
+  ///     so a 70 m POI keeps roughly the apparent size it had at the clamp
+  ///     boundary, preventing it from shrinking to a sub-pixel dot.
   private func refreshTerrainAnchorNodes(using garFrame: GARFrame) {
     guard !terrainAnchorMap.isEmpty else { return }
 
@@ -638,6 +821,9 @@ class ARPlatformView: NSObject,
       byIdentifier[anchor.identifier] = anchor
     }
 
+    // Camera position in ARKit world space — used for per-anchor scale.
+    let cameraPos = arSCNView.pointOfView?.simdWorldPosition ?? simd_float3(0, 0, 0)
+
     for (placeId, tracked) in terrainAnchorMap {
       guard
         let live = byIdentifier[tracked.identifier],
@@ -646,6 +832,13 @@ class ARPlatformView: NSObject,
 
       if live.trackingState == .tracking {
         node.simdTransform = live.transform
+
+        let cols      = live.transform.columns
+        let anchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
+        let dist      = max(1.0, simd_distance(cameraPos, anchorPos))
+        let clampScale = max(1.0, dist / Self.kPoiPerspectiveClampMeters)
+        node.simdScale = simd_float3(repeating: clampScale)
+
         node.isHidden = false
       } else {
         node.isHidden = true
@@ -682,6 +875,13 @@ class ARPlatformView: NSObject,
     garSession = nil
     vpsAvailability = "Unknown"
 
+    sceneDepthSupported = false
+    sceneDepthOcclusionEnabled = false
+    currentDepthTextureRef = nil
+    depthMaterialProperty = nil
+    currentDisplayTransform = SCNMatrix4Identity
+    if let cache = depthTextureCache { CVMetalTextureCacheFlush(cache, 0) }
+
     print("[ARPlatformView] Session teardown complete")
   }
 
@@ -691,123 +891,376 @@ class ARPlatformView: NSObject,
     if #available(iOS 14.0, *) {
       guard anchor is ARGeoAnchor else { return nil }
     }
-    return makeBillboardNode()
+    return makePoiSphereNode(name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil)
   }
 
-  /// A flat, camera-facing 2-D circle rendered as an SCNPlane with a cyan
-  /// circular texture.  Full billboard (all axes free) so it always faces the
-  /// camera regardless of orientation.
-  private func makeBillboardNode() -> SCNNode {
-    let plane = SCNPlane(width: 0.25, height: 0.25)
-    let mat   = SCNMaterial()
-    mat.diffuse.contents = makeCyanCircleImage()
-    mat.isDoubleSided    = true
-    mat.lightingModel    = .constant  // unlit — stays bright in any lighting
-    plane.materials      = [mat]
-
-    let node      = SCNNode(geometry: plane)
-    node.name     = "billboard"  // callers rename to placeId
-
-    let bb        = SCNBillboardConstraint()
-    bb.freeAxes   = [.X, .Y, .Z]  // full billboard — always faces camera
-    node.constraints = [bb]
-
-    return node
+  /// Applies standard (non-X-Ray) depth-testing defaults to a POI material.
+  /// `readsFromDepthBuffer = true` means real-world geometry (buildings, walls)
+  /// will occlude the beacon — the LiDAR shader adds pixel-accurate building
+  /// occlusion on top of this base behaviour.
+  private func applyPoiMaterialDefaults(to material: SCNMaterial) {
+    material.lightingModel       = .constant
+    material.isDoubleSided        = true
+    material.readsFromDepthBuffer = true
+    material.writesToDepthBuffer  = false  // transparent — don't pollute depth buffer
+    material.blendMode            = .alpha
   }
 
-  /// A billboard circle with a text label underneath showing the POI name.
-  /// Used for terrain anchors so users can identify POIs before tapping.
-  private func makeLabeledBillboardNode(name: String) -> SCNNode {
+  /// Crystal-ball POI node:
+  ///   • Semi-transparent SCNSphere shell (alpha 0.6, tinted with category colour).
+  ///   • Category icon plane centered inside the sphere, billboarded so it
+  ///     always faces the camera through the glass shell.
+  ///   • Name label billboard floating above the sphere.
+  ///
+  /// Buildings and walls occlude the sphere naturally via `readsFromDepthBuffer = true`
+  /// plus the LiDAR fragment shader on LiDAR-capable devices.
+  private func makePoiSphereNode(
+    name: String?,
+    tint: UIColor,
+    iconCodePoint: Int?,
+    iconFontFamily: String?
+  ) -> SCNNode {
     let container = SCNNode()
 
-    // ── Cyan circle ──────────────────────────────────────────────────────────
-    let circlePlane = SCNPlane(width: 0.25, height: 0.25)
-    let circleMat   = SCNMaterial()
-    circleMat.diffuse.contents = makeCyanCircleImage()
-    circleMat.isDoubleSided    = true
-    circleMat.lightingModel    = .constant
-    circlePlane.materials      = [circleMat]
-    let circleNode = SCNNode(geometry: circlePlane)
-    container.addChildNode(circleNode)
+    // ── Semi-transparent crystal-ball shell ──────────────────────────────────
+    let sphere = SCNSphere(radius: Self.kPoiSphereRadiusMeters)
+    sphere.segmentCount = 36
+    let sphereMat = SCNMaterial()
+    sphereMat.diffuse.contents = tint.withAlphaComponent(Self.kPoiSphereAlpha)
+    sphereMat.specular.contents = UIColor.white
+    sphereMat.shininess = 50
+    sphereMat.lightingModel = .phong  // subtle specular highlight on the glass
+    sphereMat.isDoubleSided = true
+    sphereMat.readsFromDepthBuffer = true
+    sphereMat.writesToDepthBuffer  = false
+    sphereMat.blendMode = .alpha
+    applyDepthOcclusionModifier(to: sphereMat)
+    sphere.materials = [sphereMat]
 
-    // ── Name label below the circle ──────────────────────────────────────────
-    let displayName = name.count > 22
-        ? String(name.prefix(20)) + "…"
-        : name
-    let text = SCNText(string: displayName, extrusionDepth: 0)
-    text.font = UIFont.systemFont(ofSize: 3, weight: .semibold)
-    text.flatness = 0.3
-    text.alignmentMode = CATextLayerAlignmentMode.center.rawValue
+    let sphereNode = SCNNode(geometry: sphere)
+    container.addChildNode(sphereNode)
 
-    let textMat = SCNMaterial()
-    textMat.diffuse.contents = UIColor.white
-    textMat.lightingModel    = .constant
-    textMat.isDoubleSided    = true
-    text.materials           = [textMat]
+    // ── Category icon — centered inside the sphere, billboarded ──────────────
+    if let codePoint = iconCodePoint {
+      // Slightly smaller than the sphere diameter so it sits inside the shell.
+      let iconSize: CGFloat = Self.kPoiSphereRadiusMeters * 1.1
+      let iconPlane = SCNPlane(width: iconSize, height: iconSize)
+      let iconMat   = SCNMaterial()
+      iconMat.diffuse.contents = makeGlyphImage(
+        codePoint: codePoint,
+        fontFamily: iconFontFamily ?? "MaterialIcons",
+        color: .white
+      )
+      applyPoiMaterialDefaults(to: iconMat)
+      applyDepthOcclusionModifier(to: iconMat)
+      iconPlane.materials = [iconMat]
 
-    let textNode = SCNNode(geometry: text)
-    // SCNText origin is bottom-left; centre it horizontally.
-    let (minBound, maxBound) = textNode.boundingBox
-    let textWidth  = maxBound.x - minBound.x
-    let unitScale: Float = 0.015  // ~1.5 cm per font-unit
-    textNode.scale    = SCNVector3(unitScale, unitScale, unitScale)
-    textNode.position = SCNVector3(
-      -textWidth * unitScale / 2,
-      -0.18,  // just below the circle
-      0
-    )
-    container.addChildNode(textNode)
+      let iconNode = SCNNode(geometry: iconPlane)
+      // Billboard so the glyph always faces the camera through the sphere shell.
+      let iconBB = SCNBillboardConstraint()
+      iconBB.freeAxes = [.X, .Y, .Z]
+      iconNode.constraints = [iconBB]
+      iconNode.renderingOrder = 1  // draw after the sphere shell
+      container.addChildNode(iconNode)
+    }
 
-    // ── Background pill behind the label ─────────────────────────────────────
-    let pillWidth  = CGFloat(textWidth) * CGFloat(unitScale) + 0.06
-    let pillHeight: CGFloat = 0.06
-    let pill = SCNPlane(width: pillWidth, height: pillHeight)
-    let pillMat = SCNMaterial()
-    pillMat.diffuse.contents = UIColor.black.withAlphaComponent(0.55)
-    pillMat.lightingModel    = .constant
-    pillMat.isDoubleSided    = true
-    pill.materials           = [pillMat]
-    pill.cornerRadius        = 0.02
-    let pillNode = SCNNode(geometry: pill)
-    pillNode.position = SCNVector3(0, -0.18, -0.001)  // behind the text
-    container.addChildNode(pillNode)
+    // ── Name label — billboard floating above the sphere ─────────────────────
+    if let displayNameRaw = name {
+      let displayName = displayNameRaw.count > 22
+          ? String(displayNameRaw.prefix(20)) + "…"
+          : displayNameRaw
+      let labelImage = makeLabelImage(text: displayName)
+      let labelWorldWidth: CGFloat  = 0.8
+      let labelWorldHeight: CGFloat = labelWorldWidth
+          * (labelImage.size.height / max(1, labelImage.size.width))
 
-    // ── Billboard constraint on the container ────────────────────────────────
-    let bb = SCNBillboardConstraint()
-    bb.freeAxes = [.X, .Y, .Z]
-    container.constraints = [bb]
+      let labelPlane = SCNPlane(width: labelWorldWidth, height: labelWorldHeight)
+      let labelMat   = SCNMaterial()
+      labelMat.diffuse.contents = labelImage
+      applyPoiMaterialDefaults(to: labelMat)
+      applyDepthOcclusionModifier(to: labelMat)
+      labelPlane.materials = [labelMat]
+
+      let labelNode = SCNNode(geometry: labelPlane)
+      labelNode.position = SCNVector3(0, Self.kLabelYOffsetMeters, 0)
+      let labelBB = SCNBillboardConstraint()
+      labelBB.freeAxes = [.X, .Y, .Z]
+      labelNode.constraints = [labelBB]
+      labelNode.renderingOrder = 1
+      container.addChildNode(labelNode)
+    }
 
     return container
   }
 
-  /// Renders a high-contrast cyan circle on a transparent background.
-  private func makeCyanCircleImage() -> UIImage {
-    let size: CGFloat = 128
-    let rect  = CGRect(origin: .zero, size: CGSize(width: size, height: size))
-    let inset = rect.insetBy(dx: 5, dy: 5)
+  /// Renders a POI name into a UIImage with a dark semi-transparent pill
+  /// background and a drop shadow so it reads clearly against any AR scene.
+  ///
+  /// The resulting image is used as the diffuse texture on an SCNPlane node
+  /// placed just below the tinted disc, replacing the previous SCNText approach
+  /// which offered no shadow support and unreliable width measurement.
+  private func makeLabelImage(text: String) -> UIImage {
+    let fontSize:     CGFloat = 22
+    let hPad:         CGFloat = 16
+    let vPad:         CGFloat = 10
+    let maxTextWidth: CGFloat = 300
+    let cornerRadius: CGFloat = 8
+    let renderScale:  CGFloat = 2   // 2× for crisp text on Retina
 
-    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 0)
+    let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+
+    let shadow = NSShadow()
+    shadow.shadowColor      = UIColor.black.withAlphaComponent(0.85)
+    shadow.shadowOffset     = CGSize(width: 0, height: 1)
+    shadow.shadowBlurRadius = 4
+
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font:            font,
+      .foregroundColor: UIColor.white,
+      .shadow:          shadow,
+    ]
+
+    // Measure the text to size the canvas tightly around it.
+    let measured = (text as NSString).boundingRect(
+      with: CGSize(width: maxTextWidth, height: 200),
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: attrs,
+      context: nil
+    )
+    let textW  = ceil(measured.width)
+    let textH  = ceil(measured.height)
+    let totalW = min(textW + hPad * 2, maxTextWidth + hPad * 2)
+    let totalH = textH + vPad * 2
+
+    UIGraphicsBeginImageContextWithOptions(
+      CGSize(width: totalW, height: totalH),
+      false,       // transparent background
+      renderScale
+    )
     defer { UIGraphicsEndImageContext() }
+
     guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
 
-    // Cyan disc
-    ctx.setFillColor(UIColor.cyan.cgColor)
-    ctx.fillEllipse(in: inset)
+    // Rounded pill background
+    let pillPath = UIBezierPath(
+      roundedRect: CGRect(origin: .zero, size: CGSize(width: totalW, height: totalH)),
+      cornerRadius: cornerRadius
+    )
+    ctx.setFillColor(UIColor.black.withAlphaComponent(0.72).cgColor)
+    ctx.addPath(pillPath.cgPath)
+    ctx.fillPath()
 
-    // White ring
-    ctx.setStrokeColor(UIColor.white.cgColor)
-    ctx.setLineWidth(5)
-    ctx.strokeEllipse(in: inset.insetBy(dx: 3, dy: 3))
+    // Draw text, horizontally centred inside the pill
+    let textX = (totalW - textW) / 2
+    (text as NSString).draw(
+      in: CGRect(x: textX, y: vPad, width: textW, height: textH),
+      withAttributes: attrs
+    )
 
     return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
   }
 
+  /// Resolves the Material Icons font by trying progressively wider lookups:
+  ///   1. `"<family>-Regular"` — the PostScript name registered by the OTF.
+  ///   2. `family` — the bare family name Flutter sends (`"MaterialIcons"`).
+  ///   3. Full family-name scan — walks every registered UIFont family and
+  ///      returns the first font whose family contains "material" (case-
+  ///      insensitive). This survives minor PostScript-name discrepancies
+  ///      between the bundled OTF and the system registry.
+  private func resolvedMaterialFont(family: String, size: CGFloat) -> UIFont? {
+    if let f = UIFont(name: "\(family)-Regular", size: size) { return f }
+    if let f = UIFont(name: family,              size: size) { return f }
+    for familyName in UIFont.familyNames where
+        familyName.localizedCaseInsensitiveContains("material") {
+      for fontName in UIFont.fontNames(forFamilyName: familyName) {
+        if let f = UIFont(name: fontName, size: size) {
+          print("[ARPlatformView] ✅ Resolved '\(family)' → '\(fontName)' via family scan")
+          return f
+        }
+      }
+    }
+    return nil
+  }
+
+  /// Renders a single Material Icons glyph, centred on a transparent 128×128
+  /// bitmap. Used as the diffuse texture for the icon layer of the category
+  /// billboard.
+  ///
+  /// Font-lookup uses [resolvedMaterialFont] which tries three strategies before
+  /// falling back to a visible white dot so the icon layer is never invisible.
+  private func makeGlyphImage(codePoint: Int, fontFamily: String, color: UIColor) -> UIImage {
+    let size: CGFloat = 128
+    UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 2)
+    defer { UIGraphicsEndImageContext() }
+
+    guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
+
+    let fontSize: CGFloat = 88
+    let resolvedFont = resolvedMaterialFont(family: fontFamily, size: fontSize)
+
+    if let font = resolvedFont, let scalar = UnicodeScalar(codePoint) {
+      let glyph = String(scalar)
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font:            font,
+        .foregroundColor: color,
+      ]
+      let bounds = (glyph as NSString).size(withAttributes: attrs)
+      let origin = CGPoint(
+        x: (size - bounds.width)  / 2.0,
+        y: (size - bounds.height) / 2.0
+      )
+      (glyph as NSString).draw(at: origin, withAttributes: attrs)
+    } else {
+      // Font not available or invalid codepoint — draw a solid dot so the
+      // icon plane is still visually present rather than an invisible blank.
+      print("[ARPlatformView] ⚠️ Font '\(fontFamily)' not found — "
+            + "rendering fallback dot for codepoint 0x\(String(codePoint, radix: 16))")
+      let inset: CGFloat = 28
+      ctx.setFillColor(color.cgColor)
+      ctx.fillEllipse(in: CGRect(
+        x: inset, y: inset,
+        width: size - inset * 2, height: size - inset * 2
+      ))
+    }
+
+    return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
+  }
+
+  // MARK: - LiDAR depth-occlusion shader + pipeline
+
+  /// Attaches the fragment-stage shader modifier to `material` on LiDAR-capable
+  /// devices. On non-LiDAR hardware this is a no-op so there is zero shader
+  /// overhead on the fallback code path.
+  private func applyDepthOcclusionModifier(to material: SCNMaterial) {
+    guard sceneDepthSupported else { return }
+    material.shaderModifiers = [.fragment: Self.occlusionFragmentModifier]
+    material.setValue(NSNumber(value: 0.0),              forKey: "u_occlusionEnabled")
+    material.setValue(NSValue(scnMatrix4: SCNMatrix4Identity), forKey: "u_displayTransform")
+    material.setValue(NSNumber(value: Self.kOcclusionDepthBiasMeters), forKey: "u_occlusionBias")
+    material.setValue(NSNumber(value: Self.kOcclusionMaxRangeMeters),  forKey: "u_occlusionMaxRange")
+  }
+
+  /// Fragment shader that discards POI fragments where LiDAR reports a closer
+  /// real-world surface — provides pixel-accurate building/wall occlusion.
+  private static let occlusionFragmentModifier: String = """
+  #pragma arguments
+  texture2d<float, access::sample> u_depthTex;
+  float4x4 u_displayTransform;
+  float u_occlusionEnabled;
+  float u_occlusionBias;
+  float u_occlusionMaxRange;
+
+  #pragma body
+  if (u_occlusionEnabled > 0.5) {
+      float4 clip = scn_frame.projectionTransform * float4(_surface.position, 1.0);
+      if (clip.w > 0.0) {
+          float2 ndc      = clip.xy / clip.w;
+          float2 screenUV = ndc * 0.5 + 0.5;
+          screenUV.y      = 1.0 - screenUV.y;
+          float4 mapped   = u_displayTransform * float4(screenUV, 0.0, 1.0);
+          float2 depthUV  = mapped.xy;
+          if (depthUV.x >= 0.0 && depthUV.x <= 1.0 &&
+              depthUV.y >= 0.0 && depthUV.y <= 1.0) {
+              constexpr sampler s(mag_filter::linear, min_filter::linear,
+                                  address::clamp_to_edge);
+              float realDepth = u_depthTex.sample(s, depthUV).r;
+              float fragDepth = -_surface.position.z;
+              if (realDepth > 0.0 &&
+                  realDepth < u_occlusionMaxRange &&
+                  fragDepth > realDepth + u_occlusionBias) {
+                  discard_fragment();
+              }
+          }
+      }
+  }
+  """
+
   // MARK: - ARSessionDelegate
 
   func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
-    // Re-apply depth range each time ARKit rebuilds the camera node.
     applyDepthRange()
     print("[ARPlatformView] Tracking state: \(camera.trackingState)")
+  }
+
+  /// Per-frame LiDAR depth pump. Converts the smoothed depth CVPixelBuffer into
+  /// a Metal texture and pushes it (plus the viewport→depth UV transform) onto
+  /// every POI material's occlusion shader uniforms.
+  func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    guard sceneDepthSupported else { return }
+    guard sceneDepthOcclusionEnabled else {
+      propagateOcclusionUniforms()  // ensure u_occlusionEnabled=0 is flushed
+      return
+    }
+    guard let cache = depthTextureCache,
+          let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
+
+    let depthMap = sceneDepth.depthMap
+    let w = CVPixelBufferGetWidth(depthMap)
+    let h = CVPixelBufferGetHeight(depthMap)
+    var cvTex: CVMetalTexture?
+    guard CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, cache, depthMap, nil, .r32Float, w, h, 0, &cvTex
+          ) == kCVReturnSuccess,
+          let cvTex,
+          let mtlTex = CVMetalTextureGetTexture(cvTex) else { return }
+
+    currentDepthTextureRef = cvTex
+
+    let viewportSize = arSCNView.bounds.size
+    if viewportSize.width > 0 && viewportSize.height > 0 {
+      let dt = frame.displayTransform(for: Self.currentUIInterfaceOrientation(),
+                                      viewportSize: viewportSize)
+      currentDisplayTransform = Self.affineToSCNMatrix(dt.inverted())
+    }
+
+    if depthMaterialProperty == nil {
+      depthMaterialProperty = SCNMaterialProperty(contents: mtlTex)
+    } else {
+      depthMaterialProperty?.contents = mtlTex
+    }
+    propagateOcclusionUniforms()
+  }
+
+  private func propagateOcclusionUniforms() {
+    let depthProp  = depthMaterialProperty
+    let enabledNum = NSNumber(value: sceneDepthOcclusionEnabled ? 1.0 : 0.0)
+    let xformVal   = NSValue(scnMatrix4: currentDisplayTransform)
+    let biasNum    = NSNumber(value: Self.kOcclusionDepthBiasMeters)
+    let rangeNum   = NSNumber(value: Self.kOcclusionMaxRangeMeters)
+
+    for node in terrainAnchorNodes.values {
+      node.enumerateHierarchy { child, _ in
+        guard let mats = child.geometry?.materials else { return }
+        for mat in mats {
+          guard mat.shaderModifiers?[.fragment] != nil else { continue }
+          if let depthProp { mat.setValue(depthProp, forKey: "u_depthTex") }
+          mat.setValue(xformVal,   forKey: "u_displayTransform")
+          mat.setValue(enabledNum, forKey: "u_occlusionEnabled")
+          mat.setValue(biasNum,    forKey: "u_occlusionBias")
+          mat.setValue(rangeNum,   forKey: "u_occlusionMaxRange")
+        }
+      }
+    }
+  }
+
+  private static func affineToSCNMatrix(_ t: CGAffineTransform) -> SCNMatrix4 {
+    var m = SCNMatrix4Identity
+    m.m11 = Float(t.a);  m.m12 = Float(t.b);  m.m13 = 0; m.m14 = 0
+    m.m21 = Float(t.c);  m.m22 = Float(t.d);  m.m23 = 0; m.m24 = 0
+    m.m31 = 0;           m.m32 = 0;           m.m33 = 1; m.m34 = 0
+    m.m41 = Float(t.tx); m.m42 = Float(t.ty); m.m43 = 0; m.m44 = 1
+    return m
+  }
+
+  private static func currentUIInterfaceOrientation() -> UIInterfaceOrientation {
+    if let scene = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .first(where: { $0.activationState == .foregroundActive })
+        ?? UIApplication.shared.connectedScenes
+          .compactMap({ $0 as? UIWindowScene }).first {
+      return scene.interfaceOrientation
+    }
+    return .portrait
   }
 
   func session(_ session: ARSession, didFailWithError error: Error) {
@@ -831,7 +1284,12 @@ class ARPlatformView: NSObject,
   /// Mirrors the GeospatialPlugin.getGeospatialAccuracy response shape so the
   /// Dart service can parse it without any changes.
   ///
-  /// Priority: ARGeoTrackingStatus (VPS) → CLLocation (GPS fallback).
+  /// Priority:
+  ///   1. ARCore GARSession `cameraGeospatialTransform` — the authoritative
+  ///      accuracy for terrain-anchor placement (non-nil only while tracking).
+  ///   2. ARGeoTrackingStatus (Apple VPS) — consulted only when ARCore hasn't
+  ///      provided an accuracy estimate yet.
+  ///   3. CLLocation (GPS) — final fallback when neither AR layer is active.
   private func getGeospatialAccuracy(result: FlutterResult) {
     var hAcc         = 0.0
     var vAcc         = 0.0
@@ -840,7 +1298,12 @@ class ARPlatformView: NSObject,
     var sessionState = "Initializing"
     var earthState   = "Disabled"
 
-    // ── GARSession earth state ────────────────────────────────────────────
+    // ── GARSession earth state + ARCore accuracy ──────────────────────────
+    // `GAREarth.cameraGeospatialTransform` is non-nil only while
+    // `earth.trackingState == .tracking`, so a nil-check doubles as a
+    // tracking-state check (per the ARCore iOS header docs).
+    // This is the signal that terrain anchors will resolve successfully, so
+    // use it as the primary gate for the Dart-side placement threshold.
     if let garSess = garSession,
        let frame   = arSCNView.session.currentFrame {
       do {
@@ -857,26 +1320,36 @@ class ARPlatformView: NSObject,
         default:
           earthState = "Disabled"
         }
+        if let geo = garFrame.earth?.cameraGeospatialTransform {
+          hAcc         = geo.horizontalAccuracy
+          vAcc         = geo.verticalAccuracy
+          hdgAcc       = geo.orientationYawAccuracy
+          trackingMode = "ARCore"
+          sessionState = "Tracking"
+        }
       } catch {
         // Non-fatal — earthState stays "Disabled".
       }
     }
 
     // ── ARGeoTrackingStatus (Apple Maps VPS) ──────────────────────────────
-    if #available(iOS 14.0, *),
-       let frame     = arSCNView.session.currentFrame,
-       let geoStatus = frame.geoTrackingStatus {
-      switch geoStatus.state {
-      case .localized:
-        hAcc = 3.0;  vAcc = 2.0
-        trackingMode = "VPS";  sessionState = "Tracking"
-      case .localizing:
-        hAcc = 15.0; vAcc = 8.0
-        sessionState = "Localizing"
-      case .initializing:
-        hAcc = 25.0; vAcc = 12.0
-      default:
-        break
+    // Only used when ARCore earth hasn't provided an accuracy value above.
+    if hAcc == 0 {
+      if #available(iOS 14.0, *),
+         let frame     = arSCNView.session.currentFrame,
+         let geoStatus = frame.geoTrackingStatus {
+        switch geoStatus.state {
+        case .localized:
+          hAcc = 3.0;  vAcc = 2.0
+          trackingMode = "VPS";  sessionState = "Tracking"
+        case .localizing:
+          hAcc = 15.0; vAcc = 8.0
+          sessionState = "Localizing"
+        case .initializing:
+          hAcc = 25.0; vAcc = 12.0
+        default:
+          break
+        }
       }
     }
 
@@ -903,17 +1376,18 @@ class ARPlatformView: NSObject,
     if let h = latestHeading { hdgAcc = h.headingAccuracy }
 
     result([
-      "horizontalAccuracy" : hAcc,
-      "verticalAccuracy"   : vAcc,
-      "headingAccuracy"    : hdgAcc,
-      "heading"            : heading,
-      "latitude"           : loc.coordinate.latitude,
-      "longitude"          : loc.coordinate.longitude,
-      "altitude"           : loc.altitude,
-      "trackingMode"       : trackingMode,
-      "sessionState"       : sessionState,
-      "vpsAvailability"    : vpsAvailability,
-      "earthState"         : earthState,
+      "horizontalAccuracy"  : hAcc,
+      "verticalAccuracy"    : vAcc,
+      "headingAccuracy"     : hdgAcc,
+      "heading"             : heading,
+      "latitude"            : loc.coordinate.latitude,
+      "longitude"           : loc.coordinate.longitude,
+      "altitude"            : loc.altitude,
+      "trackingMode"        : trackingMode,
+      "sessionState"        : sessionState,
+      "vpsAvailability"     : vpsAvailability,
+      "earthState"          : earthState,
+      "sceneDepthSupported" : sceneDepthSupported,
     ] as [String: Any])
   }
 
@@ -1004,5 +1478,21 @@ class ARPlatformView: NSObject,
     @unknown default:
       return "unknown(\(availability.rawValue))"
     }
+  }
+}
+
+// MARK: - UIColor hex parsing
+
+extension UIColor {
+  /// Parses a `#RRGGBB` (or `RRGGBB`) hex string into a `UIColor`.
+  /// Returns `nil` on malformed input so the caller can fall back to a default.
+  static func fromHex(_ hex: String) -> UIColor? {
+    var s = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    if s.hasPrefix("#") { s.removeFirst() }
+    guard s.count == 6, let rgb = UInt32(s, radix: 16) else { return nil }
+    let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+    let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+    let b = CGFloat(rgb & 0xFF) / 255.0
+    return UIColor(red: r, green: g, blue: b, alpha: 1.0)
   }
 }

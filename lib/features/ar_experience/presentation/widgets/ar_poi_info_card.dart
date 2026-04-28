@@ -3,12 +3,13 @@
 // Slide-up overlay card that appears when the user taps an AR beacon.
 // Styled after the dark, semi-transparent "Sagrada Família" info card:
 //   • Bold centred POI name header
-//   • Icon + label rows (status / rating / type)
+//   • Icon + label rows (status / hours / rating / type)
 //   • Thin pill at the bottom for crowd level and path recommendation
 
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 
 class ArPoiInfoCard extends StatelessWidget {
@@ -20,8 +21,8 @@ class ArPoiInfoCard extends StatelessWidget {
   });
 
   final PlaceDetails? details;
-  final bool          isLoading;
-  final VoidCallback  onClose;
+  final bool isLoading;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -37,9 +38,7 @@ class ArPoiInfoCard extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
                 color: Colors.black.withValues(alpha: 0.58),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.18),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
               ),
               padding: const EdgeInsets.fromLTRB(20, 14, 16, 16),
               child: isLoading
@@ -75,15 +74,21 @@ class _CardBody extends StatelessWidget {
   const _CardBody({required this.details, required this.onClose});
 
   final PlaceDetails? details;
-  final VoidCallback  onClose;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
     final d = details ?? const PlaceDetails(name: 'Unknown Place');
 
-    final crowdLevel      = d.crowdLevel;
+    final crowdLevel = d.crowdLevel;
     final recommendedPath = d.recommendedPath;
-    final showBottomPill  = crowdLevel != null || recommendedPath != null;
+    final showBottomPill = crowdLevel != null || recommendedPath != null;
+
+    // Derive smart opening status from weekday text (falls back to isOpen bool).
+    final eval = OpeningStatusHelper.evaluate(
+      weekdayText: d.openingWeekdayText,
+      openNow: d.isOpen,
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -120,38 +125,32 @@ class _CardBody extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
 
-        const SizedBox(height: 14),
+        const SizedBox(height: 4),
 
         // ── Status row ─────────────────────────────────────────────────────
         _InfoRow(
           icon: Icons.schedule_outlined,
           label: 'Status',
-          child: d.isOpen == null
+          child: eval.status == OpeningStatus.unknown
               ? const Text(
                   '—',
                   style: TextStyle(color: Colors.white70, fontSize: 13),
                 )
-              : RichText(
-                  text: TextSpan(
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Colors.white,
-                      height: 1.3,
-                    ),
-                    children: [
-                      TextSpan(
-                        text: d.isOpen! ? 'Open' : 'Closed',
-                        style: TextStyle(
-                          color: d.isOpen!
-                              ? const Color(0xFF4ADE80)
-                              : const Color(0xFFFF5F5F),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              : _ArStatusBadge(eval: eval),
         ),
+
+        // ── Hours row (today's opening range) ──────────────────────────────
+        if (eval.todayHours != null) ...[
+          const SizedBox(height: 8),
+          _InfoRow(
+            icon: Icons.access_time_outlined,
+            label: 'Hours',
+            child: Text(
+              eval.todayHours!,
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+          ),
+        ],
 
         const SizedBox(height: 8),
 
@@ -201,10 +200,7 @@ class _CardBody extends StatelessWidget {
         // ── Bottom crowd / path pill ───────────────────────────────────────
         if (showBottomPill) ...[
           const SizedBox(height: 14),
-          _CrowdPill(
-            crowdLevel: crowdLevel,
-            recommendedPath: recommendedPath,
-          ),
+          _CrowdPill(crowdLevel: crowdLevel, recommendedPath: recommendedPath),
         ],
       ],
     );
@@ -212,8 +208,40 @@ class _CardBody extends StatelessWidget {
 
   static String _formatCount(int n) {
     if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
-    if (n >= 1000)    return '${(n / 1000).toStringAsFixed(0)}K';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(0)}K';
     return n.toString();
+  }
+}
+
+// ── AR status badge ───────────────────────────────────────────────────────────
+
+/// Coloured inline status label styled for the dark AR overlay card.
+class _ArStatusBadge extends StatelessWidget {
+  const _ArStatusBadge({required this.eval});
+  final OpeningEval eval;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: eval.status.arColor.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(
+          color: eval.status.arColor.withValues(alpha: 0.55),
+          width: 0.8,
+        ),
+      ),
+      child: Text(
+        eval.status.label,
+        style: TextStyle(
+          color: eval.status.arColor,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
+        ),
+      ),
+    );
   }
 }
 
@@ -227,8 +255,8 @@ class _InfoRow extends StatelessWidget {
   });
 
   final IconData icon;
-  final String   label;
-  final Widget   child;
+  final String label;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
@@ -253,7 +281,7 @@ class _InfoRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 2),
-        Expanded(child: child),
+        Flexible(child: child),
       ],
     );
   }
@@ -271,13 +299,13 @@ class _StarRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: List.generate(5, (i) {
         final filled = i < rating.floor();
-        final half   = !filled && i < rating;
+        final half = !filled && i < rating;
         return Icon(
           filled
               ? Icons.star_rounded
               : half
-                  ? Icons.star_half_rounded
-                  : Icons.star_outline_rounded,
+              ? Icons.star_half_rounded
+              : Icons.star_outline_rounded,
           color: const Color(0xFFFFCC00),
           size: 14,
         );
@@ -296,10 +324,14 @@ class _CrowdPill extends StatelessWidget {
 
   static Color _crowdColor(String level) {
     switch (level.toLowerCase()) {
-      case 'low':      return const Color(0xFF4ADE80);
-      case 'moderate': return const Color(0xFFFBBF24);
-      case 'high':     return const Color(0xFFFF5F5F);
-      default:         return Colors.white70;
+      case 'low':
+        return const Color(0xFF4ADE80);
+      case 'moderate':
+        return const Color(0xFFFBBF24);
+      case 'high':
+        return const Color(0xFFFF5F5F);
+      default:
+        return Colors.white70;
     }
   }
 
