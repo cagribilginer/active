@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:active/features/companion/data/models/context_packet/location_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,50 +70,74 @@ class LocationNotifier extends StateNotifier<AsyncValue<LocationModel>> {
     fetch();
   }
 
+  StreamSubscription<Position>? _streamSub;
+
   // -------------------------------------------------------------------------
   // Public API
   // -------------------------------------------------------------------------
 
-  /// Requests current GPS position and updates state.
+  /// The most recently resolved location, or null if not yet available.
+  LocationModel? get currentLocation => state.valueOrNull;
+
+  /// Requests the current GPS position and starts a continuous position stream
+  /// that keeps the state fresh while the app is in the foreground.
   ///
-  /// Handles the full iOS / Android permission flow before reading hardware.
-  /// On failure the state becomes [AsyncValue.error] with one of the typed
-  /// exceptions above, making it easy for the UI to show actionable messages.
+  /// Safe to call multiple times — cancels any existing stream subscription
+  /// before starting a new one.
   Future<void> fetch() async {
     state = const AsyncValue.loading();
     try {
       await _ensurePermission();
+
+      // Seed with a one-shot fix so state resolves immediately.
       final pos = await Geolocator.getCurrentPosition(
-        // High accuracy gives the best balance of precision vs. battery on
-        // physical devices.  Use bestForNavigation only when heading matters.
         desiredAccuracy: LocationAccuracy.high,
       );
-      state = AsyncValue.data(_positionToModel(pos));
+      if (mounted) state = AsyncValue.data(_positionToModel(pos));
       debugPrint('[Location] fetched: ${pos.latitude}, ${pos.longitude}');
+
+      // Start passive stream — updates the state on every position event so
+      // the mini-map and rerouting have a live position even when AR is off.
+      await _streamSub?.cancel();
+      _streamSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 3, // emit only when moved ≥3 m to save battery
+        ),
+      ).listen(
+        (p) {
+          if (mounted) state = AsyncValue.data(_positionToModel(p));
+        },
+        onError: (Object e, StackTrace st) {
+          debugPrint('[Location] stream error (non-fatal): $e');
+        },
+        cancelOnError: false,
+      );
     } on LocationServicesDisabledException catch (e, st) {
       debugPrint('[Location] services disabled: $e');
-      state = AsyncValue.error(e, st);
+      if (mounted) state = AsyncValue.error(e, st);
     } on LocationPermissionPermanentlyDeniedException catch (e, st) {
       debugPrint('[Location] permission permanently denied');
-      state = AsyncValue.error(e, st);
+      if (mounted) state = AsyncValue.error(e, st);
     } on LocationPermissionDeniedException catch (e, st) {
       debugPrint('[Location] permission denied');
-      state = AsyncValue.error(e, st);
+      if (mounted) state = AsyncValue.error(e, st);
     } catch (e, st) {
       debugPrint('[Location] unexpected error: $e');
-      state = AsyncValue.error(e, st);
+      if (mounted) state = AsyncValue.error(e, st);
     }
+  }
+
+  @override
+  void dispose() {
+    _streamSub?.cancel();
+    super.dispose();
   }
 
   // -------------------------------------------------------------------------
   // Private helpers
   // -------------------------------------------------------------------------
 
-  /// Runs the full permission gate before any hardware access.
-  ///
-  /// Order of checks matches the Geolocator docs and avoids the common iOS
-  /// crash that occurs when [Geolocator.getCurrentPosition] is called while
-  /// [LocationServiceEnabled] is false.
   Future<void> _ensurePermission() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) throw const LocationServicesDisabledException();
@@ -130,11 +156,6 @@ class LocationNotifier extends StateNotifier<AsyncValue<LocationModel>> {
     }
   }
 
-  /// Converts a [Position] from geolocator into our [LocationModel].
-  ///
-  /// Geolocator returns -1 for [heading] and [speed] when the hardware cannot
-  /// provide a value (common on simulators and some Android devices).  We
-  /// clamp those to 0.0 so the backend always receives a valid number.
   LocationModel _positionToModel(Position pos) {
     return LocationModel(
       latitude: pos.latitude,

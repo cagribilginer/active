@@ -634,11 +634,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-            // ── 2D mini-map — shown only while a navigation route is active.
-            // Hidden by default; surfaces when the user taps "Go" in the
-            // Nearby Places sheet (or any other caller populates
-            // activeRouteProvider) and disappears when the route is cleared.
-            if (ref.watch(activeRouteProvider) != null)
+            // ── 2D mini-map — shown only while a navigation route is active
+            // AND the polyline has been successfully parsed (non-empty).
+            // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
+            // flash where activeRouteProvider is set before geometry arrives.
+            if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ?? false))
               Positioned(
                 left: 0,
                 right: 0,

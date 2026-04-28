@@ -12,11 +12,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' hide Path;
+import 'package:sensors_plus/sensors_plus.dart';
 
 import 'package:active/core/config/app_env.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/companion/presentation/controllers/location_provider.dart';
-import 'package:active/features/navigation/data/models/route_result.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 
 /// 1x1 fully transparent PNG used as the fallback image for tiles that
@@ -54,6 +54,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   static const double _zoom = 17.5;
   static const LatLng _fallbackCenter = LatLng(41.0082, 28.9784);
 
+  // EMA factor for map-rotation smoothing (lower = smoother but laggier).
+  static const double _rotationAlpha = 0.12;
+
   final MapController _mapController = MapController();
   final String _stadiaApiKey = resolveStadiaMapsApiKey();
   final CacheStore _tileCacheStore = MemCacheStore(maxSize: 32 * 1024 * 1024);
@@ -67,6 +70,16 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   LatLng? _lastRecentredAt;
   bool _tileErrorReported = false;
 
+  // Smoothed heading state (degrees, 0–360 clockwise from north).
+  double? _smoothedHeadingDeg;
+
+  // Sensor-fusion compass (used when AR VPS is inactive).
+  StreamSubscription<MagnetometerEvent>? _magSub;
+  StreamSubscription<AccelerometerEvent>? _accelSub;
+  double _ax = 0, _ay = 0, _az = 9.8; // accelerometer (m/s²)
+  double _mx = 0, _my = 0, _mz = 0;   // magnetometer (µT)
+  double? _sensorHeadingDeg;           // tilt-compensated compass result
+
   @override
   void initState() {
     super.initState();
@@ -76,14 +89,60 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
         'falling back to OpenStreetMap tiles.',
       );
     }
-    // Temporary: purge any poisoned error-response entries cached from earlier
-    // builds where the key/UA/Referer were wrong. Safe to remove once tiles
-    // are confirmed loading cleanly.
     unawaited(_tileCacheStore.clean());
+
+    // Subscribe to raw sensors for heading fallback.
+    _accelSub = accelerometerEventStream(
+      samplingPeriod: SensorInterval.normalInterval,
+    ).listen((e) {
+      _ax = e.x;
+      _ay = e.y;
+      _az = e.z;
+      _updateSensorHeading();
+    });
+    _magSub = magnetometerEventStream(
+      samplingPeriod: SensorInterval.normalInterval,
+    ).listen((e) {
+      _mx = e.x;
+      _my = e.y;
+      _mz = e.z;
+      _updateSensorHeading();
+    });
+  }
+
+  /// Computes a tilt-compensated compass heading from the latest accelerometer
+  /// and magnetometer readings, then calls setState so the map rotates.
+  void _updateSensorHeading() {
+    // Normalise gravity vector to get pitch and roll.
+    final gNorm = math.sqrt(_ax * _ax + _ay * _ay + _az * _az);
+    if (gNorm < 0.1) return; // sensor not ready
+    final pitch = math.asin(-_ay / gNorm);
+    final roll = math.asin(_ax / gNorm);
+
+    final cosPitch = math.cos(pitch);
+    final sinPitch = math.sin(pitch);
+    final cosRoll = math.cos(roll);
+    final sinRoll = math.sin(roll);
+
+    // Tilt-compensated magnetic north components.
+    final mx2 = _mx * cosRoll + _mz * sinRoll;
+    final my2 = _mx * sinRoll * sinPitch + _my * cosPitch - _mz * cosRoll * sinPitch;
+
+    // atan2 gives bearing east-of-north; negate to get clockwise-from-north.
+    var deg = -math.atan2(my2, mx2) * 180.0 / math.pi;
+    if (deg < 0) deg += 360.0;
+
+    if (mounted) {
+      setState(() {
+        _sensorHeadingDeg = deg;
+      });
+    }
   }
 
   @override
   void dispose() {
+    _accelSub?.cancel();
+    _magSub?.cancel();
     _tileCacheStore.close();
     super.dispose();
   }
@@ -209,6 +268,19 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     return markers;
   }
 
+  /// Applies EMA smoothing to [rawDeg], wrapping correctly across 0°/360°.
+  double _applyRotationEma(double rawDeg) {
+    if (_smoothedHeadingDeg == null) {
+      _smoothedHeadingDeg = rawDeg;
+      return rawDeg;
+    }
+    var delta = rawDeg - _smoothedHeadingDeg!;
+    while (delta > 180) { delta -= 360; }
+    while (delta < -180) { delta += 360; }
+    _smoothedHeadingDeg = (_smoothedHeadingDeg! + _rotationAlpha * delta + 360) % 360;
+    return _smoothedHeadingDeg!;
+  }
+
   void _maybeRecenter(LatLng next) {
     final prev = _lastRecentredAt;
     if (prev != null) {
@@ -243,7 +315,15 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
         : hasFallbackFix
             ? LatLng(fallbackLocation.latitude, fallbackLocation.longitude)
             : _fallbackCenter;
-    final headingDeg = arLocation?.smoothedHeading ?? 0.0;
+    // Sensor fusion priority:
+    //   1. AR VPS smoothed heading (most accurate, only when AR is active)
+    //   2. Tilt-compensated magnetometer compass (works while stationary)
+    //   3. Last EMA value (holds the needle during brief sensor gaps)
+    final rawHeadingDeg = arLocation?.smoothedHeading
+        ?? _sensorHeadingDeg
+        ?? _smoothedHeadingDeg
+        ?? 0.0;
+    final headingDeg = _applyRotationEma(rawHeadingDeg);
     final headingRad = headingDeg * math.pi / 180.0;
 
     if (hasFix) _maybeRecenter(center);
@@ -264,12 +344,36 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       }
     }
 
+    // Compute live remaining distance from the polyline split so the ETA pill
+    // counts down as the user walks, not stuck at the original API response.
+    int liveDistanceMeters = route?.distanceMeters ?? 0;
+    int liveDurationSeconds = route?.durationSeconds ?? 0;
+    if (route != null && remainingPoints != null && remainingPoints.length >= 2) {
+      const distance = Distance();
+      var remainingM = 0.0;
+      for (var i = 0; i < remainingPoints.length - 1; i++) {
+        remainingM += distance.as(
+          LengthUnit.Meter,
+          remainingPoints[i],
+          remainingPoints[i + 1],
+        );
+      }
+      liveDistanceMeters = remainingM.round();
+      // Scale duration proportionally to remaining fraction of route.
+      final originalM = route.distanceMeters;
+      if (originalM > 0) {
+        liveDurationSeconds =
+            (route.durationSeconds * remainingM / originalM).round();
+      }
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (route != null) ...[
           _RouteEtaOverlay(
-            route: route,
+            distanceMeters: liveDistanceMeters,
+            durationSeconds: liveDurationSeconds,
             onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
           ),
           const SizedBox(height: 8),
@@ -421,19 +525,23 @@ class _RouteSplit {
 /// distance + walking duration and hosts the X that clears the route
 /// (which in turn hides the mini-map via the route-gated mount point).
 class _RouteEtaOverlay extends StatelessWidget {
-  const _RouteEtaOverlay({required this.route, required this.onCancel});
+  const _RouteEtaOverlay({
+    required this.distanceMeters,
+    required this.durationSeconds,
+    required this.onCancel,
+  });
 
-  final RouteResult route;
+  final int distanceMeters;
+  final int durationSeconds;
   final VoidCallback onCancel;
 
   String get _distanceLabel {
-    final meters = route.distanceMeters;
-    if (meters < 1000) return '$meters m';
-    return '${(meters / 1000).toStringAsFixed(1)} km';
+    if (distanceMeters < 1000) return '$distanceMeters m';
+    return '${(distanceMeters / 1000).toStringAsFixed(1)} km';
   }
 
   String get _durationLabel {
-    final minutes = (route.durationSeconds / 60).round();
+    final minutes = (durationSeconds / 60).round();
     if (minutes < 1) return '<1 min';
     return '$minutes min';
   }

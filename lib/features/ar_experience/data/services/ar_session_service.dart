@@ -17,6 +17,7 @@
 //   • Accuracy is polled via getGeospatialAccuracy() on the MethodChannel.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -185,6 +186,21 @@ class ArSessionService {
   // avoids both ConcurrentModificationError and duplicate anchor placement.
   bool _applyingFilter = false;
 
+  // ── Rerouting state ──────────────────────────────────────────────────────────
+  // Active route polyline points. Set via [setActiveRoute].
+  List<_GeoPoint>? _activeRoutePoints;
+  // Callback invoked when the user has drifted >20 m off the active route.
+  // Receives the current origin; the caller should fetch a new route and call
+  // [setActiveRoute] with the result.
+  void Function(double originLat, double originLng)? _onRerouteRequested;
+  // Device position at the last reroute distance check. Gates checks to ~5 m.
+  double? _lastRerouteCheckLat;
+  double? _lastRerouteCheckLng;
+  bool _rerouteInProgress = false;
+
+  static const double _kRerouteCheckMeters = 5.0;
+  static const double _kRerouteThresholdMeters = 20.0;
+
   GeospatialConfidence _confidence = GeospatialConfidence.none;
   GeospatialConfidence get confidence => _confidence;
 
@@ -312,6 +328,9 @@ class ArSessionService {
     _lastDiscoveredEmitLat = null;
     _lastDiscoveredEmitLng = null;
     _refreshingProximity = false;
+    _lastRerouteCheckLat = null;
+    _lastRerouteCheckLng = null;
+    _rerouteInProgress = false;
     _activePois.clear();
     _allDiscoveredPois.clear();
     _emitActivePois();
@@ -482,6 +501,10 @@ class ArSessionService {
         _maybeEmitDiscoveredDistances();
         unawaited(_maybeRefreshProximityBeacons());
       }
+
+      // Rerouting: independent of beacon placement — runs whenever a route is
+      // active, checking every ~5 m and triggering a recalculate if >20 m off.
+      _maybeReroute();
     } catch (e) {
       debugPrint('[AR] accuracy poll (non-fatal): $e');
     }
@@ -1310,6 +1333,9 @@ class ArSessionService {
     _lastDiscoveredEmitLat = null;
     _lastDiscoveredEmitLng = null;
     _refreshingProximity = false;
+    _lastRerouteCheckLat = null;
+    _lastRerouteCheckLng = null;
+    _rerouteInProgress = false;
     _activePois.clear();
     // Intentionally keep [_allDiscoveredPois] populated across camera toggles
     // so the Nearby Places sheet can still surface the last-known 500 m set
@@ -1318,6 +1344,105 @@ class ArSessionService {
     _emitActivePois();
 
     debugPrint('[AR] Session paused');
+  }
+
+  // ── Active route / rerouting ──────────────────────────────────────────────────
+
+  /// Register the current navigation route so the service can monitor whether
+  /// the user drifts off the path.
+  ///
+  /// [polylineLatLngs] is a flat list of alternating lat/lng values: every even
+  /// index is latitude, every odd index is longitude — matching what
+  /// [google_maps_flutter]'s `LatLng` list looks like when serialised simply.
+  /// Pass an empty list to stop reroute monitoring without clearing the callback.
+  ///
+  /// [onRerouteRequested] is called (once per reroute event, not on every poll
+  /// tick) with the user's current position when drift exceeds
+  /// [_kRerouteThresholdMeters].  The caller should fetch a new route and call
+  /// [setActiveRoute] again with the updated polyline.
+  void setActiveRoute({
+    required List<double> polylineLatLngs,
+    required void Function(double originLat, double originLng) onRerouteRequested,
+  }) {
+    final points = <_GeoPoint>[];
+    for (var i = 0; i + 1 < polylineLatLngs.length; i += 2) {
+      points.add(_GeoPoint(polylineLatLngs[i], polylineLatLngs[i + 1]));
+    }
+    _activeRoutePoints = points.isEmpty ? null : points;
+    _onRerouteRequested = onRerouteRequested;
+    _lastRerouteCheckLat = null;
+    _lastRerouteCheckLng = null;
+    _rerouteInProgress = false;
+    debugPrint('[AR] setActiveRoute: ${points.length} polyline points');
+  }
+
+  /// Stop reroute monitoring (e.g. when the user cancels navigation).
+  void clearActiveRoute() {
+    _activeRoutePoints = null;
+    _onRerouteRequested = null;
+    _lastRerouteCheckLat = null;
+    _lastRerouteCheckLng = null;
+    _rerouteInProgress = false;
+  }
+
+  /// Checks the user's distance to the active polyline every
+  /// [_kRerouteCheckMeters] of movement and fires [_onRerouteRequested] if
+  /// they are more than [_kRerouteThresholdMeters] away.
+  ///
+  /// Uses a fast equirectangular projection for point-to-segment distance
+  /// (accurate to within ~0.1 % for city-scale segments).  Called from
+  /// [_pollGeospatialAccuracy] on every tick; the distance gate keeps the CPU
+  /// cost negligible when the user is stationary.
+  void _maybeReroute() {
+    if (_rerouteInProgress) return;
+    final points = _activeRoutePoints;
+    if (points == null || points.length < 2) return;
+    if (_deviceLat == null || _deviceLng == null) return;
+    final lat = _deviceLat!;
+    final lng = _deviceLng!;
+
+    // Gate: only run the check every ~5 m of movement.
+    if (_lastRerouteCheckLat != null && _lastRerouteCheckLng != null) {
+      final moved = haversineDistance(
+        _lastRerouteCheckLat!, _lastRerouteCheckLng!, lat, lng,
+      );
+      if (moved < _kRerouteCheckMeters) return;
+    }
+    _lastRerouteCheckLat = lat;
+    _lastRerouteCheckLng = lng;
+
+    // Equirectangular projection centred on the user (accurate for city scale).
+    final cosLat = math.cos(lat * math.pi / 180.0);
+    double px(double pLng) => (pLng - lng) * cosLat;
+    double py(double pLat) => pLat - lat;
+
+    var bestDistSq = double.infinity;
+    for (var i = 0; i < points.length - 1; i++) {
+      final ax = px(points[i].lng);
+      final ay = py(points[i].lat);
+      final bx = px(points[i + 1].lng);
+      final by = py(points[i + 1].lat);
+      final dx = bx - ax;
+      final dy = by - ay;
+      final lenSq = dx * dx + dy * dy;
+      var t = lenSq == 0.0 ? 0.0 : -(ax * dx + ay * dy) / lenSq;
+      if (t < 0.0) t = 0.0;
+      if (t > 1.0) t = 1.0;
+      final cx = ax + dx * t;
+      final cy = ay + dy * t;
+      final dSq = cx * cx + cy * cy;
+      if (dSq < bestDistSq) bestDistSq = dSq;
+    }
+
+    // Convert degree-space distance to metres: 1° latitude ≈ 111 320 m.
+    final distMeters = math.sqrt(bestDistSq) * 111320.0;
+    if (distMeters > _kRerouteThresholdMeters) {
+      _rerouteInProgress = true;
+      debugPrint(
+        '[AR] Reroute triggered — ${distMeters.toStringAsFixed(0)} m off route',
+      );
+      _onRerouteRequested?.call(lat, lng);
+    }
   }
 
   // ── Dispose ───────────────────────────────────────────────────────────────────
@@ -1339,4 +1464,12 @@ class ArSessionService {
     await _activePoisController.close();
     await _discoveredPoisController.close();
   }
+}
+
+// Minimal lat/lng pair used for reroute polyline storage — avoids importing
+// a heavy map package into this service layer.
+class _GeoPoint {
+  const _GeoPoint(this.lat, this.lng);
+  final double lat;
+  final double lng;
 }
