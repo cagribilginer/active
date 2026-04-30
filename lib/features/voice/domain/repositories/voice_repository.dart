@@ -57,4 +57,10 @@ abstract class VoiceRepository {
 
   /// Clear audio resources
   Future<void> dispose();
+
+  /// Returns the current microphone amplitude in dBFS while recording.
+  ///
+  /// Returns `null` on web or when the microphone is not active.
+  /// Typical range: –160 (silence) … 0 (clip). Speech is usually > –40 dBFS.
+  Future<double?> getCurrentAmplitude();
 }

@@ -14,3 +14,10 @@ final chatMessagesProvider =
 
 /// Whether the TTS speaker is muted. Defaults to unmuted.
 final ttsMutedProvider = StateProvider<bool>((ref) => false);
+
+/// True when a new AI response has arrived on the Main Companion Screen while
+/// the user has not yet opened the Chat page.
+///
+/// Set to `true` by [_dispatchToAIAgent] on a successful backend response.
+/// Cleared to `false` by [_openChatPage] the moment the user navigates to chat.
+final hasUnreadResponseProvider = StateProvider<bool>((ref) => false);

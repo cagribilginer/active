@@ -139,19 +139,9 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
 
             const SizedBox(width: 10),
 
-            // Send button (visible when text non-empty)
-            AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOut,
-              child: _hasText
-                  ? Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _SendButton(onTap: _send, chatMode: true),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-
-            // Mic button — lime-yellow in chat mode
+            // Mic button — always visible, lime-yellow in chat mode.
+            // When the Send button appears it slides in to the right of Mic,
+            // pushing Mic leftward (AnimatedSize expands the Send slot).
             _MicButton(
               isListening: isListening,
               isProcessing: isProcessing,
@@ -162,6 +152,19 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
               onTapUp: () => ref
                   .read(voiceControllerNotifierProvider.notifier)
                   .stopHoldToTalk(),
+            ),
+
+            // Send button — slides in from the right when text is non-empty,
+            // pushing the Mic button to its left.
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: _hasText
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _SendButton(onTap: _send, chatMode: true),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
         ),

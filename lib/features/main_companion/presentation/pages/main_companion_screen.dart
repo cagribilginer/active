@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
@@ -16,19 +15,13 @@ import 'package:active/features/ar_experience/data/services/place_details_servic
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
-import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
-import 'package:active/features/voice/data/services/tts_service.dart';
-import 'package:uuid/uuid.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
-import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
-import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
-import 'package:active/features/companion/presentation/controllers/location_provider.dart';
-import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 import 'package:active/core/theme/neo_theme.dart';
@@ -224,6 +217,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _openChatPage() async {
+    // Clear the unread-response badge the instant the user navigates to chat.
+    ref.read(hasUnreadResponseProvider.notifier).state = false;
     await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(builder: (_) => const MainCompanionChatPage()),
@@ -266,158 +261,37 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   ///
   /// Flow:
   /// 1. Append the user message to [chatMessagesProvider] and a streaming
-  ///    placeholder for the assistant reply.
-  /// 2. Dispatch the ContextPacket to `/v1/process` and await the parsed
-  ///    [CompanionResponseEntity].
-  /// 3. Replace the placeholder with `reply_text`, speak `tts_text` via
-  ///    [TtsService] (unless muted), and push `map_pins` to
-  ///    [mapPinsProvider] for the map layer.
-  Future<void> _handleSend(String text, {String modality = 'text'}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
-
-    unawaited(GetIt.instance<TtsService>().stop());
-
-    const uuid = Uuid();
-    final userMsg = ChatMessage(
-      id: uuid.v4(),
-      role: ChatRole.user,
-      text: trimmed,
-      isStreaming: false,
-      timestamp: DateTime.now(),
-    );
-    ref.read(chatMessagesProvider.notifier).state = [
-      ...ref.read(chatMessagesProvider),
-      userMsg,
-    ];
-
-    final placeholderId = uuid.v4();
-    final placeholder = ChatMessage(
-      id: placeholderId,
-      role: ChatRole.assistant,
-      text: '',
-      isStreaming: true,
-      timestamp: DateTime.now(),
-    );
-    ref.read(chatMessagesProvider.notifier).state = [
-      ...ref.read(chatMessagesProvider),
-      placeholder,
-    ];
-
-    await _dispatchToAIAgent(trimmed, modality, placeholderId: placeholderId);
-  }
-
-  void _replacePlaceholder(
-    String placeholderId, {
-    required String text,
-    required bool isStreaming,
-    List<MapPinEntity>? mapPins,
-  }) {
-    final current = ref.read(chatMessagesProvider);
-    final idx = current.indexWhere((m) => m.id == placeholderId);
-    if (idx < 0) return;
-    final updated = List<ChatMessage>.from(current);
-    updated[idx] = updated[idx].copyWith(
-      text: text,
-      isStreaming: isStreaming,
-      mapPins: mapPins,
-    );
-    ref.read(chatMessagesProvider.notifier).state = updated;
-  }
-
-  /// Fetches live sensor + weather data, POSTs a [ContextPacketModel] to
-  /// `/v1/process`, then routes the response to chat, TTS, and map layers.
-  ///
-  /// The streaming assistant placeholder in [chatMessagesProvider] (created
-  /// by [_handleSend]) is updated in-place so the user sees a single bubble
-  /// that finalises when the backend returns.
-  Future<void> _dispatchToAIAgent(
-    String text,
-    String modality, {
-    required String placeholderId,
-  }) async {
-    debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
-    try {
-      await Future.wait([
-        ref.read(locationNotifierProvider.notifier).fetch(),
-        ref.read(deviceStatusNotifierProvider.notifier).fetch(),
-      ]);
-
-      final location = ref.read(locationNotifierProvider).valueOrNull;
-      final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
-
-      if (location == null) {
-        _replacePlaceholder(
-          placeholderId,
-          text: 'Location unavailable — cannot reach the AI backend.',
-          isStreaming: false,
-        );
-        return;
-      }
-      if (status == null) {
-        _replacePlaceholder(
-          placeholderId,
-          text: 'Device status unavailable — cannot reach the AI backend.',
-          isStreaming: false,
-        );
-        return;
-      }
-
-      final weather = await ref
-          .read(weatherNotifierProvider.notifier)
-          .fetchWeather(location.latitude, location.longitude);
-
-      if (weather == null) {
-        debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
-      }
-
-      final response = await GetIt.instance<AIAgentRepository>().processInteraction(
-        text:     text,
-        modality: modality,
-        location: location,
-        status:   status,
-        weather:  weather,
-      );
-
-      _replacePlaceholder(
-        placeholderId,
-        text: response.messageText,
-        isStreaming: false,
-        mapPins: response.mapPins.isNotEmpty ? response.mapPins : null,
-      );
-
-      if (response.mapPins.isNotEmpty) {
-        ref.read(mapPinsProvider.notifier).state = response.mapPins;
-      }
-
-      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
-        unawaited(GetIt.instance<TtsService>().speak(response.ttsText));
-      }
-
-      debugPrint(
-        '[AIAgent] ✅ reply=${response.messageText.length}ch '
-        'pins=${response.mapPins.length} mode=${response.mode}',
-      );
-    } catch (e) {
-      debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
-      _replacePlaceholder(
-        placeholderId,
-        text: 'Sorry, the AI backend is unreachable right now. Please try again.',
-        isStreaming: false,
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    // Voice transcript → send via the same Riverpod path as the Chat Screen.
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
       if (next is VoiceStateTranscribed) {
         final transcript = next.transcript.text.trim();
+        if (transcript.isEmpty) return;
         _voiceNotifier.reset();
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          if (mounted) _handleSend(transcript, modality: 'voice');
+          if (mounted) {
+            MainCompanionMessageController.sendMessage(
+              ref: ref,
+              text: transcript,
+            );
+          }
         });
+      }
+    });
+
+    // Badge: lights up the Chat nav-button when an AI reply finishes
+    // streaming while the user is on this screen (not in the Chat page).
+    ref.listen<List<ChatMessage>>(chatMessagesProvider, (prev, next) {
+      if (prev == null || prev.isEmpty || next.isEmpty) return;
+      final last = next.last;
+      if (last.role != ChatRole.assistant ||
+          last.isStreaming ||
+          last.text.isEmpty) return;
+      final prevIdx = prev.indexWhere((m) => m.id == last.id);
+      if (prevIdx >= 0 && prev[prevIdx].isStreaming) {
+        ref.read(hasUnreadResponseProvider.notifier).state = true;
       }
     });
 
@@ -511,12 +385,15 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 top: false,
                 child: _NeoNavBar(
                   isArActive: _isArActive,
+                  isSpeaking: ref.watch(voiceControllerNotifierProvider)
+                      is VoiceStateListening,
+                  hasUnread: ref.watch(hasUnreadResponseProvider),
                   onArToggle: _toggleCameraFeed,
                   onPlaces: _openNearbyPlaces,
                   onChat: _openChatPage,
                   onSpeak: () => ref
                       .read(voiceControllerNotifierProvider.notifier)
-                      .startHoldToTalk(),
+                      .startTapToTalk(),
                 ),
               ),
             ),
@@ -701,10 +578,12 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
 ///   • Chat   → lime-yellow pill (always "selected" on the main companion screen)
 ///   • AR     → pastelmint pill when AR is active
 ///   • Places → opens the nearby-places sheet
-///   • Speak  → triggers hold-to-talk voice input
+///   • Speak  → tap-to-talk; coral-red pill while [isSpeaking] is true
 class _NeoNavBar extends StatelessWidget {
   const _NeoNavBar({
     required this.isArActive,
+    required this.isSpeaking,
+    required this.hasUnread,
     required this.onArToggle,
     required this.onPlaces,
     required this.onChat,
@@ -712,6 +591,8 @@ class _NeoNavBar extends StatelessWidget {
   });
 
   final bool isArActive;
+  final bool isSpeaking;
+  final bool hasUnread;
   final VoidCallback onArToggle;
   final VoidCallback onPlaces;
   final VoidCallback onChat;
@@ -743,6 +624,7 @@ class _NeoNavBar extends StatelessWidget {
               label: 'Chat',
               selected: true,
               selectedColor: NeoColors.limeYellow,
+              hasBadge: hasUnread,
               onTap: onChat,
             ),
             _NavItem(
@@ -762,10 +644,10 @@ class _NeoNavBar extends StatelessWidget {
               onTap: onPlaces,
             ),
             _NavItem(
-              icon: Icons.mic_none_rounded,
+              icon: isSpeaking ? Icons.mic_rounded : Icons.mic_none_rounded,
               label: 'Speak',
-              selected: false,
-              selectedColor: NeoColors.limeYellow,
+              selected: isSpeaking,
+              selectedColor: NeoColors.coral,
               onTap: onSpeak,
             ),
           ],
@@ -784,6 +666,7 @@ class _NavItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.selectedColor = NeoColors.limeYellow,
+    this.hasBadge = false,
   });
 
   final IconData icon;
@@ -791,6 +674,7 @@ class _NavItem extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final Color selectedColor;
+  final bool hasBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -818,10 +702,38 @@ class _NavItem extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 20,
-              color: NeoColors.black,
+            // Icon wrapped in a Stack so the unread badge can float at
+            // the top-right corner without affecting layout metrics.
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: NeoColors.black,
+                ),
+                Positioned(
+                  top: -4,
+                  right: -5,
+                  child: AnimatedScale(
+                    scale: hasBadge ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.elasticOut,
+                    child: Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF3B30),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: NeoColors.black,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 3),
             Text(

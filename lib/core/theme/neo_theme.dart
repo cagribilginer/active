@@ -21,6 +21,9 @@ class NeoColors {
   /// Used for AR-related buttons and the AR nav tab active state.
   static const Color pastelmint = Color(0xFFB5EFD8);
 
+  /// Vibrant coral red — active state for the Speak/mic nav button.
+  static const Color coral = Color(0xFFFF6B6B);
+
   /// Warm off-white cream used for the chat page background.
   static const Color chatBackground = Color(0xFFF5F1E8);
 }

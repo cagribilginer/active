@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:get_it/get_it.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:active/features/ar_experience/domain/entities/geospatial_location_entity.dart';
@@ -10,7 +7,7 @@ import 'package:active/features/companion/presentation/controllers/companion_pro
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/user_profile/domain/repositories/user_profile_repository.dart';
-import 'package:active/features/voice/data/services/tts_service.dart';
+import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
 class MainCompanionMessageController {
   const MainCompanionMessageController._();
@@ -22,7 +19,7 @@ class MainCompanionMessageController {
   }) async {
     if (text.trim().isEmpty) return;
 
-    unawaited(GetIt.instance<TtsService>().stop());
+    ref.read(ttsProvider.notifier).stop().ignore();
 
     final userMsg = ChatMessage(
       id: const Uuid().v4(),
@@ -100,7 +97,7 @@ class MainCompanionMessageController {
       }
 
       if (!ref.read(ttsMutedProvider)) {
-        unawaited(GetIt.instance<TtsService>().speak(accumulatedText));
+        ref.read(ttsProvider.notifier).speak(accumulatedText).ignore();
       }
     } catch (e) {
       final current = ref.read(chatMessagesProvider);

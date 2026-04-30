@@ -158,7 +158,8 @@ class _NeoBackButtonState extends State<_NeoBackButton> {
       onTapCancel: () => setState(() => _pressed = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 80),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        width: 40,
+        height: 40,
         decoration: BoxDecoration(
           color: NeoColors.white,
           borderRadius: BorderRadius.circular(10),
@@ -182,21 +183,10 @@ class _NeoBackButtonState extends State<_NeoBackButton> {
         transform: _pressed
             ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.arrow_back_rounded,
-                size: 16, color: NeoColors.black),
-            const SizedBox(width: 5),
-            Text(
-              'Back',
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: NeoColors.black,
-              ),
-            ),
-          ],
+        child: const Icon(
+          Icons.arrow_back_rounded,
+          size: 18,
+          color: NeoColors.black,
         ),
       ),
     );
