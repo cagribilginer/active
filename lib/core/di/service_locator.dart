@@ -8,9 +8,8 @@ import 'package:active/features/health/domain/repositories/health_repository.dar
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
 import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
-import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
+import 'package:active/features/voice/data/repositories/google_cloud_tts_repository_impl.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
@@ -25,9 +24,6 @@ import 'package:active/features/ar_experience/domain/repositories/ar_repository.
 import 'package:active/features/places/data/services/places_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
-import 'package:active/features/companion/domain/repositories/companion_repository.dart';
-import 'package:active/features/companion/data/repositories/companion_repository_impl.dart';
-import 'package:active/features/companion/data/datasources/companion_remote_datasource.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart';
@@ -67,8 +63,8 @@ Future<void> setupServiceLocator() async {
   debugPrint('✅ [DI] RoutingService registered');
 
 
-  _setupCompanionRepository();
-  _setupGeminiTts();
+  _setupHttpClient();
+  _setupCloudTts();
   _setupVoiceRepository();
   _setupAIAgentRepository();
   _setupHealthRepository();
@@ -248,47 +244,30 @@ void _setupRoutingService() {
   );
 }
 
-/// Register Companion/AI feature repositories
-void _setupCompanionRepository() {
-  // Register HTTP client
+/// Register the shared [http.Client] used by non-Dio integrations
+/// (Gemini TTS, Google Cloud STT).
+void _setupHttpClient() {
   getIt.registerSingleton<http.Client>(http.Client());
-
-  // Register remote data source
-  getIt.registerSingleton<CompanionRemoteDataSource>(
-    CompanionRemoteDataSourceImpl(client: getIt<http.Client>()),
-  );
-
-  // Register repository
-  getIt.registerSingleton<CompanionRepository>(
-    CompanionRepositoryImpl(
-      remoteDataSource: getIt<CompanionRemoteDataSource>(),
-    ),
-  );
 }
 
-/// Register Gemini TTS datasource and repository.
+/// Register Google Cloud TTS (gRPC SynthesizeSpeech, MP3 file playback) + repository.
 ///
-/// [GeminiTtsDatasource] reuses the shared [http.Client] registered in
-/// [_setupCompanionRepository] — call this AFTER that function.
-/// [TtsRepository] is registered as a lazy singleton backed by
-/// [GeminiTtsRepositoryImpl].
-void _setupGeminiTts() {
-  getIt.registerLazySingleton<GeminiTtsDatasource>(
-    () => GeminiTtsDatasource(client: getIt<http.Client>()),
+/// Service account JSON: `assets/keys/gcp_credentials.json`.
+void _setupCloudTts() {
+  getIt.registerLazySingleton<GoogleCloudTtsRepositoryImpl>(
+    () => GoogleCloudTtsRepositoryImpl(httpClient: getIt<http.Client>()),
   );
 
   getIt.registerLazySingleton<TtsRepository>(
-    () => GeminiTtsRepositoryImpl(
-      datasource: getIt<GeminiTtsDatasource>(),
-    ),
+    () => getIt<GoogleCloudTtsRepositoryImpl>(),
   );
-  debugPrint('✅ [DI] GeminiTtsRepository registered');
+  debugPrint('✅ [DI] GoogleCloudTtsRepository (SynthesizeSpeech MP3) registered');
 }
 
 /// Register Voice / STT feature repositories.
 ///
 /// [GoogleCloudSttDatasource] reuses the shared [http.Client] registered in
-/// [_setupCompanionRepository] — call this AFTER that function.
+/// [_setupHttpClient] — call this AFTER that function.
 void _setupVoiceRepository() {
   getIt.registerLazySingleton<GoogleCloudSttDatasource>(
     () => GoogleCloudSttDatasource(client: getIt<http.Client>()),

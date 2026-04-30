@@ -38,6 +38,11 @@
 	<string>Active does not write any health data.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

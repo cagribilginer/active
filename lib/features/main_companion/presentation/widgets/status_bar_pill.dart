@@ -4,17 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:active/features/health/presentation/providers/step_count_provider.dart';
-import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 
-/// Glassmorphism status pill anchored at the top of the screen.
+/// Status pill anchored at the top of the screen.
 ///
-/// Displays: live step count from HealthKit and a mute toggle for TTS output.
+/// Displays the live step count from HealthKit via [stepCountProvider].
 class StatusBarPill extends ConsumerWidget {
   const StatusBarPill({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final muted = ref.watch(ttsMutedProvider);
+  
     final stepCountAsync = ref.watch(stepCountProvider);
 
     return Center(
@@ -52,18 +51,6 @@ class StatusBarPill extends ConsumerWidget {
                     style: TextStyle(color: Colors.white60, fontSize: 13),
                   ),
                 ),
-                _divider(),
-                GestureDetector(
-                  onTap: () =>
-                      ref.read(ttsMutedProvider.notifier).state = !muted,
-                  child: Icon(
-                    muted
-                        ? Icons.volume_off_outlined
-                        : Icons.volume_up_outlined,
-                    color: muted ? Colors.white60 : Colors.white,
-                    size: 15,
-                  ),
-                ),
               ],
             ),
           ),
@@ -71,15 +58,6 @@ class StatusBarPill extends ConsumerWidget {
       ),
     );
   }
-
-  Widget _divider() => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    child: Container(
-      width: 1,
-      height: 14,
-      color: Colors.white.withValues(alpha: 0.2),
-    ),
-  );
 
   /// Formats a step count for the compact pill UI.
   ///

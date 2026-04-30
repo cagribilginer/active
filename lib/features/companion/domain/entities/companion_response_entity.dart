@@ -2,9 +2,9 @@ import 'map_pin_entity.dart';
 
 /// Represents AI companion response with metadata.
 ///
-/// Fields [mode], [ttsText], and [mapPins] are populated by the
-/// `/v1/process` backend path; legacy Gemini/chat-proxy callers may leave
-/// them at their defaults.
+/// Populated by the `/v1/process` backend (Claude on Bedrock). Fields
+/// [mode], [ttsText], and [mapPins] come straight from the backend's
+/// `AgentResponse`.
 class CompanionResponseEntity {
   final String id;
   final String messageText;

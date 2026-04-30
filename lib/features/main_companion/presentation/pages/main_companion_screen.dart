@@ -18,22 +18,20 @@ import 'package:active/features/ar_experience/data/services/place_details_servic
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+
+
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
-import 'package:active/features/voice/data/services/tts_service.dart';
 import 'package:uuid/uuid.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/main_companion/presentation/widgets/companion_mute_button.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
-import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
-import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
-import 'package:active/features/companion/presentation/controllers/location_provider.dart';
-import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
-import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 import 'package:active/core/theme/neo_theme.dart';
@@ -296,17 +294,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   /// Handles every outbound user message — typed or transcribed.
   ///
-  /// [modality] is `'voice'` when called from the STT auto-send timer and
-  /// `'text'` (default) when called from the keyboard send button.
-  ///
-  /// Flow:
-  /// 1. Append the user message to [chatMessagesProvider] and a streaming
-  ///    placeholder for the assistant reply.
-  /// 2. Dispatch the ContextPacket to `/v1/process` and await the parsed
-  ///    [CompanionResponseEntity].
-  /// 3. Replace the placeholder with `reply_text`, speak `tts_text` via
-  ///    [TtsService] (unless muted), and push `map_pins` to
-  ///    [mapPinsProvider] for the map layer.
+  /// Delegates to [MainCompanionMessageController.sendMessage], which is the
+  /// single entry point shared by every chat surface in the app.
   Future<void> _handleSend(String text, {String modality = 'text'}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -314,203 +303,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     _inputController.clear();
 
-    unawaited(GetIt.instance<TtsService>().stop());
-
-    const uuid = Uuid();
-    final userMsg = ChatMessage(
-      id: uuid.v4(),
-      role: ChatRole.user,
+    await MainCompanionMessageController.sendMessage(
+      ref: ref,
       text: trimmed,
-      isStreaming: false,
-      timestamp: DateTime.now(),
+      modality: modality,
     );
-    ref.read(chatMessagesProvider.notifier).state = [
-      ...ref.read(chatMessagesProvider),
-      userMsg,
-    ];
-
-    final placeholderId = uuid.v4();
-    final placeholder = ChatMessage(
-      id: placeholderId,
-      role: ChatRole.assistant,
-      text: '',
-      isStreaming: true,
-      timestamp: DateTime.now(),
-    );
-    ref.read(chatMessagesProvider.notifier).state = [
-      ...ref.read(chatMessagesProvider),
-      placeholder,
-    ];
-
-    await _dispatchToAIAgent(trimmed, modality, placeholderId: placeholderId);
-  }
-
-  void _replacePlaceholder(
-    String placeholderId, {
-    required String text,
-    required bool isStreaming,
-  }) {
-    final current = ref.read(chatMessagesProvider);
-    final idx = current.indexWhere((m) => m.id == placeholderId);
-    if (idx < 0) return;
-    final updated = List<ChatMessage>.from(current);
-    updated[idx] = updated[idx].copyWith(text: text, isStreaming: isStreaming);
-    ref.read(chatMessagesProvider.notifier).state = updated;
-  }
-
-  // ── [TEMP] Mock-backend TTS test ─────────────────────────────────────────
-  // Remove this method and its FAB once the real backend integration is verified.
-
-  /// Simulates a backend JSON response and feeds the extracted text to the TTS
-  /// pipeline.  Useful for validating the end-to-end audio path without a live
-  /// server.
-  ///
-  /// Mock payload mirrors the shape the backend will eventually return:
-  ///   { "ai_response": "<spoken text>", "voice_mode": "<voice label>" }
-  ///
-  /// [voice_mode] → [GeminiVoice] mapping:
-  ///   "friendly"       → Kore   (warm, clear)
-  ///   "authoritative"  → Charon (deep, confident)
-  ///   "playful"        → Puck   (upbeat)
-  ///   "calm"           → Fenrir (steady)
-  ///   "warm"           → Aoede  (melodic)
-  ///   <anything else>  → Kore   (default)
-  Future<void> _testMockBackendTTS() async {
-    const mockJsonResponse = '''{
-    "ai_response": "Hi, I'm your assistant! It's so nice talking to you.",
-      "voice_mode": "friendly"
-      }''';
-
-    debugPrint('[TTS Mock] Raw mock JSON → $mockJsonResponse');
-
-    final Map<String, dynamic> parsed;
-    try {
-      parsed = jsonDecode(mockJsonResponse) as Map<String, dynamic>;
-    } catch (e) {
-      debugPrint('[TTS Mock] ❌ JSON parse error: $e');
-      return;
-    }
-
-    final aiResponse = (parsed['ai_response'] as String? ?? '').trim();
-    final voiceMode  = (parsed['voice_mode']  as String? ?? '').toLowerCase();
-
-    debugPrint('[TTS Mock] ai_response : "$aiResponse"');
-    debugPrint('[TTS Mock] voice_mode  : "$voiceMode"');
-
-    if (aiResponse.isEmpty) {
-      debugPrint('[TTS Mock] ai_response is empty — skipping TTS.');
-      return;
-    }
-
-    final voice = switch (voiceMode) {
-      'friendly'      => GeminiVoice.kore,
-      'authoritative' => GeminiVoice.charon,
-      'playful'       => GeminiVoice.puck,
-      'calm'          => GeminiVoice.fenrir,
-      'warm'          => GeminiVoice.aoede,
-      _               => GeminiVoice.defaultVoice,
-    };
-
-    debugPrint('[TTS Mock] Mapped voice_mode "$voiceMode" → ${voice.apiName}');
-
-    try {
-      await ref.read(ttsProvider.notifier).speak(aiResponse, voice: voice);
-      debugPrint('[TTS Mock] ✅ TTS speak() completed successfully.');
-    } catch (e) {
-      debugPrint('[TTS Mock] ❌ TTS error: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('TTS error: $e'),
-            backgroundColor: Colors.red.shade700,
-          ),
-        );
-      }
-    }
-  }
-
-  // ── end [TEMP] ────────────────────────────────────────────────────────────
-
-  /// Fetches live sensor + weather data, POSTs a [ContextPacketModel] to
-  /// `/v1/process`, then routes the response to chat, TTS, and map layers.
-  ///
-  /// The streaming assistant placeholder in [chatMessagesProvider] (created
-  /// by [_handleSend]) is updated in-place so the user sees a single bubble
-  /// that finalises when the backend returns.
-  Future<void> _dispatchToAIAgent(
-    String text,
-    String modality, {
-    required String placeholderId,
-  }) async {
-    debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
-    try {
-      await Future.wait([
-        ref.read(locationNotifierProvider.notifier).fetch(),
-        ref.read(deviceStatusNotifierProvider.notifier).fetch(),
-      ]);
-
-      final location = ref.read(locationNotifierProvider).valueOrNull;
-      final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
-
-      if (location == null) {
-        _replacePlaceholder(
-          placeholderId,
-          text: 'Location unavailable — cannot reach the AI backend.',
-          isStreaming: false,
-        );
-        return;
-      }
-      if (status == null) {
-        _replacePlaceholder(
-          placeholderId,
-          text: 'Device status unavailable — cannot reach the AI backend.',
-          isStreaming: false,
-        );
-        return;
-      }
-
-      final weather = await ref
-          .read(weatherNotifierProvider.notifier)
-          .fetchWeather(location.latitude, location.longitude);
-
-      if (weather == null) {
-        debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
-      }
-
-      final response = await GetIt.instance<AIAgentRepository>().processInteraction(
-        text:     text,
-        modality: modality,
-        location: location,
-        status:   status,
-        weather:  weather,
-      );
-
-      _replacePlaceholder(
-        placeholderId,
-        text: response.messageText,
-        isStreaming: false,
-      );
-
-      if (response.mapPins.isNotEmpty) {
-        ref.read(mapPinsProvider.notifier).state = response.mapPins;
-      }
-
-      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
-        unawaited(GetIt.instance<TtsService>().speak(response.ttsText));
-      }
-
-      debugPrint(
-        '[AIAgent] ✅ reply=${response.messageText.length}ch '
-        'pins=${response.mapPins.length} mode=${response.mode}',
-      );
-    } catch (e) {
-      debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
-      _replacePlaceholder(
-        placeholderId,
-        text: 'Sorry, the AI backend is unreachable right now. Please try again.',
-        isStreaming: false,
-      );
-    }
   }
 
   @override
@@ -593,6 +390,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   children: [
                     const ProfileIconButton(size: 38),
                     const SizedBox(height: 12),
+                    const CompanionMuteButton(),
+                    const SizedBox(height: 12),
                     _NeoIconButton(
                       icon: _isArActive
                           ? Icons.videocam_rounded
@@ -617,13 +416,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _NeoIconButton(
-                        icon: Icons.record_voice_over_outlined,
-                        tooltip: '[TEMP] Test TTS with mock backend response',
-                        onTap: _testMockBackendTTS,
-                        accent: true,
-                      ),
-                      const SizedBox(height: 10),
                       _NeoIconButton(
                         icon: Icons.bug_report_outlined,
                         tooltip: 'Mini-Map Debug',
@@ -734,14 +526,12 @@ class _NeoIconButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.tooltip,
-    this.accent = false,
   });
 
   final IconData icon;
   final VoidCallback onTap;
   final String? tooltip;
-  // accent = true gives it a green tint for temporary debug buttons
-  final bool accent;
+  static const bool accent = false;
 
   @override
   Widget build(BuildContext context) {
