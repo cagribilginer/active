@@ -16,6 +16,13 @@ class NeoColors {
   static const Color textHint      = Color(0xFF999999);
   static const Color error  = Color(0xFFFF3B30);
   static const Color success = Color(0xFF34C759);
+
+  /// Pastel mint-green extracted from the "Nightlife" interest chip.
+  /// Used for AR-related buttons and the AR nav tab active state.
+  static const Color pastelmint = Color(0xFFB5EFD8);
+
+  /// Warm off-white cream used for the chat page background.
+  static const Color chatBackground = Color(0xFFF5F1E8);
 }
 
 class NeoDimensions {

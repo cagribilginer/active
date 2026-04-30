@@ -2,14 +2,22 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import 'package:active/core/theme/app_colors.dart';
+import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
-/// Glassmorphism input bar overlaid at the bottom of MainCompanionScreen.
+/// Input bar for the companion interface.
 ///
-/// Layout (left → right):
-///   [expandable TextField]  [MicButton]  [SendButton — appears when non-empty]
+/// Renders two distinct styles controlled by [chatMode]:
+///   • [chatMode] = false (default) — glassmorphic dark overlay for the
+///     main AR screen.
+///   • [chatMode] = true — neo-brutalist white card for the full-screen
+///     chat page (2 px black border, 4 px hard shadow, no blur).
+///
+/// Layout (left → right): [expandable TextField] · [MicButton] ·
+///   [SendButton — visible when text is non-empty]
 ///
 /// The MicButton uses onTapDown / onTapUp (not onLongPress) to preserve the
 /// browser user-gesture context required for getUserMedia() on Chrome.
@@ -18,10 +26,14 @@ class CompanionInputBar extends ConsumerStatefulWidget {
     super.key,
     required this.controller,
     required this.onSend,
+    this.chatMode = false,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onSend;
+
+  /// When true renders a light neo-brutalist style instead of glassmorphic.
+  final bool chatMode;
 
   @override
   ConsumerState<CompanionInputBar> createState() =>
@@ -57,6 +69,109 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
 
   @override
   Widget build(BuildContext context) {
+    return widget.chatMode ? _buildChatBar() : _buildArBar();
+  }
+
+  // ── Neo-brutalist chat-mode bar ─────────────────────────────────────────
+
+  Widget _buildChatBar() {
+    final voiceState = ref.watch(voiceControllerNotifierProvider);
+    final isListening = voiceState is VoiceStateListening;
+    final isProcessing = voiceState is VoiceStateProcessing;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(4, 4),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            // Text field
+            Expanded(
+              child: Material(
+                color: Colors.transparent,
+                child: TextField(
+                  controller: widget.controller,
+                  maxLines: 3,
+                  minLines: 1,
+                  enabled: !isProcessing,
+                  textInputAction: TextInputAction.newline,
+                  cursorColor: NeoColors.black,
+                  style: GoogleFonts.inter(
+                    fontSize: 15,
+                    color: NeoColors.textPrimary,
+                    height: 1.4,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: isProcessing
+                        ? 'Transcribing…'
+                        : isListening
+                            ? 'Listening…'
+                            : 'Ask your companion…',
+                    hintStyle: GoogleFonts.inter(
+                      fontSize: 15,
+                      color: NeoColors.textHint,
+                    ),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    filled: false,
+                    contentPadding: EdgeInsets.zero,
+                    isDense: true,
+                  ),
+                  onSubmitted: (_) => _send(),
+                ),
+              ),
+            ),
+
+            const SizedBox(width: 10),
+
+            // Send button (visible when text non-empty)
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+              child: _hasText
+                  ? Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _SendButton(onTap: _send, chatMode: true),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+
+            // Mic button — lime-yellow in chat mode
+            _MicButton(
+              isListening: isListening,
+              isProcessing: isProcessing,
+              chatMode: true,
+              onTapDown: () => ref
+                  .read(voiceControllerNotifierProvider.notifier)
+                  .startHoldToTalk(),
+              onTapUp: () => ref
+                  .read(voiceControllerNotifierProvider.notifier)
+                  .stopHoldToTalk(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Glassmorphic AR-overlay bar ─────────────────────────────────────────
+
+  Widget _buildArBar() {
     final voiceState = ref.watch(voiceControllerNotifierProvider);
     final isListening = voiceState is VoiceStateListening;
     final isProcessing = voiceState is VoiceStateProcessing;
@@ -69,7 +184,8 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 250),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.38),
               borderRadius: BorderRadius.circular(24),
@@ -83,7 +199,6 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-               // ── Text field ──────────────────────────────────────────────
                 Expanded(
                   child: Material(
                     color: Colors.transparent,
@@ -94,13 +209,11 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                       enabled: !isProcessing,
                       textInputAction: TextInputAction.newline,
                       cursorColor: Colors.white,
-
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 15,
                         height: 1.4,
                       ),
-
                       decoration: InputDecoration(
                         hintText: isProcessing
                             ? 'Transcribing…'
@@ -111,19 +224,15 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                           color: Colors.white54,
                           fontSize: 15,
                         ),
-
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
                         disabledBorder: InputBorder.none,
-
                         filled: false,
                         fillColor: Colors.transparent,
-
                         contentPadding: EdgeInsets.zero,
                         isDense: true,
                       ),
-
                       onSubmitted: (_) => _send(),
                     ),
                   ),
@@ -131,85 +240,175 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
 
                 const SizedBox(width: 10),
 
-                // ── Mic button ───────────────────────────────────────────────
-                // onTapDown / onTapUp preserves browser user-gesture context
-                // for getUserMedia() — do NOT change to onLongPress.
-                GestureDetector(
-                  onTapDown: (_) => ref
+                _MicButton(
+                  isListening: isListening,
+                  isProcessing: isProcessing,
+                  chatMode: false,
+                  onTapDown: () => ref
                       .read(voiceControllerNotifierProvider.notifier)
                       .startHoldToTalk(),
-                  onTapUp: (_) => ref
+                  onTapUp: () => ref
                       .read(voiceControllerNotifierProvider.notifier)
                       .stopHoldToTalk(),
-                  onTapCancel: () => ref
-                      .read(voiceControllerNotifierProvider.notifier)
-                      .stopHoldToTalk(),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isListening
-                          ? AppColors.error.withValues(alpha: 0.90)
-                          : isProcessing
-                              ? AppColors.primary.withValues(alpha: 0.50)
-                              : Colors.white.withValues(alpha: 0.15),
-                      boxShadow: isListening
-                          ? [
-                              BoxShadow(
-                                color: AppColors.error.withValues(alpha: 0.40),
-                                blurRadius: 12,
-                                spreadRadius: 2,
-                              )
-                            ]
-                          : null,
-                    ),
-                    child: isProcessing
-                        ? const Padding(
-                            padding: EdgeInsets.all(10),
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : Icon(
-                            isListening ? Icons.mic : Icons.mic_none,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                  ),
                 ),
 
-                // ── Send button (appears when text is non-empty) ─────────────
                 AnimatedSize(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOut,
                   child: _hasText
                       ? Padding(
                           padding: const EdgeInsets.only(left: 8),
-                          child: GestureDetector(
-                            onTap: _send,
-                            child: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppColors.primary,
-                              ),
-                              child: const Icon(
-                                Icons.send_rounded,
-                                color: Colors.white,
-                                size: 18,
-                              ),
-                            ),
-                          ),
+                          child: _SendButton(onTap: _send, chatMode: false),
                         )
                       : const SizedBox.shrink(),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Mic button ────────────────────────────────────────────────────────────────
+
+class _MicButton extends StatelessWidget {
+  const _MicButton({
+    required this.isListening,
+    required this.isProcessing,
+    required this.chatMode,
+    required this.onTapDown,
+    required this.onTapUp,
+  });
+
+  final bool isListening;
+  final bool isProcessing;
+  final bool chatMode;
+  final VoidCallback onTapDown;
+  final VoidCallback onTapUp;
+
+  @override
+  Widget build(BuildContext context) {
+    if (chatMode) {
+      return GestureDetector(
+        onTapDown: (_) => onTapDown(),
+        onTapUp: (_) => onTapUp(),
+        onTapCancel: onTapUp,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: isListening
+                ? AppColors.error
+                : NeoColors.limeYellow,
+            shape: BoxShape.circle,
+            border: Border.all(color: NeoColors.black, width: 1.5),
+          ),
+          child: isProcessing
+              ? const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: CircularProgressIndicator(
+                    color: NeoColors.black,
+                    strokeWidth: 2,
+                  ),
+                )
+              : Icon(
+                  isListening ? Icons.mic : Icons.mic_none_rounded,
+                  color: NeoColors.black,
+                  size: 20,
+                ),
+        ),
+      );
+    }
+
+    // Dark / glassmorphic mode
+    return GestureDetector(
+      onTapDown: (_) => onTapDown(),
+      onTapUp: (_) => onTapUp(),
+      onTapCancel: onTapUp,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: isListening
+              ? AppColors.error.withValues(alpha: 0.90)
+              : isProcessing
+                  ? AppColors.primary.withValues(alpha: 0.50)
+                  : Colors.white.withValues(alpha: 0.15),
+          boxShadow: isListening
+              ? [
+                  BoxShadow(
+                    color: AppColors.error.withValues(alpha: 0.40),
+                    blurRadius: 12,
+                    spreadRadius: 2,
+                  )
+                ]
+              : null,
+        ),
+        child: isProcessing
+            ? const Padding(
+                padding: EdgeInsets.all(10),
+                child: CircularProgressIndicator(
+                  color: Colors.white,
+                  strokeWidth: 2,
+                ),
+              )
+            : Icon(
+                isListening ? Icons.mic : Icons.mic_none,
+                color: Colors.white,
+                size: 20,
+              ),
+      ),
+    );
+  }
+}
+
+// ── Send button ───────────────────────────────────────────────────────────────
+
+class _SendButton extends StatelessWidget {
+  const _SendButton({required this.onTap, required this.chatMode});
+  final VoidCallback onTap;
+  final bool chatMode;
+
+  @override
+  Widget build(BuildContext context) {
+    if (chatMode) {
+      return GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: NeoColors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: NeoColors.black, width: 1.5),
+          ),
+          child: const Icon(
+            Icons.arrow_upward_rounded,
+            color: NeoColors.black,
+            size: 20,
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: AppColors.primary,
+        ),
+        child: const Icon(
+          Icons.send_rounded,
+          color: Colors.white,
+          size: 18,
         ),
       ),
     );
