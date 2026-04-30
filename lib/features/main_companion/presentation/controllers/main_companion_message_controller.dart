@@ -25,9 +25,9 @@ import 'package:active/features/voice/presentation/controllers/tts_provider.dart
 ///      the Gemini TTS [ttsProvider] (unless muted), and push `map_pins` to
 ///      [mapPinsProvider] for the map layer.
 ///
-/// All chat entry points — the main companion screen input bar, the chat
-/// page input bar, and voice STT auto-send — go through this method so the
-/// UI and the backend agent stay in sync.
+/// All chat entry points — the main companion screen mic, the chat page
+/// input bar, and voice STT auto-send — go through this method so the UI
+/// and the backend agent stay in sync.
 class MainCompanionMessageController {
   const MainCompanionMessageController._();
 
@@ -39,8 +39,10 @@ class MainCompanionMessageController {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
+    // Stop any in-progress TTS before starting a new turn.
     unawaited(ref.read(ttsProvider.notifier).stop());
 
+    // ── 1. Append user message ──────────────────────────────────────────────
     const uuid = Uuid();
     final userMsg = ChatMessage(
       id: uuid.v4(),
@@ -54,6 +56,7 @@ class MainCompanionMessageController {
       userMsg,
     ];
 
+    // ── 2. Append streaming placeholder for the AI reply ────────────────────
     final placeholderId = uuid.v4();
     ref.read(chatMessagesProvider.notifier).state = [
       ...ref.read(chatMessagesProvider),
@@ -66,6 +69,8 @@ class MainCompanionMessageController {
       ),
     ];
 
+    // Local helper — updates the placeholder in-place without rebuilding the
+    // whole list from scratch.
     void replacePlaceholder(String value, {required bool isStreaming}) {
       final current = ref.read(chatMessagesProvider);
       final idx = current.indexWhere((m) => m.id == placeholderId);
@@ -77,6 +82,7 @@ class MainCompanionMessageController {
     }
 
     try {
+      // ── 3. Fetch live context (location + device status + weather) ─────────
       await Future.wait([
         ref.read(locationNotifierProvider.notifier).fetch(),
         ref.read(deviceStatusNotifierProvider.notifier).fetch(),
@@ -104,6 +110,7 @@ class MainCompanionMessageController {
           .read(weatherNotifierProvider.notifier)
           .fetchWeather(location.latitude, location.longitude);
 
+      // ── 4. POST to the AI backend ──────────────────────────────────────────
       final response =
           await GetIt.instance<AIAgentRepository>().processInteraction(
         text: trimmed,
@@ -113,16 +120,19 @@ class MainCompanionMessageController {
         weather: weather,
       );
 
+      // ── 5. Finalise chat bubble ────────────────────────────────────────────
       replacePlaceholder(response.messageText, isStreaming: false);
 
+      // ── 6. Push map pins if the backend returned any ───────────────────────
       if (response.mapPins.isNotEmpty) {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
       }
 
-      if (!ref.read(ttsProvider).isMuted && response.ttsText.isNotEmpty) {
-        // ignore: avoid_print — explicit console diagnostics for TTS pipeline
-        print('🎙️ Sending text to TTS: ${response.ttsText}');
-        unawaited(ref.read(ttsProvider.notifier).speak(response.ttsText));
+      // ── 7. Speak the response (unless muted) ──────────────────────────────
+      final accumulatedText =
+          response.ttsText.isNotEmpty ? response.ttsText : response.messageText;
+      if (!ref.read(ttsMutedProvider) && accumulatedText.isNotEmpty) {
+        ref.read(ttsProvider.notifier).speak(accumulatedText).ignore();
       }
 
       debugPrint(
@@ -131,10 +141,21 @@ class MainCompanionMessageController {
       );
     } catch (e) {
       debugPrint('[AIAgent] ❌ dispatch failed: $e');
-      replacePlaceholder(
-        'Sorry, the AI backend is unreachable right now. Please try again.',
-        isStreaming: false,
-      );
+
+      // Surface a user-friendly message; distinguish quota errors from
+      // generic failures.
+      final errorText = e.toString();
+      String errorMessage;
+      if (errorText.contains('429') ||
+          errorText.contains('RESOURCE_EXHAUSTED') ||
+          errorText.contains('quota')) {
+        errorMessage =
+            'AI usage limit reached. Please wait a moment and try again.';
+      } else {
+        errorMessage = 'Sorry, something went wrong. Try again.';
+      }
+
+      replacePlaceholder(errorMessage, isStreaming: false);
     }
   }
 }

@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -10,7 +8,6 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
-import 'package:active/features/ar_experience/presentation/pages/ar_mini_map_debug_page.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
@@ -18,6 +15,7 @@ import 'package:active/features/ar_experience/data/services/place_details_servic
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
+
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 
@@ -30,7 +28,6 @@ import 'package:active/features/main_companion/presentation/widgets/ar_overlay_w
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_mute_button.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
-import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
@@ -55,7 +52,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   late final ArSessionService _arSessionService;
   late final dynamic _voiceNotifier;
 
-  final TextEditingController _inputController = TextEditingController();
   Timer? _autoSendTimer;
   StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
@@ -103,7 +99,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _voiceNotifier.reset();
     ref.read(ttsProvider.notifier).stop().ignore();
     _autoSendTimer?.cancel();
-    _inputController.dispose();
 
     PlaceDetailsService.clearCache();
     _arSessionService.dispose();
@@ -229,38 +224,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   Future<void> _openChatPage() async {
+    // Clear the unread-response badge the instant the user navigates to chat.
+    ref.read(hasUnreadResponseProvider.notifier).state = false;
     await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(builder: (_) => const MainCompanionChatPage()),
     );
-  }
-
-  Future<void> _openMapPage() async {
-    // [Master Rule §3 — Z-Index & Hit Testing]
-    // Two native platform views (ARKit + Google Maps) cannot share the
-    // camera / CLLocationManager simultaneously on iOS.
-    // Pause AR → navigate → resume on return.
-    await _pauseAr();
-
-    if (!mounted) return;
-
-    // [Master Rule §1 — SRP / §4 — Graceful Failures]
-    // Guard the navigation with try-catch so a broken route or missing
-    // Google Maps API key never kills the app.
-    try {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(builder: (_) => const NavigationPage()),
-      );
-    } catch (e) {
-      debugPrint('[NAV] Map navigation failed: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not open map: $e')));
-      }
-    }
-
-    if (mounted) _resumeAr();
   }
 
   Future<void> _pauseAr() async {
@@ -296,39 +265,41 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   ///
   /// Delegates to [MainCompanionMessageController.sendMessage], which is the
   /// single entry point shared by every chat surface in the app.
-  Future<void> _handleSend(String text, {String modality = 'text'}) async {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
-
-    FocusManager.instance.primaryFocus?.unfocus();
-    _inputController.clear();
-
-    await MainCompanionMessageController.sendMessage(
-      ref: ref,
-      text: trimmed,
-      modality: modality,
-    );
-  }
+  
 
   @override
   Widget build(BuildContext context) {
+    // Voice transcript → send via the same Riverpod path as the Chat Screen.
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
       if (next is VoiceStateTranscribed) {
-        _inputController.text = next.transcript.text;
-        _inputController.selection = TextSelection.fromPosition(
-          TextPosition(offset: _inputController.text.length),
-        );
+        final transcript = next.transcript.text.trim();
+        if (transcript.isEmpty) return;
         _voiceNotifier.reset();
-
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          // modality: 'voice' — this path is only reached after STT transcription.
-          if (mounted) _handleSend(_inputController.text.trim(), modality: 'voice');
+          if (mounted) {
+            MainCompanionMessageController.sendMessage(
+              ref: ref,
+              text: transcript,
+            );
+          }
         });
       }
     });
 
-    final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
+    // Badge: lights up the Chat nav-button when an AI reply finishes
+    // streaming while the user is on this screen (not in the Chat page).
+    ref.listen<List<ChatMessage>>(chatMessagesProvider, (prev, next) {
+      if (prev == null || prev.isEmpty || next.isEmpty) return;
+      final last = next.last;
+      if (last.role != ChatRole.assistant ||
+          last.isStreaming ||
+          last.text.isEmpty) return;
+      final prevIdx = prev.indexWhere((m) => m.id == last.id);
+      if (prevIdx >= 0 && prev[prevIdx].isStreaming) {
+        ref.read(hasUnreadResponseProvider.notifier).state = true;
+      }
+    });
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
@@ -364,7 +335,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                         await openAppSettings();
                       },
                     )
-                  : const _CameraOffPlaceholder(),
+                  : _CameraOffPlaceholder(onEnableAr: _resumeAr),
 
             const Positioned(
               top: 0,
@@ -379,7 +350,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               ),
             ),
 
-            Positioned(
+            const Positioned(
               top: 12,
               right: 16,
               child: SafeArea(
@@ -388,55 +359,25 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const ProfileIconButton(size: 38),
-                    const SizedBox(height: 12),
-                    const CompanionMuteButton(),
-                    const SizedBox(height: 12),
-                    _NeoIconButton(
-                      icon: _isArActive
-                          ? Icons.videocam_rounded
-                          : Icons.videocam_off_rounded,
-                      tooltip: _isArActive
-                          ? 'Turn Camera Off'
-                          : 'Turn Camera On',
-                      onTap: _toggleCameraFeed,
-                    ),
+                    ProfileIconButton(size: 38),
+                    SizedBox(height: 12),
+                    _MuteIconButton(),
                   ],
                 ),
               ),
             ),
-
-            // ── [TEMP] TTS mock-test + debug buttons (debug only) ─────────────
-            if (kDebugMode)
-              Positioned(
-                right: 16,
-                bottom: keyboardInset + 172,
-                child: SafeArea(
-                  top: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _NeoIconButton(
-                        icon: Icons.bug_report_outlined,
-                        tooltip: 'Mini-Map Debug',
-                        onTap: () => ArMiniMapDebugPage.push(context),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
 
             // ── 2D mini-map — shown only while a navigation route is active
             // AND the polyline has been successfully parsed (non-empty).
             // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
             // flash where activeRouteProvider is set before geometry arrives.
             if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ?? false))
-              Positioned(
+              const Positioned(
                 left: 0,
                 right: 0,
-                // Raised above the new nav bar (≈76 px) + input bar (≈74 px).
-                bottom: keyboardInset + 160,
-                child: const SafeArea(
+                // Raised above the nav bar (≈76 px).
+                bottom: 86,
+                child: SafeArea(
                   top: false,
                   child: Center(child: ArMiniMap()),
                 ),
@@ -445,24 +386,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             Positioned(
               left: 0,
               right: 0,
-              bottom: keyboardInset,
+              bottom: 0,
               child: SafeArea(
                 top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _NeoNavBar(
-                      isArActive: _isArActive,
-                      onArToggle: _toggleCameraFeed,
-                      onMap: _openMapPage,
-                      onPlaces: _openNearbyPlaces,
-                      onChat: _openChatPage,
-                    ),
-                    CompanionInputBar(
-                      controller: _inputController,
-                      onSend: (text) => _handleSend(text),
-                    ),
-                  ],
+                child: _NeoNavBar(
+                  isArActive: _isArActive,
+                  isSpeaking: ref.watch(voiceControllerNotifierProvider)
+                      is VoiceStateListening,
+                  hasUnread: ref.watch(hasUnreadResponseProvider),
+                  onArToggle: _toggleCameraFeed,
+                  onPlaces: _openNearbyPlaces,
+                  onChat: _openChatPage,
+                  onSpeak: () => ref
+                      .read(voiceControllerNotifierProvider.notifier)
+                      .startTapToTalk(),
                 ),
               ),
             ),
@@ -519,72 +456,165 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 // Neo-Brutalist UI widgets for MainCompanionScreen
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Small square icon button with white background, black border, and hard shadow.
-/// Used for the camera toggle and debug buttons.
-class _NeoIconButton extends StatelessWidget {
+/// Small square icon button with white background, black border, and hard
+/// shadow — used wherever a floating action button is needed on the main screen.
+class _NeoIconButton extends StatefulWidget {
   const _NeoIconButton({
+    super.key,
     required this.icon,
     required this.onTap,
     this.tooltip,
+    this.accent = false,
   });
 
   final IconData icon;
   final VoidCallback onTap;
   final String? tooltip;
-  static const bool accent = false;
+  final bool accent;
+
+  @override
+  State<_NeoIconButton> createState() => _NeoIconButtonState();
+}
+
+class _NeoIconButtonState extends State<_NeoIconButton> {
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
-    final widget = GestureDetector(
-      onTap: onTap,
-      child: Container(
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
         width: 40,
         height: 40,
         decoration: BoxDecoration(
-          color: accent ? const Color(0xFFD4EDDA) : Colors.white,
+          color: Colors.white,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: NeoColors.black, width: 2),
-          boxShadow: const [
-            BoxShadow(
-              color: NeoColors.black,
-              offset: Offset(3, 3),
-              blurRadius: 0,
-            ),
-          ],
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  )
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(3, 3),
+                    blurRadius: 0,
+                  )
+                ],
         ),
-        child: Icon(icon, size: 20, color: NeoColors.black),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: Icon(widget.icon, size: 20, color: NeoColors.black),
       ),
     );
-    if (tooltip != null) {
-      return Tooltip(message: tooltip!, child: widget);
-    }
-    return widget;
+  }
+}
+
+/// Standalone mute / unmute button positioned below the profile avatar.
+///
+/// Uses a warm-sand ([NeoColors.chatBackground]) background, 2 px black
+/// border and 4 px hard drop-shadow to match the neo-brutalist DNA.
+class _MuteIconButton extends ConsumerStatefulWidget {
+  const _MuteIconButton();
+
+  @override
+  ConsumerState<_MuteIconButton> createState() => _MuteIconButtonState();
+}
+
+class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = ref.watch(ttsMutedProvider);
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        ref.read(ttsMutedProvider.notifier).state = !muted;
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: NeoColors.chatBackground,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  )
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(4, 4),
+                    blurRadius: 0,
+                  )
+                ],
+        ),
+        transform: _pressed
+            ? (Matrix4.translationValues(2.5, 2.5, 0))
+            : Matrix4.identity(),
+        child: Icon(
+          muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+          size: 18,
+          color: NeoColors.black,
+        ),
+      ),
+    );
   }
 }
 
 /// Floating neo-brutalist navigation bar displayed above the companion input.
-/// Houses the AR toggle, Map, Places as nav items and Chat as the primary CTA.
+///
+/// Layout: 4 equal tabs — Chat · AR · Places · Speak
+///   • Chat   → lime-yellow pill (always "selected" on the main companion screen)
+///   • AR     → pastelmint pill when AR is active
+///   • Places → opens the nearby-places sheet
+///   • Speak  → tap-to-talk; coral-red pill while [isSpeaking] is true
 class _NeoNavBar extends StatelessWidget {
   const _NeoNavBar({
     required this.isArActive,
+    required this.isSpeaking,
+    required this.hasUnread,
     required this.onArToggle,
-    required this.onMap,
     required this.onPlaces,
     required this.onChat,
+    required this.onSpeak,
   });
 
   final bool isArActive;
+  final bool isSpeaking;
+  final bool hasUnread;
   final VoidCallback onArToggle;
-  final VoidCallback onMap;
   final VoidCallback onPlaces;
   final VoidCallback onChat;
+  final VoidCallback onSpeak;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
@@ -598,71 +628,38 @@ class _NeoNavBar extends StatelessWidget {
           ],
         ),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            // Left group: AR, Map, Places
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _NavItem(
-                  icon: isArActive
-                      ? Icons.videocam_rounded
-                      : Icons.videocam_off_rounded,
-                  label: 'AR',
-                  selected: isArActive,
-                  onTap: onArToggle,
-                ),
-                const SizedBox(width: 4),
-                _NavItem(
-                  icon: Icons.map_outlined,
-                  label: 'Map',
-                  selected: false,
-                  onTap: onMap,
-                ),
-                const SizedBox(width: 4),
-                _NavItem(
-                  icon: Icons.place_outlined,
-                  label: 'Places',
-                  selected: false,
-                  onTap: onPlaces,
-                ),
-              ],
-            ),
-
-            // Right: Chat — primary lime-yellow CTA
-            GestureDetector(
+            _NavItem(
+              icon: Icons.chat_bubble_outline_rounded,
+              label: 'Chat',
+              selected: true,
+              selectedColor: NeoColors.limeYellow,
+              hasBadge: hasUnread,
               onTap: onChat,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                decoration: BoxDecoration(
-                  color: NeoColors.limeYellow,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: NeoColors.black, width: 2),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: NeoColors.black,
-                      offset: Offset(4, 4),
-                      blurRadius: 0,
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 18, color: NeoColors.black),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Chat',
-                      style: GoogleFonts.spaceGrotesk(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: NeoColors.black,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            ),
+            _NavItem(
+              icon: isArActive
+                  ? Icons.videocam_rounded
+                  : Icons.videocam_off_rounded,
+              label: 'AR',
+              selected: isArActive,
+              selectedColor: NeoColors.pastelmint,
+              onTap: onArToggle,
+            ),
+            _NavItem(
+              icon: Icons.place_outlined,
+              label: 'Places',
+              selected: false,
+              selectedColor: NeoColors.limeYellow,
+              onTap: onPlaces,
+            ),
+            _NavItem(
+              icon: isSpeaking ? Icons.mic_rounded : Icons.mic_none_rounded,
+              label: 'Speak',
+              selected: isSpeaking,
+              selectedColor: NeoColors.coral,
+              onTap: onSpeak,
             ),
           ],
         ),
@@ -671,20 +668,24 @@ class _NeoNavBar extends StatelessWidget {
   }
 }
 
-/// Individual navigation item inside [_NeoNavBar].
-/// Selected state renders a lime-yellow pill background.
+/// Individual navigation tab inside [_NeoNavBar].
+/// Selected state renders a filled pill with [selectedColor] background.
 class _NavItem extends StatelessWidget {
   const _NavItem({
     required this.icon,
     required this.label,
     required this.selected,
     required this.onTap,
+    this.selectedColor = NeoColors.limeYellow,
+    this.hasBadge = false,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final Color selectedColor;
+  final bool hasBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -693,21 +694,57 @@ class _NavItem extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? NeoColors.limeYellow : Colors.transparent,
+          color: selected ? selectedColor : NeoColors.white,
           borderRadius: BorderRadius.circular(10),
-          border: selected
-              ? Border.all(color: NeoColors.black, width: 1.5)
-              : null,
+          border: Border.all(
+            color: NeoColors.black,
+            width: selected ? 2.0 : 1.5,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: selected ? const Offset(3, 3) : const Offset(2, 2),
+              blurRadius: 0,
+            ),
+          ],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 20,
-              color: selected ? NeoColors.black : NeoColors.textSecondary,
+            // Icon wrapped in a Stack so the unread badge can float at
+            // the top-right corner without affecting layout metrics.
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: NeoColors.black,
+                ),
+                Positioned(
+                  top: -4,
+                  right: -5,
+                  child: AnimatedScale(
+                    scale: hasBadge ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.elasticOut,
+                    child: Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF3B30),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: NeoColors.black,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 3),
             Text(
@@ -715,7 +752,7 @@ class _NavItem extends StatelessWidget {
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 10,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? NeoColors.black : NeoColors.textSecondary,
+                color: NeoColors.black,
               ),
             ),
           ],
@@ -828,8 +865,15 @@ class _ArInitializingPill extends StatelessWidget {
   }
 }
 
+/// Camera-off state for the Main Companion Screen.
+///
+/// Displays a neo-brutalist card centred on a dark background with an
+/// "Enable AR Camera" CTA in [NeoColors.pastelmint], matching the Figma
+/// spec exactly.  The button fires [onEnableAr] to start AR.
 class _CameraOffPlaceholder extends StatelessWidget {
-  const _CameraOffPlaceholder();
+  const _CameraOffPlaceholder({required this.onEnableAr});
+
+  final VoidCallback onEnableAr;
 
   @override
   Widget build(BuildContext context) {
@@ -838,29 +882,133 @@ class _CameraOffPlaceholder extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFF0F1014), Color(0xFF050607)],
+          colors: [Color(0xFF1A1A1E), Color(0xFF070709)],
         ),
       ),
       alignment: Alignment.center,
-      child: const Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.videocam_off_rounded, color: Colors.white70, size: 72),
-          SizedBox(height: 14),
-          Text(
-            'Camera is off',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+        decoration: BoxDecoration(
+          color: NeoColors.chatBackground,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(4, 4),
+              blurRadius: 0,
             ),
-          ),
-          SizedBox(height: 6),
-          Text(
-            'Use the top-right button to restart AR.',
-            style: TextStyle(color: Colors.white54, fontSize: 13),
-          ),
-        ],
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Camera-off icon in a dark rounded container
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1A1E),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(
+                Icons.videocam_off_rounded,
+                color: Colors.white54,
+                size: 36,
+              ),
+            ),
+            const SizedBox(height: 22),
+            Text(
+              'Camera is off',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: NeoColors.black,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Enable AR mode to activate your\nsurroundings scanner.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 14,
+                color: NeoColors.textSecondary,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 26),
+            // ── Enable AR Camera — PASTEL MINT button ────────────────────
+            _EnableArButton(onTap: onEnableAr),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EnableArButton extends StatefulWidget {
+  const _EnableArButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  State<_EnableArButton> createState() => _EnableArButtonState();
+}
+
+class _EnableArButtonState extends State<_EnableArButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+        decoration: BoxDecoration(
+          color: NeoColors.pastelmint,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  )
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(4, 4),
+                    blurRadius: 0,
+                  )
+                ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(2.5, 2.5, 0)
+            : Matrix4.identity(),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.camera_alt_rounded,
+                color: NeoColors.black, size: 18),
+            const SizedBox(width: 8),
+            Text(
+              'Enable AR Camera',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: NeoColors.black,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
