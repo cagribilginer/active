@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:get_it/get_it.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
@@ -39,7 +38,7 @@ class MainCompanionMessageController {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
-    unawaited(ref.read(ttsProvider.notifier).stop());
+    ref.read(ttsProvider.notifier).stop().ignore();
 
     const uuid = Uuid();
     final userMsg = ChatMessage(
@@ -76,25 +75,28 @@ class MainCompanionMessageController {
       ref.read(chatMessagesProvider.notifier).state = updated;
     }
 
-    try {
-      await Future.wait([
-        ref.read(locationNotifierProvider.notifier).fetch(),
-        ref.read(deviceStatusNotifierProvider.notifier).fetch(),
-      ]);
-
-      final location = ref.read(locationNotifierProvider).valueOrNull;
-      final status = ref.read(deviceStatusNotifierProvider).valueOrNull;
-
-      if (location == null) {
-        replacePlaceholder(
-          'Location unavailable — cannot reach the AI backend.',
-          isStreaming: false,
-        );
-        return;
+      if (!ref.read(ttsMutedProvider)) {
+        ref.read(ttsProvider.notifier).speak(accumulatedText).ignore();
       }
-      if (status == null) {
-        replacePlaceholder(
-          'Device status unavailable — cannot reach the AI backend.',
+    } catch (e) {
+      final current = ref.read(chatMessagesProvider);
+      if (current.isNotEmpty &&
+          current.last.role == ChatRole.assistant &&
+          current.last.isStreaming) {
+        final updated = List<ChatMessage>.from(current);
+
+        final errorText = e.toString();
+        var userMessage = 'Sorry, something went wrong. Try again.';
+
+        if (errorText.contains('429') ||
+            errorText.contains('RESOURCE_EXHAUSTED') ||
+            errorText.contains('quota')) {
+          userMessage =
+              'AI usage limit reached. Please wait a moment and try again.';
+        }
+
+        updated[updated.length - 1] = updated.last.copyWith(
+          text: userMessage,
           isStreaming: false,
         );
         return;

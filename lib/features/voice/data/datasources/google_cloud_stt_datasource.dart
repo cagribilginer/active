@@ -152,6 +152,21 @@ class GoogleCloudSttDatasource {
     }
   }
 
+  // ─── Amplitude ───────────────────────────────────────────────────────────────
+
+  /// Returns the current microphone amplitude in dBFS while recording
+  /// (native only).  Returns `null` on web or when not recording.
+  ///
+  /// Typical dBFS range: –160 (silence) … 0 (clip).  A value above –40 dBFS
+  /// is generally considered audible speech.
+  Future<double?> getAmplitude() async {
+    final recorder = _recorder;
+    if (recorder == null) return null;
+    if (!await recorder.isRecording()) return null;
+    final a = await recorder.getAmplitude();
+    return a.current;
+  }
+
   // ─── Lifecycle ───────────────────────────────────────────────────────────────
 
   Future<void> dispose() async {

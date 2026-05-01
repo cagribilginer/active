@@ -88,5 +88,8 @@ class VoiceRepositoryImpl implements VoiceRepository {
   Future<void> setSpeechRate(double rate) async {}
 
   @override
+  Future<double?> getCurrentAmplitude() => _stt.getAmplitude();
+
+  @override
   Future<void> dispose() => _stt.dispose();
 }

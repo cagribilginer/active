@@ -18,27 +18,41 @@ final voiceRepositoryProvider = Provider<VoiceRepository>(
 // StateNotifier
 // ---------------------------------------------------------------------------
 
-/// Manages the full hold-to-talk lifecycle.
+/// Manages voice interaction state for both hold-to-talk and tap-to-talk.
 ///
-/// ## Web (Chrome) — HTTP batch path
-///
-///   VoiceStateIdle
-///     ──[tap down]──> VoiceStateListening  (mic recording via MediaRecorder)
-///     ──[tap up]────> VoiceStateProcessing (bytes POSTed to Deepgram REST)
-///     ──[response]──> VoiceStateTranscribed
-///     ──[error]─────> VoiceStateError
-///
-/// ## Native — WebSocket streaming path
+/// ## Hold-to-talk (existing — used in the chat input bar)
 ///
 ///   VoiceStateIdle
-///     ──[tap down]──> VoiceStateListening  (interim results streamed)
-///     ──[tap up]────> VoiceStateTranscribed
-///     ──[error]─────> VoiceStateError
+///     ──[onTapDown]──> VoiceStateListening
+///     ──[onTapUp]────> VoiceStateProcessing → VoiceStateTranscribed
+///
+/// ## Tap-to-talk with auto-stop (used by the Speak nav-bar button)
+///
+///   VoiceStateIdle
+///     ──[tap]───────> VoiceStateListening
+///     ──[silence 2.0 s OR second tap]──> VoiceStateProcessing → VoiceStateTranscribed
+///
+/// ### Silence detection (native only)
+/// Amplitude is polled every [_kPollInterval] via [VoiceRepository.getCurrentAmplitude].
+/// When [_kSilentSamplesNeeded] consecutive samples fall below [_kSilenceDbfs],
+/// recording stops automatically.  On web, a [_kWebMaxDuration] hard-stop timer
+/// is used instead because the browser MediaRecorder does not expose amplitude.
 class VoiceControllerNotifier extends StateNotifier<VoiceState> {
   VoiceControllerNotifier(this._repository) : super(const VoiceStateIdle());
 
   final VoiceRepository _repository;
   StreamSubscription<TranscriptEntity>? _transcriptSub;
+
+  // ── Tap-to-talk silence detection constants ──────────────────────────────
+  static const double _kSilenceDbfs       = -40.0;
+  static const Duration _kPollInterval    = Duration(milliseconds: 250);
+  static const int _kSilentSamplesNeeded  = 8;    //  8 × 250 ms = 2.0 s
+  static const Duration _kStartDelay      = Duration(milliseconds: 400);
+  static const Duration _kWebMaxDuration  = Duration(seconds: 15);
+
+  Timer? _amplitudePoller;
+  Timer? _webStopTimer;
+  int _silentCount = 0;
 
   // -------------------------------------------------------------------------
   // Public API
@@ -106,7 +120,88 @@ class VoiceControllerNotifier extends StateNotifier<VoiceState> {
     }
   }
 
+  // ── Tap-to-talk public API ──────────────────────────────────────────────
+
+  /// Single-tap to start; tapping again (or silence) stops automatically.
+  ///
+  /// On native: amplitude is polled every [_kPollInterval] — after
+  /// [_kSilentSamplesNeeded] consecutive silent samples the mic is stopped.
+  /// On web: a [_kWebMaxDuration] hard-stop timer fires automatically.
+  Future<void> startTapToTalk() async {
+    // Second tap → cancel active recording.
+    if (state is VoiceStateListening) {
+      await stopTapToTalk();
+      return;
+    }
+
+    state = const VoiceStateListening(interimText: '', finalText: '');
+
+    if (kIsWeb) {
+      try {
+        await _repository.startRecording();
+        _webStopTimer = Timer(_kWebMaxDuration, stopTapToTalk);
+      } catch (e) {
+        state = VoiceStateError(message: _friendly(e));
+      }
+    } else {
+      try {
+        await _repository.startRealTimeTranscription();
+        await _transcriptSub?.cancel();
+        _transcriptSub = _repository
+            .streamRealTimeTranscription()
+            .listen(_onTranscript, onError: _onError);
+        // Brief delay so the mic initialises before we start reading amplitude.
+        await Future<void>.delayed(_kStartDelay);
+        _startAmplitudePolling();
+      } catch (e) {
+        state = VoiceStateError(message: _friendly(e));
+      }
+    }
+  }
+
+  /// Stops a tap-to-talk session, cancels timers, and hands off to the
+  /// existing [stopHoldToTalk] finalization (POST → transcript → state).
+  Future<void> stopTapToTalk() async {
+    _amplitudePoller?.cancel();
+    _amplitudePoller = null;
+    _webStopTimer?.cancel();
+    _webStopTimer = null;
+    await stopHoldToTalk();
+  }
+
+  // ── Silence detection ────────────────────────────────────────────────────
+
+  void _startAmplitudePolling() {
+    _silentCount = 0;
+    _amplitudePoller?.cancel();
+    _amplitudePoller = Timer.periodic(_kPollInterval, (_) async {
+      if (state is! VoiceStateListening) {
+        _amplitudePoller?.cancel();
+        return;
+      }
+      final dBfs = await _repository.getCurrentAmplitude();
+      if (dBfs == null) return; // web or mic not active
+
+      if (dBfs < _kSilenceDbfs) {
+        _silentCount++;
+        if (_silentCount >= _kSilentSamplesNeeded) {
+          _amplitudePoller?.cancel();
+          _amplitudePoller = null;
+          await stopTapToTalk();
+        }
+      } else {
+        _silentCount = 0; // speech detected — reset counter
+      }
+    });
+  }
+
+  // ── Reset ────────────────────────────────────────────────────────────────
+
   void reset() {
+    _amplitudePoller?.cancel();
+    _amplitudePoller = null;
+    _webStopTimer?.cancel();
+    _webStopTimer = null;
     _transcriptSub?.cancel();
     _transcriptSub = null;
     state = const VoiceStateIdle();
@@ -143,6 +238,8 @@ class VoiceControllerNotifier extends StateNotifier<VoiceState> {
 
   @override
   void dispose() {
+    _amplitudePoller?.cancel();
+    _webStopTimer?.cancel();
     _transcriptSub?.cancel();
     super.dispose();
   }

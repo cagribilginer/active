@@ -1,16 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shimmer/shimmer.dart';
 
-import 'package:active/core/theme/app_colors.dart';
+import 'package:active/core/theme/neo_theme.dart';
+import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 
-/// Scrollable chat bubble list. Renders newest message at the bottom.
-/// Consumed by both the full-screen chat plane (map-off) and the
-/// draggable peek sheet (map-on).
+/// Scrollable chat bubble list — newest message at the bottom.
+///
+/// Pass [chatMode] = true for the full-screen chat page (light backgrounds,
+/// neo-brutalist card bubbles).  Leave it false for the dark AR overlay mode.
 class ChatMessageList extends ConsumerStatefulWidget {
-  const ChatMessageList({super.key});
+  const ChatMessageList({super.key, this.chatMode = false});
+
+  /// When true, renders bubbles in the light neo-brutalist style.
+  final bool chatMode;
 
   @override
   ConsumerState<ChatMessageList> createState() => _ChatMessageListState();
@@ -28,7 +34,6 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollCtrl.hasClients) return;
-      // reverse: true list — offset 0 is the bottom.
       _scrollCtrl.animateTo(
         0,
         duration: const Duration(milliseconds: 250),
@@ -50,12 +55,12 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
     return ListView.builder(
       controller: _scrollCtrl,
       reverse: true,
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, // The keyboard closes when you drag it down.
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       itemCount: messages.length,
       itemBuilder: (context, index) {
         final message = messages[messages.length - 1 - index];
-        return _MessageTile(message: message);
+        return _MessageTile(message: message, chatMode: widget.chatMode);
       },
     );
   }
@@ -64,15 +69,15 @@ class _ChatMessageListState extends ConsumerState<ChatMessageList> {
 // ── Message tile ──────────────────────────────────────────────────────────────
 
 class _MessageTile extends StatelessWidget {
-  const _MessageTile({required this.message});
+  const _MessageTile({required this.message, required this.chatMode});
 
   final ChatMessage message;
+  final bool chatMode;
 
   @override
   Widget build(BuildContext context) {
     final isUser = message.role == ChatRole.user;
-    final isThinking =
-        !isUser && message.isStreaming && message.text.isEmpty;
+    final isThinking = !isUser && message.isStreaming && message.text.isEmpty;
     final width = MediaQuery.of(context).size.width;
 
     final timeStr =
@@ -80,29 +85,42 @@ class _MessageTile extends StatelessWidget {
         '${message.timestamp.minute.toString().padLeft(2, '0')}';
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         crossAxisAlignment:
             isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
+          if (!isUser)
+            // A.C.T.I.V.E avatar + name row
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: _AiHeader(chatMode: chatMode),
+            ),
+
           if (isThinking)
-            const _ThinkingBubble()
+            _ThinkingBubble(chatMode: chatMode)
           else if (isUser)
             ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width * 0.75),
-              child: _UserBubble(text: message.text),
+              constraints: BoxConstraints(maxWidth: width * 0.72),
+              child: _UserBubble(text: message.text, chatMode: chatMode),
             )
           else
             ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width * 0.85),
-              child: _AiBubble(message: message),
+              constraints: BoxConstraints(maxWidth: width * 0.86),
+              child: _AiBubble(message: message, chatMode: chatMode),
             ),
+
           const SizedBox(height: 3),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Text(
               timeStr,
-              style: const TextStyle(color: Colors.white54, fontSize: 11),
+              style: TextStyle(
+                color: chatMode
+                    ? NeoColors.textHint
+                    : Colors.white54,
+                fontSize: 11,
+              ),
             ),
           ),
         ],
@@ -111,19 +129,96 @@ class _MessageTile extends StatelessWidget {
   }
 }
 
-// ── User bubble ───────────────────────────────────────────────────────────────
+// ── A.C.T.I.V.E header row (avatar + name) ────────────────────────────────────
 
-class _UserBubble extends StatelessWidget {
-  const _UserBubble({required this.text});
-
-  final String text;
+class _AiHeader extends StatelessWidget {
+  const _AiHeader({required this.chatMode});
+  final bool chatMode;
 
   @override
   Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Robot avatar — neo-brutalist square
+        Container(
+          width: 32,
+          height: 32,
+          decoration: chatMode
+              ? BoxDecoration(
+                  color: NeoColors.limeYellow,
+                  borderRadius: BorderRadius.circular(8),
+                  border:
+                      Border.all(color: NeoColors.black, width: 1.5),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: NeoColors.black,
+                      offset: Offset(2, 2),
+                      blurRadius: 0,
+                    )
+                  ],
+                )
+              : BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+          child: const Icon(
+            Icons.smart_toy_outlined,
+            size: 18,
+            color: NeoColors.black,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'A.C.T.I.V.E ✦',
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: chatMode ? NeoColors.textSecondary : Colors.white70,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── User bubble ───────────────────────────────────────────────────────────────
+
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({required this.text, required this.chatMode});
+
+  final String text;
+  final bool chatMode;
+
+  @override
+  Widget build(BuildContext context) {
+    if (chatMode) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: const BoxDecoration(
+          color: NeoColors.black,
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(16),
+            topRight: Radius.circular(16),
+            bottomLeft: Radius.circular(16),
+            bottomRight: Radius.circular(4),
+          ),
+        ),
+        child: Text(
+          text,
+          style: GoogleFonts.inter(
+            fontSize: 15,
+            color: Colors.white,
+            height: 1.45,
+          ),
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: const BoxDecoration(
-        color: AppColors.primary,
+        color: Color(0xFF007AFF),
         borderRadius: BorderRadius.only(
           topLeft: Radius.circular(18),
           topRight: Radius.circular(18),
@@ -142,12 +237,69 @@ class _UserBubble extends StatelessWidget {
 // ── AI bubble ─────────────────────────────────────────────────────────────────
 
 class _AiBubble extends StatelessWidget {
-  const _AiBubble({required this.message});
+  const _AiBubble({required this.message, required this.chatMode});
 
   final ChatMessage message;
+  final bool chatMode;
 
   @override
   Widget build(BuildContext context) {
+    if (chatMode) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(4),
+            topRight: Radius.circular(16),
+            bottomLeft: Radius.circular(16),
+            bottomRight: Radius.circular(16),
+          ),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(4, 4),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Message text
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Flexible(
+                  child: Text(
+                    message.text,
+                    style: GoogleFonts.inter(
+                      fontSize: 15,
+                      color: NeoColors.textPrimary,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                if (message.isStreaming) ...[
+                  const SizedBox(width: 2),
+                  const _BlinkingCursor(dark: true),
+                ],
+              ],
+            ),
+
+            // Embedded place result cards
+            if (message.mapPins.isNotEmpty)
+              ...message.mapPins
+                  .take(3)
+                  .map((pin) => _InlinePlaceCard(pin: pin)),
+          ],
+        ),
+      );
+    }
+
+    // Dark (AR overlay) mode
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
@@ -176,8 +328,82 @@ class _AiBubble extends StatelessWidget {
           ),
           if (message.isStreaming) ...[
             const SizedBox(width: 2),
-            const _BlinkingCursor(),
+            const _BlinkingCursor(dark: false),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+// ── Inline place result card inside AI bubble ─────────────────────────────────
+
+class _InlinePlaceCard extends StatelessWidget {
+  const _InlinePlaceCard({required this.pin});
+  final MapPinEntity pin;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      decoration: BoxDecoration(
+        color: NeoColors.limeYellow,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: NeoColors.black, width: 1.5),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(3, 3),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Name row
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              children: [
+                const Icon(Icons.place_rounded,
+                    size: 15, color: NeoColors.black),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    pin.label,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: NeoColors.black,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Footer
+          Container(
+            decoration: const BoxDecoration(
+              color: NeoColors.black,
+              borderRadius: BorderRadius.only(
+                bottomLeft: Radius.circular(8),
+                bottomRight: Radius.circular(8),
+              ),
+            ),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Text(
+              pin.placeId,
+              style: GoogleFonts.inter(
+                fontSize: 11,
+                color: Colors.white70,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
@@ -187,10 +413,35 @@ class _AiBubble extends StatelessWidget {
 // ── Thinking shimmer bubble ───────────────────────────────────────────────────
 
 class _ThinkingBubble extends StatelessWidget {
-  const _ThinkingBubble();
+  const _ThinkingBubble({required this.chatMode});
+  final bool chatMode;
 
   @override
   Widget build(BuildContext context) {
+    if (chatMode) {
+      return Shimmer.fromColors(
+        baseColor: const Color(0xFFE8E4DA),
+        highlightColor: NeoColors.white,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          width: 140,
+          decoration: BoxDecoration(
+            color: NeoColors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: NeoColors.black, width: 2),
+          ),
+          child: Text(
+            'Thinking…',
+            style: GoogleFonts.inter(
+              fontSize: 14,
+              fontStyle: FontStyle.italic,
+              color: NeoColors.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+
     return Shimmer.fromColors(
       baseColor: Colors.white.withValues(alpha: 0.08),
       highlightColor: Colors.white.withValues(alpha: 0.22),
@@ -223,7 +474,8 @@ class _ThinkingBubble extends StatelessWidget {
 // ── Blinking cursor ───────────────────────────────────────────────────────────
 
 class _BlinkingCursor extends StatefulWidget {
-  const _BlinkingCursor();
+  const _BlinkingCursor({required this.dark});
+  final bool dark;
 
   @override
   State<_BlinkingCursor> createState() => _BlinkingCursorState();
@@ -254,9 +506,13 @@ class _BlinkingCursorState extends State<_BlinkingCursor>
       animation: _controller,
       builder: (_, __) => Opacity(
         opacity: _controller.value >= 0.5 ? 1.0 : 0.0,
-        child: const Text(
+        child: Text(
           '▍',
-          style: TextStyle(color: Colors.white70, fontSize: 15, height: 1.4),
+          style: TextStyle(
+            color: widget.dark ? NeoColors.textSecondary : Colors.white70,
+            fontSize: 15,
+            height: 1.4,
+          ),
         ),
       ),
     );
