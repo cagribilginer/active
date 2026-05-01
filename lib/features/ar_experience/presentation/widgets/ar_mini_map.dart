@@ -70,6 +70,10 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   LatLng? _lastRecentredAt;
   bool _tileErrorReported = false;
 
+  // Cached simplified polyline — recomputed only when the active route changes.
+  Object? _lastRouteKey;
+  List<LatLng> _simplifiedRoute = const [];
+
   // Smoothed heading state (degrees, 0–360 clockwise from north).
   double? _smoothedHeadingDeg;
 
@@ -154,6 +158,45 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       '[ArMiniMap] tile load failed at z=${tile.coordinates.z} '
       'x=${tile.coordinates.x} y=${tile.coordinates.y}: $error',
     );
+  }
+
+  /// Ramer-Douglas-Peucker polyline simplification.
+  /// [epsilon] is in degrees (≈0.00002° ≈ 2 m at city scale).
+  static List<LatLng> _rdpSimplify(List<LatLng> points, double epsilon) {
+    if (points.length < 3) return points;
+    var maxDist = 0.0;
+    var maxIdx = 0;
+    final start = points.first;
+    final end = points.last;
+    final dx = end.longitude - start.longitude;
+    final dy = end.latitude - start.latitude;
+    final len2 = dx * dx + dy * dy;
+    for (var i = 1; i < points.length - 1; i++) {
+      final double dist;
+      if (len2 == 0.0) {
+        final ex = points[i].longitude - start.longitude;
+        final ey = points[i].latitude - start.latitude;
+        dist = math.sqrt(ex * ex + ey * ey);
+      } else {
+        final t = ((points[i].longitude - start.longitude) * dx +
+                (points[i].latitude - start.latitude) * dy) /
+            len2;
+        final tc = t.clamp(0.0, 1.0);
+        final px = start.longitude + tc * dx - points[i].longitude;
+        final py = start.latitude + tc * dy - points[i].latitude;
+        dist = math.sqrt(px * px + py * py);
+      }
+      if (dist > maxDist) {
+        maxDist = dist;
+        maxIdx = i;
+      }
+    }
+    if (maxDist > epsilon) {
+      final left = _rdpSimplify(points.sublist(0, maxIdx + 1), epsilon);
+      final right = _rdpSimplify(points.sublist(maxIdx), epsilon);
+      return [...left.sublist(0, left.length - 1), ...right];
+    }
+    return [start, end];
   }
 
   /// Splits [points] at the closest point on the polyline to [target], using
@@ -328,9 +371,21 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
 
     if (hasFix) _maybeRecenter(center);
 
-    final routePoints = route?.polylinePoints
-        .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
-        .toList(growable: false);
+    // Simplify the polyline once per route change; reuse on every location tick.
+    // ~2 m epsilon keeps the path visually accurate on the mini-map zoom level.
+    final routeKey = route?.encodedPolyline;
+    if (routeKey != _lastRouteKey) {
+      _lastRouteKey = routeKey;
+      if (route != null) {
+        final raw = route.polylinePoints
+            .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
+            .toList(growable: false);
+        _simplifiedRoute = _rdpSimplify(raw, 0.00002);
+      } else {
+        _simplifiedRoute = const [];
+      }
+    }
+    final routePoints = _simplifiedRoute.isEmpty ? null : _simplifiedRoute;
 
     List<LatLng>? travelledPoints;
     List<LatLng>? remainingPoints;

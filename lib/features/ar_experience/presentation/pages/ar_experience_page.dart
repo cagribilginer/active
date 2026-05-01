@@ -476,9 +476,11 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               bottom: 220,
               left: 0,
               right: 0,
-              child: ArPoiCompassOverlay(
-                pois: compassPois,
-                arSessionService: _arSessionService,
+              child: RepaintBoundary(
+                child: ArPoiCompassOverlay(
+                  pois: compassPois,
+                  arSessionService: _arSessionService,
+                ),
               ),
             ),
 

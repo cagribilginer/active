@@ -678,7 +678,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
                 bottom: keyboardInset + 160,
                 child: const SafeArea(
                   top: false,
-                  child: Center(child: ArMiniMap()),
+                  child: Center(
+                    child: RepaintBoundary(child: ArMiniMap()),
+                  ),
                 ),
               ),
 

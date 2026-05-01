@@ -180,6 +180,13 @@ class ArSessionService {
   double? _lastDiscoveredEmitLat;
   double? _lastDiscoveredEmitLng;
 
+  // Location-stream debounce state. We only push a new ArLocationUpdate to
+  // _locationController when either ≥1 m of movement OR ≥500 ms have elapsed,
+  // preventing 30 Hz rebuilds of ArPoiCompassOverlay / ArMiniMap while still.
+  double? _lastEmitLat;
+  double? _lastEmitLng;
+  DateTime _lastLocationEmitTime = DateTime.fromMillisecondsSinceEpoch(0);
+
   // Prevents concurrent executions of applyCategoryFilter. When a toggle fires
   // while a prior apply is in flight, the new _activeCategories is already
   // committed (line 1 of applyCategoryFilter) so the in-flight pass will use
@@ -328,6 +335,9 @@ class ArSessionService {
     _lastPlacementLng = null;
     _lastDiscoveredEmitLat = null;
     _lastDiscoveredEmitLng = null;
+    _lastEmitLat = null;
+    _lastEmitLng = null;
+    _lastLocationEmitTime = DateTime.fromMillisecondsSinceEpoch(0);
     _refreshingProximity = false;
     _lastRerouteCheckLat = null;
     _lastRerouteCheckLng = null;
@@ -437,7 +447,9 @@ class ArSessionService {
         _checkVpsAvailability();
       }
 
-      // Broadcast for ArPoiCompassOverlay.
+      // Broadcast for ArPoiCompassOverlay / ArMiniMap — debounced so UI
+      // doesn't rebuild at 30 Hz when the user is standing still.
+      // Emit when: first reading, OR ≥1 m moved, OR ≥500 ms since last emit.
       final update = ArLocationUpdate(
         latitude: _deviceLat,
         longitude: _deviceLng,
@@ -448,7 +460,19 @@ class ArSessionService {
         earthState: _earthState,
       );
       _latestLocation = update;
-      if (!_locationController.isClosed) _locationController.add(update);
+      final now = DateTime.now();
+      final elapsed = now.difference(_lastLocationEmitTime).inMilliseconds;
+      final movedEnough = _lastEmitLat == null ||
+          haversineDistance(
+                _lastEmitLat!, _lastEmitLng!,
+                _deviceLat ?? _lastEmitLat!, _deviceLng ?? _lastEmitLng!) >=
+              1.0;
+      if (movedEnough || elapsed >= 500) {
+        _lastEmitLat = _deviceLat;
+        _lastEmitLng = _deviceLng;
+        _lastLocationEmitTime = now;
+        if (!_locationController.isClosed) _locationController.add(update);
+      }
 
       // Update confidence and notify observers.
       final newConf = GeospatialConfidenceX.fromAccuracy(hAcc);

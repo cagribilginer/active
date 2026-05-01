@@ -90,6 +90,11 @@ class ARPlatformView: NSObject,
   private var depthMaterialProperty: SCNMaterialProperty?
   private var currentDisplayTransform: SCNMatrix4 = SCNMatrix4Identity
 
+  // Throttle depth-texture updates to 20 Hz (every 50 ms) to reduce GPU/CPU
+  // pressure; AR runs at 60 Hz so we skip ~2 out of every 3 depth pumps.
+  private static let kDepthUpdateInterval: TimeInterval = 1.0 / 20.0
+  private var lastDepthUpdateTime: TimeInterval = 0
+
   /// Bias (metres) applied before comparing billboard depth vs LiDAR depth.
   /// Wide enough to absorb GPS/VPS horizontal placement error in dense urban
   /// areas so a beacon placed slightly behind its true wall isn't immediately
@@ -618,11 +623,14 @@ class ARPlatformView: NSObject,
 
     // Pre-spawn the POI sphere so we have something to update each frame
     // once the terrain resolution completes.  Hidden until first tracking pose.
+    let poiLocation = CLLocation(latitude: lat, longitude: lng)
+    let distanceMeters = latestLocation?.distance(from: poiLocation) ?? 0
     let node = makePoiSphereNode(
       name: displayName,
       tint: tintColor,
       iconCodePoint: iconCodePoint,
-      iconFontFamily: iconFontFamily
+      iconFontFamily: iconFontFamily,
+      distanceMeters: distanceMeters
     )
     node.name     = placeId
     node.isHidden = true
@@ -914,17 +922,31 @@ class ARPlatformView: NSObject,
   ///
   /// Buildings and walls occlude the sphere naturally via `readsFromDepthBuffer = true`
   /// plus the LiDAR fragment shader on LiDAR-capable devices.
+  // Cache rendered glyph bitmaps keyed by "codePoint:family:size" to avoid
+  // re-running UIGraphicsBeginImageContextWithOptions on every beacon placement.
+  private static let glyphImageCache: NSCache<NSString, UIImage> = {
+    let c = NSCache<NSString, UIImage>()
+    c.countLimit = 64
+    return c
+  }()
+
   private func makePoiSphereNode(
     name: String?,
     tint: UIColor,
     iconCodePoint: Int?,
-    iconFontFamily: String?
+    iconFontFamily: String?,
+    distanceMeters: Double = 0
   ) -> SCNNode {
     let container = SCNNode()
 
+    // ── LOD: use fewer segments for distant POIs to reduce GPU vertex load ───
+    // Close  (≤10 m): 24 segments — smooth enough to look like a sphere up close.
+    // Far    (>10 m): 10 segments — barely visible at distance; saves ~60% verts.
+    let segmentCount = distanceMeters <= 10.0 ? 24 : 10
+
     // ── Semi-transparent crystal-ball shell ──────────────────────────────────
     let sphere = SCNSphere(radius: Self.kPoiSphereRadiusMeters)
-    sphere.segmentCount = 36
+    sphere.segmentCount = segmentCount
     let sphereMat = SCNMaterial()
     sphereMat.diffuse.contents = tint.withAlphaComponent(Self.kPoiSphereAlpha)
     sphereMat.specular.contents = UIColor.white
@@ -1089,6 +1111,15 @@ class ARPlatformView: NSObject,
   /// Font-lookup uses [resolvedMaterialFont] which tries three strategies before
   /// falling back to a visible white dot so the icon layer is never invisible.
   private func makeGlyphImage(codePoint: Int, fontFamily: String, color: UIColor) -> UIImage {
+    // Build a stable cache key; colour is encoded as RRGGBBAA hex so white
+    // icons share cache entries regardless of how UIColor describes them.
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    color.getRed(&r, green: &g, blue: &b, alpha: &a)
+    let colorHex = String(format: "%02X%02X%02X%02X",
+                          Int(r * 255), Int(g * 255), Int(b * 255), Int(a * 255))
+    let cacheKey = "\(codePoint):\(fontFamily):\(colorHex)" as NSString
+    if let cached = Self.glyphImageCache.object(forKey: cacheKey) { return cached }
+
     let size: CGFloat = 128
     UIGraphicsBeginImageContextWithOptions(CGSize(width: size, height: size), false, 2)
     defer { UIGraphicsEndImageContext() }
@@ -1111,8 +1142,6 @@ class ARPlatformView: NSObject,
       )
       (glyph as NSString).draw(at: origin, withAttributes: attrs)
     } else {
-      // Font not available or invalid codepoint — draw a solid dot so the
-      // icon plane is still visually present rather than an invisible blank.
       print("[ARPlatformView] ⚠️ Font '\(fontFamily)' not found — "
             + "rendering fallback dot for codepoint 0x\(String(codePoint, radix: 16))")
       let inset: CGFloat = 28
@@ -1123,7 +1152,9 @@ class ARPlatformView: NSObject,
       ))
     }
 
-    return UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
+    let image = UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
+    Self.glyphImageCache.setObject(image, forKey: cacheKey)
+    return image
   }
 
   // MARK: - LiDAR depth-occlusion shader + pipeline
@@ -1191,6 +1222,12 @@ class ARPlatformView: NSObject,
       propagateOcclusionUniforms()  // ensure u_occlusionEnabled=0 is flushed
       return
     }
+
+    // Throttle expensive depth-texture uploads to 20 Hz.
+    let now = frame.timestamp
+    guard now - lastDepthUpdateTime >= Self.kDepthUpdateInterval else { return }
+    lastDepthUpdateTime = now
+
     guard let cache = depthTextureCache,
           let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
