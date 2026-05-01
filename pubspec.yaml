@@ -95,4 +95,3 @@ flutter:
 
   assets:
     - .env
-    - assets/keys/gcp_credentials.json
