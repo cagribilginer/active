@@ -52,7 +52,8 @@ const double kReanchorImprovementThreshold = 5.0;
 /// rendered as an AR sphere. POIs beyond this cutoff are skipped during
 /// placement and removed during proximity refresh, so the scene only shows
 /// beacons that feel connected to the user's immediate surroundings.
-const double kMaxBeaconRenderMeters = 40.0;
+/// Nodes beyond this threshold are also evicted to free native scene memory.
+const double kMaxBeaconRenderMeters = 50.0;
 
 /// Upper bound on simultaneously live AR anchors.
 ///

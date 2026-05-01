@@ -56,6 +56,14 @@ const Duration _kDebounce = Duration(seconds: 1);
 ///   child: CameraPreview(_cameraController!),
 /// )
 /// ```
+// Consecutive dropped frames before thermal throttle activates.
+// At 30 FPS a 500 ms stall = ~15 missed frames.
+const int _kThermalDropFrameThreshold = 12;
+// FPS target in normal mode (vsync-limited by Flutter engine, just a label).
+const int kArNormalFps = 60;
+// FPS target communicated to native side when thermal throttle is active.
+const int kArThrottledFps = 30;
+
 class ArPowerSaverWrapper extends StatefulWidget {
   /// The AR view to conditionally render.
   final Widget child;
@@ -72,12 +80,18 @@ class ArPowerSaverWrapper extends StatefulWidget {
   /// Ideal place to call [CameraController.resumePreview()].
   final VoidCallback? onPowerSaveEnd;
 
+  /// Called when frame-drop detection toggles thermal throttle state.
+  /// [isThrottled] = true → drop to [kArThrottledFps] and simplify rendering.
+  /// [isThrottled] = false → restore normal rendering.
+  final void Function(bool isThrottled)? onThermalThrottle;
+
   const ArPowerSaverWrapper({
     super.key,
     required this.child,
     this.enabled = true,
     this.onPowerSaveStart,
     this.onPowerSaveEnd,
+    this.onThermalThrottle,
   });
 
   @override
@@ -85,7 +99,7 @@ class ArPowerSaverWrapper extends StatefulWidget {
 }
 
 class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   // ── Sensor ────────────────────────────────────────────────────────────────
   StreamSubscription<AccelerometerEvent>? _accelSub;
 
@@ -98,6 +112,13 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
   // ── State ─────────────────────────────────────────────────────────────────
   bool _isPowerSaving = false;
 
+  // ── Thermal throttling ────────────────────────────────────────────────────
+  bool _isThermalThrottled = false;
+  // Frame-drop counter: incremented when a vsync callback is delayed >40 ms
+  // (i.e. the device skipped a frame at 30 FPS pace). Reset on a good frame.
+  int _droppedFrameRun = 0;
+  Duration? _lastFrameTimestamp;
+
   // ── Overlay animation ─────────────────────────────────────────────────────
   late final AnimationController _fade;
 
@@ -106,11 +127,13 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fade = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 350),
     );
     if (widget.enabled) _startListening();
+    WidgetsBinding.instance.addPersistentFrameCallback(_onFrameTick);
   }
 
   @override
@@ -126,7 +149,19 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // iOS/Android signal thermal pressure via the hidden/paused state before
+    // triggering an OS-level kill. Activate throttle preemptively.
+    if (state == AppLifecycleState.hidden && widget.enabled) {
+      _setThermalThrottle(true);
+    } else if (state == AppLifecycleState.resumed) {
+      _setThermalThrottle(false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _stopListening();
     _fade.dispose();
     super.dispose();
@@ -144,6 +179,43 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
   void _stopListening() {
     _accelSub?.cancel();
     _accelSub = null;
+  }
+
+  // ── Frame-drop / thermal detection ────────────────────────────────────────
+
+  void _onFrameTick(Duration timestamp) {
+    if (!widget.enabled || _isPowerSaving) {
+      _lastFrameTimestamp = null;
+      _droppedFrameRun = 0;
+      return;
+    }
+    final last = _lastFrameTimestamp;
+    _lastFrameTimestamp = timestamp;
+    if (last == null) return;
+
+    final gap = timestamp - last;
+    // A gap > 40 ms at 60 Hz (normal: ~16 ms) means a frame was dropped.
+    // At 30 Hz a gap > 66 ms indicates a double-drop under thermal pressure.
+    if (gap.inMilliseconds > 40) {
+      _droppedFrameRun++;
+      if (_droppedFrameRun >= _kThermalDropFrameThreshold &&
+          !_isThermalThrottled) {
+        _setThermalThrottle(true);
+      }
+    } else {
+      _droppedFrameRun = 0;
+      if (_isThermalThrottled) _setThermalThrottle(false);
+    }
+  }
+
+  void _setThermalThrottle(bool throttled) {
+    if (_isThermalThrottled == throttled) return;
+    _isThermalThrottled = throttled;
+    debugPrint(
+      '[ArPowerSaverWrapper] thermal throttle → '
+      '${throttled ? '$kArThrottledFps FPS (throttled)' : '$kArNormalFps FPS (normal)'}',
+    );
+    widget.onThermalThrottle?.call(throttled);
   }
 
   // ── Orientation helpers ───────────────────────────────────────────────────

@@ -48,7 +48,8 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
       _MainCompanionScreenState();
 }
 
-class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
+    with WidgetsBindingObserver {
   // Static key: persists across State dispose/recreate cycles so Flutter never
   // tears down the native ARKit view when the widget is temporarily removed and
   // re-added — this prevents the "Session Reset" loop.
@@ -88,6 +89,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     super.initState();
     _arSessionService = GetIt.instance<ArSessionService>();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
+    WidgetsBinding.instance.addObserver(this);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestCameraAndStartAr();
@@ -99,7 +101,28 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        if (_isArActive) {
+          _arSessionService.pause();
+          debugPrint('[MainCompanionScreen] App paused → AR session paused');
+        }
+      case AppLifecycleState.resumed:
+        if (!_isArActive && !_permissionDenied) {
+          debugPrint('[MainCompanionScreen] App resumed → restarting AR');
+          _resumeAr();
+        }
+      default:
+        break;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
     _voiceNotifier.reset();
@@ -183,6 +206,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     } else if (_nativeViewEverCreated) {
       final freshController = ARGeospatialController();
       _pendingController = freshController;
+      if (!mounted) return;
       await _startArSession(freshController);
     }
   }
@@ -392,7 +416,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     }
 
     final aiResponse = (parsed['ai_response'] as String? ?? '').trim();
-    final voiceMode  = (parsed['voice_mode']  as String? ?? '').toLowerCase();
+    final voiceMode = (parsed['voice_mode'] as String? ?? '').toLowerCase();
 
     debugPrint('[TTS Mock] ai_response : "$aiResponse"');
     debugPrint('[TTS Mock] voice_mode  : "$voiceMode"');
@@ -403,12 +427,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     }
 
     final voice = switch (voiceMode) {
-      'friendly'      => GeminiVoice.kore,
+      'friendly' => GeminiVoice.kore,
       'authoritative' => GeminiVoice.charon,
-      'playful'       => GeminiVoice.puck,
-      'calm'          => GeminiVoice.fenrir,
-      'warm'          => GeminiVoice.aoede,
-      _               => GeminiVoice.defaultVoice,
+      'playful' => GeminiVoice.puck,
+      'calm' => GeminiVoice.fenrir,
+      'warm' => GeminiVoice.aoede,
+      _ => GeminiVoice.defaultVoice,
     };
 
     debugPrint('[TTS Mock] Mapped voice_mode "$voiceMode" → ${voice.apiName}');
@@ -442,7 +466,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     String modality, {
     required String placeholderId,
   }) async {
-    debugPrint('[AIAgent] ← dispatch start  text: "$text"  modality: $modality');
+    debugPrint(
+      '[AIAgent] ← dispatch start  text: "$text"  modality: $modality',
+    );
     try {
       await Future.wait([
         ref.read(locationNotifierProvider.notifier).fetch(),
@@ -450,7 +476,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       ]);
 
       final location = ref.read(locationNotifierProvider).valueOrNull;
-      final status   = ref.read(deviceStatusNotifierProvider).valueOrNull;
+      final status = ref.read(deviceStatusNotifierProvider).valueOrNull;
 
       if (location == null) {
         _replacePlaceholder(
@@ -474,16 +500,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           .fetchWeather(location.latitude, location.longitude);
 
       if (weather == null) {
-        debugPrint('[AIAgent] ⚠ Weather unavailable — using fallback in packet.');
+        debugPrint(
+          '[AIAgent] ⚠ Weather unavailable — using fallback in packet.',
+        );
       }
 
-      final response = await GetIt.instance<AIAgentRepository>().processInteraction(
-        text:     text,
-        modality: modality,
-        location: location,
-        status:   status,
-        weather:  weather,
-      );
+      final response = await GetIt.instance<AIAgentRepository>()
+          .processInteraction(
+            text: text,
+            modality: modality,
+            location: location,
+            status: status,
+            weather: weather,
+          );
 
       _replacePlaceholder(
         placeholderId,
@@ -507,7 +536,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       debugPrint('[AIAgent] ❌ Context packet dispatch failed: $e');
       _replacePlaceholder(
         placeholderId,
-        text: 'Sorry, the AI backend is unreachable right now. Please try again.',
+        text:
+            'Sorry, the AI backend is unreachable right now. Please try again.',
         isStreaming: false,
       );
     }
@@ -526,7 +556,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
           // modality: 'voice' — this path is only reached after STT transcription.
-          if (mounted) _handleSend(_inputController.text.trim(), modality: 'voice');
+          if (mounted)
+            _handleSend(_inputController.text.trim(), modality: 'voice');
         });
       }
     });
@@ -638,7 +669,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             // AND the polyline has been successfully parsed (non-empty).
             // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
             // flash where activeRouteProvider is set before geometry arrives.
-            if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ?? false))
+            if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
+                false))
               Positioned(
                 left: 0,
                 right: 0,
@@ -843,7 +875,10 @@ class _NeoNavBar extends StatelessWidget {
             GestureDetector(
               onTap: onChat,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: NeoColors.limeYellow,
                   borderRadius: BorderRadius.circular(10),
@@ -859,8 +894,11 @@ class _NeoNavBar extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 18, color: NeoColors.black),
+                    const Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 18,
+                      color: NeoColors.black,
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       'Chat',

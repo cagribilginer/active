@@ -96,7 +96,10 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     _scanHintHideTimer?.cancel();
     _anchorBannerTimer?.cancel();
     _locationVerifiedTimer?.cancel();
-    _arSessionService.dispose();
+    // ArSessionService is a GetIt singleton — pause the session on route pop
+    // rather than fully disposing it, so MainCompanionScreen can resume AR
+    // without re-initialising the service.
+    unawaited(_arSessionService.pause());
     super.dispose();
   }
 
@@ -370,6 +373,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                 _arSessionService.updateTrackingState('paused'),
             onPowerSaveEnd: () =>
                 _arSessionService.updateTrackingState('normal'),
+            onThermalThrottle: _arSessionService.setThermalThrottle,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -558,10 +562,13 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 ref.read(geospatialProvider.notifier).reset();
                                 arNotifier.reset();
                               } else {
+                                final messenger =
+                                    ScaffoldMessenger.of(context);
                                 final status = await Permission.camera
                                     .request();
+                                if (!mounted) return;
                                 if (!status.isGranted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
+                                  messenger.showSnackBar(
                                     const SnackBar(
                                       content: Text(
                                         'Camera access is required to start AR.',
@@ -571,6 +578,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                   return;
                                 }
                                 await arNotifier.initializeArSession();
+                                if (!mounted) return;
                                 setState(() => _isArActive = true);
                               }
                             },
@@ -754,7 +762,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               border: Border.all(color: Colors.amber.withValues(alpha: 0.6)),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.4),
+                  color: Colors.black.withValues(alpha: 0.4),
                   blurRadius: 8,
                   offset: const Offset(0, 4),
                 ),

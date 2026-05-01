@@ -146,6 +146,7 @@ class ArSessionService {
   }
 
   // ── Session state ────────────────────────────────────────────────────────────
+  bool _isDisposed = false;
   bool _isInitialized = false;
   bool _beaconPlaced = false;
   bool _placingBeacon = false;
@@ -398,7 +399,7 @@ class ArSessionService {
   // ── Accuracy polling ──────────────────────────────────────────────────────────
 
   Future<void> _pollGeospatialAccuracy() async {
-    if (!_isInitialized || _controller == null) return;
+    if (_isDisposed || !_isInitialized || _controller == null) return;
     try {
       final raw = await _controller!.getGeospatialAccuracy();
       if (raw.isEmpty) return;
@@ -1236,6 +1237,46 @@ class ArSessionService {
     debugPrint('[AR] trackingState → $state');
   }
 
+  // ── Thermal throttling ────────────────────────────────────────────────────────
+
+  bool _isThermalThrottled = false;
+
+  /// Called by [ArPowerSaverWrapper.onThermalThrottle] when frame-drop
+  /// detection signals the device is under thermal pressure.
+  ///
+  /// When throttled:
+  ///   • the accuracy poll interval doubles to ~60 ms (halves channel traffic),
+  ///   • occlusion is disabled on the native side to reduce GPU load,
+  ///   • [kArThrottledFps] is communicated so callers can cap ARKit frame rate.
+  void setThermalThrottle(bool throttled) {
+    if (_isThermalThrottled == throttled) return;
+    _isThermalThrottled = throttled;
+    debugPrint('[AR] setThermalThrottle → $throttled');
+
+    if (_controller == null) return;
+    if (throttled) {
+      // Restart the poll timer at 2× interval (~15 Hz instead of ~30 Hz).
+      _accuracyPollTimer?.cancel();
+      _accuracyPollTimer = Timer.periodic(
+        kAccuracyPollInterval * 2,
+        (_) => _pollGeospatialAccuracy(),
+      );
+      // Disable depth occlusion to relieve GPU pressure.
+      _controller!.setSceneDepthOcclusion(false).ignore();
+    } else {
+      // Restore normal poll rate.
+      _accuracyPollTimer?.cancel();
+      _accuracyPollTimer = Timer.periodic(
+        kAccuracyPollInterval,
+        (_) => _pollGeospatialAccuracy(),
+      );
+      // Re-enable depth occlusion if the device supports it.
+      if (_sceneDepthSupported) {
+        _controller!.setSceneDepthOcclusion(true).ignore();
+      }
+    }
+  }
+
   // ── Debug helpers ─────────────────────────────────────────────────────────────
 
   /// Removes the placed beacon from the native scene and resets placement state,
@@ -1448,6 +1489,8 @@ class ArSessionService {
   // ── Dispose ───────────────────────────────────────────────────────────────────
 
   Future<void> dispose() async {
+    if (_isDisposed) return;
+    _isDisposed = true;
     _accuracyPollTimer?.cancel();
     _vpsStatusSub?.cancel();
     _nativeNodeTapSub?.cancel();
