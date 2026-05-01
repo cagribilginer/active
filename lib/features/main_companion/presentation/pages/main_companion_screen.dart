@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -17,14 +16,9 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
-import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
-import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
-
 
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
-import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
-import 'package:uuid/uuid.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
@@ -80,6 +74,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   bool _showPoiCard = false;
   bool _loadingDetails = false;
   PlaceDetails? _poiDetails;
+  double _poiCardExitDirection = 1.0;
 
   @override
   void initState() {
@@ -323,7 +318,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
           // modality: 'voice' — this path is only reached after STT transcription.
-          if (mounted) _handleSend(_inputController.text.trim(), modality: 'voice');
+          if (mounted)
+            _handleSend(_inputController.text.trim(), modality: 'voice');
         });
       }
     });
@@ -430,7 +426,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             // AND the polyline has been successfully parsed (non-empty).
             // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
             // flash where activeRouteProvider is set before geometry arrives.
-            if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ?? false))
+            if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
+                false))
               Positioned(
                 left: 0,
                 right: 0,
@@ -481,7 +478,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-            // ── POI Info Card — slides down from the top when a beacon is tapped
+            // ── POI Info Card — enters from top, exits downward when hidden
             // Positioned must be a DIRECT Stack child so its ParentData is
             // valid. IgnorePointer prevents the invisible card from eating AR
             // taps while hidden (AnimatedSlide keeps the hit-test box live even
@@ -493,7 +490,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               child: IgnorePointer(
                 ignoring: !_showPoiCard,
                 child: AnimatedSlide(
-                  offset: _showPoiCard ? Offset.zero : const Offset(0, -1),
+                  offset: _showPoiCard
+                      ? Offset.zero
+                      : Offset(0, _poiCardExitDirection),
                   duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
                   child: AnimatedOpacity(
@@ -502,6 +501,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     child: ArPoiInfoCard(
                       details: _poiDetails,
                       isLoading: _loadingDetails,
+                      isVisible: _showPoiCard,
+                      onSwipeDismiss: (direction) {
+                        _poiCardExitDirection = direction;
+                      },
                       onClose: _closePoiCard,
                     ),
                   ),
@@ -522,11 +525,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 /// Small square icon button with white background, black border, and hard shadow.
 /// Used for the camera toggle and debug buttons.
 class _NeoIconButton extends StatelessWidget {
-  const _NeoIconButton({
-    required this.icon,
-    required this.onTap,
-    this.tooltip,
-  });
+  const _NeoIconButton({required this.icon, required this.onTap, this.tooltip});
 
   final IconData icon;
   final VoidCallback onTap;
@@ -633,7 +632,10 @@ class _NeoNavBar extends StatelessWidget {
             GestureDetector(
               onTap: onChat,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: NeoColors.limeYellow,
                   borderRadius: BorderRadius.circular(10),
@@ -649,8 +651,11 @@ class _NeoNavBar extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 18, color: NeoColors.black),
+                    const Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 18,
+                      color: NeoColors.black,
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       'Chat',

@@ -12,38 +12,135 @@ import 'package:flutter/material.dart';
 import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 
-class ArPoiInfoCard extends StatelessWidget {
+class ArPoiInfoCard extends StatefulWidget {
   const ArPoiInfoCard({
     super.key,
     required this.details,
     required this.isLoading,
+    required this.isVisible,
     required this.onClose,
+    this.onSwipeDismiss,
   });
 
   final PlaceDetails? details;
   final bool isLoading;
+  final bool isVisible;
   final VoidCallback onClose;
+  final ValueChanged<double>? onSwipeDismiss;
+
+  @override
+  State<ArPoiInfoCard> createState() => _ArPoiInfoCardState();
+}
+
+class _ArPoiInfoCardState extends State<ArPoiInfoCard> {
+  static const double _swipeDismissThreshold = 110;
+  static const double _swipeDismissVelocity = 900;
+
+  PlaceDetails? _lastKnownDetails;
+  double _dragOffsetY = 0;
+  bool _isDismissing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastKnownDetails = widget.details;
+  }
+
+  @override
+  void didUpdateWidget(covariant ArPoiInfoCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.details != null) {
+      _lastKnownDetails = widget.details;
+    }
+    if (!oldWidget.isVisible && widget.isVisible) {
+      _dragOffsetY = 0;
+      _isDismissing = false;
+    }
+  }
+
+  void _handleVerticalDragUpdate(DragUpdateDetails details) {
+    if (_isDismissing) return;
+    setState(() {
+      _dragOffsetY += details.delta.dy;
+    });
+  }
+
+  void _handleVerticalDragEnd(DragEndDetails details) {
+    if (_isDismissing) return;
+
+    final velocity = details.primaryVelocity ?? 0;
+    final shouldDismiss =
+        _dragOffsetY.abs() >= _swipeDismissThreshold ||
+        velocity.abs() >= _swipeDismissVelocity;
+
+    if (shouldDismiss) {
+      final direction = _dragOffsetY == 0
+          ? (velocity >= 0 ? 1.0 : -1.0)
+          : _dragOffsetY.sign;
+      _isDismissing = true;
+      _dragOffsetY = 0;
+      widget.onSwipeDismiss?.call(direction);
+      widget.onClose();
+      return;
+    }
+
+    setState(() {
+      _dragOffsetY = 0;
+    });
+  }
+
+  void _handleVerticalDragCancel() {
+    if (_isDismissing || _dragOffsetY == 0) return;
+    setState(() {
+      _dragOffsetY = 0;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final detailsForDisplay = widget.details ?? _lastKnownDetails;
+    final fadeFactor = (_dragOffsetY.abs() / _swipeDismissThreshold).clamp(
+      0,
+      1,
+    );
+
     return SafeArea(
       bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(22),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-            child: Container(
-              decoration: BoxDecoration(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragUpdate: _handleVerticalDragUpdate,
+        onVerticalDragEnd: _handleVerticalDragEnd,
+        onVerticalDragCancel: _handleVerticalDragCancel,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          transform: Matrix4.translationValues(0, _dragOffsetY, 0),
+          child: Opacity(
+            opacity: 1 - (fadeFactor * 0.22),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(22),
-                color: Colors.black.withValues(alpha: 0.58),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(22),
+                      color: Colors.black.withValues(alpha: 0.58),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(20, 14, 16, 16),
+                    child: widget.isLoading
+                        ? const _LoadingBody()
+                        : _CardBody(
+                            details: detailsForDisplay,
+                            onClose: widget.onClose,
+                          ),
+                  ),
+                ),
               ),
-              padding: const EdgeInsets.fromLTRB(20, 14, 16, 16),
-              child: isLoading
-                  ? const _LoadingBody()
-                  : _CardBody(details: details, onClose: onClose),
             ),
           ),
         ),
