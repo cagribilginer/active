@@ -23,6 +23,7 @@ import 'package:active/features/ar_experience/data/repositories/ar_repository_im
 import 'package:active/features/ar_experience/domain/repositories/ar_repository.dart';
 import 'package:active/features/places/data/services/places_service.dart';
 import 'package:get_it/get_it.dart';
+import 'package:active/features/navigation/data/services/monitor_agent_service.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart';
@@ -61,6 +62,9 @@ Future<void> setupServiceLocator() async {
 
   _setupRoutingService();
   debugPrint('✅ [DI] RoutingService registered');
+
+  _setupMonitorAgentService();
+  debugPrint('✅ [DI] MonitorAgentService registered');
 
 
   _setupHttpClient();
@@ -110,8 +114,8 @@ void _setupDio() {
     final dio = Dio(
       BaseOptions(
         baseUrl: effectiveBaseUrl,
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 30),
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 10),
         headers: {'Content-Type': 'application/json'},
       ),
     );
@@ -214,6 +218,13 @@ Future<void> _setupPoiCacheAndNearby() async {
 
   getIt.registerSingleton<NearbyPoiService>(
     NearbyPoiService(places: places, cache: cache),
+  );
+}
+
+/// Register [MonitorAgentService] — depends on the shared [Dio] instance.
+void _setupMonitorAgentService() {
+  getIt.registerLazySingleton<MonitorAgentService>(
+    () => MonitorAgentService(getIt<Dio>()),
   );
 }
 

@@ -6,7 +6,7 @@ SafetyReasoner is mocked — no real Bedrock calls are made.
 import pytest
 from unittest.mock import AsyncMock
 
-from app.models.safety import SafetyAssessment
+from app.models.safety import RouteEvaluation, SafetyAssessment
 from app.services.safety_interface import ISafetyReasoner
 from agents.monitor_agent import MonitorAgent
 
@@ -138,3 +138,78 @@ async def test_monitor_agent_handles_empty_routes(agent: MonitorAgent) -> None:
     """An empty routes list must raise an error (IndexError from sort result access)."""
     with pytest.raises((IndexError, RuntimeError)):
         await agent.evaluate_route_safety([])
+
+
+@pytest.mark.asyncio
+async def test_evaluate_route_safety_single_route(mock_safety_reasoner: AsyncMock) -> None:
+    """A single route must be returned as primary with an empty alternatives list."""
+    mock_safety_reasoner.evaluate = AsyncMock(return_value=_make_assessment(70))
+    agent = MonitorAgent(safety_reasoner=mock_safety_reasoner)
+
+    result = await agent.evaluate_route_safety([_make_route("only_route")])
+
+    assert result["primary_route"]["id"] == "only_route"
+    assert result["primary_assessment"].safety_score == 70
+    assert result["alternatives"] == []
+
+
+@pytest.mark.asyncio
+async def test_evaluate_route_safety_two_routes_one_alternative(mock_safety_reasoner: AsyncMock) -> None:
+    """Two routes must yield one alternative, not two."""
+    mock_safety_reasoner.evaluate = AsyncMock(
+        side_effect=[_make_assessment(60), _make_assessment(40)]
+    )
+    agent = MonitorAgent(safety_reasoner=mock_safety_reasoner)
+
+    routes = [_make_route("r1"), _make_route("r2")]
+    result = await agent.evaluate_route_safety(routes)
+
+    assert result["primary_assessment"].safety_score == 60
+    assert len(result["alternatives"]) == 1
+    assert result["alternatives"][0]["assessment"].safety_score == 40
+
+
+@pytest.mark.asyncio
+async def test_check_current_location_safety_boundary_score_50(mock_safety_reasoner: AsyncMock) -> None:
+    """A location with safety_score=50 (exactly at threshold) must produce alert=False."""
+    mock_safety_reasoner.evaluate = AsyncMock(return_value=_make_assessment(50))
+    agent = MonitorAgent(safety_reasoner=mock_safety_reasoner)
+
+    result = await agent.check_current_location_safety(
+        location=(41.0082, 28.9784),
+        context={"route_type": "urban", "terrain_types": []},
+    )
+
+    assert result == {"alert": False}
+
+
+@pytest.mark.asyncio
+async def test_check_current_location_safety_boundary_score_49(mock_safety_reasoner: AsyncMock) -> None:
+    """A location with safety_score=49 (just below threshold) must produce alert=True, severity=medium."""
+    mock_safety_reasoner.evaluate = AsyncMock(return_value=_make_assessment(49))
+    agent = MonitorAgent(safety_reasoner=mock_safety_reasoner)
+
+    result = await agent.check_current_location_safety(
+        location=(41.0082, 28.9784),
+        context={"route_type": "urban", "terrain_types": []},
+    )
+
+    assert result["alert"] is True
+    assert result["severity"] == "medium"
+
+
+@pytest.mark.asyncio
+async def test_check_current_location_uses_context_defaults(mock_safety_reasoner: AsyncMock) -> None:
+    """Empty context must not raise — defaults to route_type=mixed, terrain_types=[]."""
+    mock_safety_reasoner.evaluate = AsyncMock(return_value=_make_assessment(75))
+    agent = MonitorAgent(safety_reasoner=mock_safety_reasoner)
+
+    result = await agent.check_current_location_safety(
+        location=(41.0082, 28.9784),
+        context={},
+    )
+
+    assert result == {"alert": False}
+    call_arg: RouteEvaluation = mock_safety_reasoner.evaluate.call_args[0][0]
+    assert call_arg.route_type == "mixed"
+    assert call_arg.terrain_types == []

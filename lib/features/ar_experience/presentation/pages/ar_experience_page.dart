@@ -1,6 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
+
+import 'package:active/features/navigation/data/services/monitor_agent_service.dart';
+import 'package:active/features/main_companion/presentation/widgets/safety_alert_banner.dart';
+import 'package:active/models/safety_assessment.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:active/core/constants/ar_constants.dart';
 import 'package:active/core/di/service_locator.dart';
@@ -69,10 +76,16 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   bool _occlusionEnabled = true;
   bool _isVpsBlockingDialogShown = false;
 
+  // ── Safety monitoring ─────────────────────────────────────────────────
+  late final MonitorAgentService _monitorService;
+  Timer? _locationCheckTimer;
+  SafetyAlert? _activeAlert;
+
   @override
   void initState() {
     super.initState();
     _arSessionService = getIt<ArSessionService>();
+    _monitorService = getIt<MonitorAgentService>();
     _nodeTapSub = _arSessionService.nodeTaps.listen(_onBeaconTapped);
     _planeTapSub = _arSessionService.planeTaps.listen(
       _onPlaneTapWhileCalibrating,
@@ -96,8 +109,51 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     _scanHintHideTimer?.cancel();
     _anchorBannerTimer?.cancel();
     _locationVerifiedTimer?.cancel();
+    _locationCheckTimer?.cancel();
     _arSessionService.dispose();
     super.dispose();
+  }
+
+  // ── Safety monitoring ─────────────────────────────────────────────────────
+
+  void _startLocationMonitoring() {
+    _locationCheckTimer?.cancel();
+    _locationCheckTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
+      // Prefer the AR session's last known fix — it's already available and
+      // avoids a redundant GPS call while AR is active.
+      final arLoc = _arSessionService.latestLocation;
+      final LatLng position;
+      if (arLoc?.latitude != null && arLoc?.longitude != null) {
+        position = LatLng(arLoc!.latitude!, arLoc.longitude!);
+      } else {
+        try {
+          final pos = await Geolocator.getCurrentPosition(
+            timeLimit: const Duration(seconds: 8),
+          );
+          position = LatLng(pos.latitude, pos.longitude);
+        } catch (_) {
+          return; // silently skip this tick if location unavailable
+        }
+      }
+
+      final routeType = _arSessionService.activePois.values
+              .firstOrNull?.types.firstOrNull ?? 'walking';
+
+      final alert = await _monitorService.checkCurrentLocation(
+        position,
+        routeType,
+      );
+
+      if (!mounted) return;
+      if (alert.alert) {
+        setState(() => _activeAlert = alert);
+        HapticFeedback.heavyImpact();
+      }
+    });
+  }
+
+  void _dismissSafetyAlert() {
+    setState(() => _activeAlert = null);
   }
 
   // ── Beacon tap handler ────────────────────────────────────────────────────
@@ -478,6 +534,19 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
               ),
             ),
 
+          // ── Safety alert banner ───────────────────────────────────────────
+          if (_activeAlert != null)
+            Positioned(
+              bottom: 220,
+              left: 0,
+              right: 0,
+              child: SafetyAlertBanner(
+                alert: _activeAlert!,
+                onDismiss: _dismissSafetyAlert,
+                onFindAlternative: _dismissSafetyAlert,
+              ),
+            ),
+
           // ── Bottom gradient (decorative, non-interactive) ─────────────────
           Positioned(
             bottom: 0,
@@ -548,12 +617,14 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 _stopScanHintTimer();
                                 _anchorBannerTimer?.cancel();
                                 _locationVerifiedTimer?.cancel();
+                                _locationCheckTimer?.cancel();
                                 setState(() {
                                   _isArActive = false;
                                   _anchorPlacedBannerName = null;
                                   _showLocationVerified = false;
                                   _showDebugOverlay = false;
                                   _featurePointsEnabled = false;
+                                  _activeAlert = null;
                                 });
                                 ref.read(geospatialProvider.notifier).reset();
                                 arNotifier.reset();
@@ -572,6 +643,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
                                 }
                                 await arNotifier.initializeArSession();
                                 setState(() => _isArActive = true);
+                                _startLocationMonitoring();
                               }
                             },
                             icon: Icon(

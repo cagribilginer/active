@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:get_it/get_it.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
@@ -11,8 +12,11 @@ import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/text_styles.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/navigation/data/models/poi_data_model.dart';
+import 'package:active/features/navigation/data/services/monitor_agent_service.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/navigation/presentation/mixins/map_routing_mixin.dart';
+import 'package:active/features/main_companion/presentation/widgets/safety_alert_banner.dart';
+import 'package:active/models/safety_assessment.dart';
 
 /// Navigation Page - Google Map with POI markers and in-app routing.
 class NavigationPage extends ConsumerStatefulWidget {
@@ -36,6 +40,11 @@ class _NavigationPageState extends ConsumerState<NavigationPage>
   // --- User location state ---
   LatLng? _userLocation;
   bool _locationLoading = true;
+
+  // --- Safety monitoring ---
+  late final MonitorAgentService _monitorService;
+  Timer? _locationCheckTimer;
+  SafetyAlert? _activeAlert;
 
   final List<PoiModel> _mockPois = kIstanbulPois;
 
