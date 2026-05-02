@@ -32,8 +32,8 @@ _NEUTRAL_ASSESSMENT = SafetyAssessment(
 class BedrockSafetyReasoner(ISafetyReasoner):
     def __init__(
         self,
-        region: str = "us-east-1",
-        model_id: str = "anthropic.claude-3-sonnet-20240229-v1:0",
+        region: str = "eu-west-1",
+        model_id: str = "anthropic.claude-haiku-4-5-20251001-v1:0",
     ) -> None:
         self._region = region
         self._model_id = model_id
