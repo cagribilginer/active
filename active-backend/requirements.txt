@@ -8,6 +8,7 @@ supabase
 redis[hiredis]
 httpx
 python-dotenv
+pyjwt[cryptography]>=2.8
 pytest
 pytest-asyncio
 slowapi

@@ -1,0 +1,39 @@
+services:
+  backend:
+    build:
+      context: ./active-backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: ./active-backend/.env.production
+    expose:
+      - "8000"
+    depends_on:
+      - redis
+    networks: [active-net]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [active-net]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks: [active-net]
+
+volumes:
+  caddy_data:    # TLS certs persist here — do not delete this volume
+  caddy_config:
+  redis_data:
+
+networks:
+  active-net:

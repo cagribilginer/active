@@ -10,12 +10,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from app.agent.runner import AgentRunner
-from app.api.dependencies import limiter, verify_api_key
+from app.api.dependencies import limiter
 from app.api.v1.routes import router
+from app.middleware.supabase_auth import require_supabase_user
 from app.models.db_models import UserProfileRow
 from app.tools.context_rules import ContextRulesTool
 from app.tools.places import PlacesTool
@@ -216,10 +217,13 @@ def client(
         app.state.limiter = limiter
         yield
 
+    async def _bypass_auth(request: Request) -> str:
+        request.state.user_id = "test-user"
+        return "test-user"
+
     test_app = FastAPI(lifespan=mock_lifespan)
     register_exception_handlers(test_app)
-    # Bypass API key auth in all integration tests
-    test_app.dependency_overrides[verify_api_key] = lambda: None
+    test_app.dependency_overrides[require_supabase_user] = _bypass_auth
     test_app.include_router(router, prefix="/v1")
 
     with TestClient(test_app) as c:

@@ -13,11 +13,16 @@ class Settings(BaseSettings):
     BEDROCK_EMBED_DIMENSIONS: int = 512
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
+    SUPABASE_JWT_SECRET: str = ""
     REDIS_URL: str = "redis://localhost:6379/0"
     GOOGLE_PLACES_API_KEY: str = ""
     API_KEY: str = ""
     QDRANT_URL: str = "http://localhost:6333"
+    QDRANT_API_KEY: str = ""
     MEMORY_ENABLED: bool = False
+    # "dev" → permissive CORS; anything else with BACKEND_PUBLIC_DOMAIN set → strict
+    ENVIRONMENT: str = "dev"
+    BACKEND_PUBLIC_DOMAIN: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

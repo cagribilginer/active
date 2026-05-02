@@ -96,22 +96,22 @@ def test_api_key_rejected_when_key_is_configured(
     """
     Build a fresh test app WITHOUT the dependency override and with a real
     API_KEY configured to verify the 401 path.
-    """
-    from unittest.mock import AsyncMock, MagicMock
 
-    from app.api.dependencies import verify_api_key
+    Patches app.middleware.supabase_auth.get_settings (where auth now lives).
+    """
+    from unittest.mock import MagicMock
+
     from app.config import Settings
 
-    # Patch get_settings to return a settings object with a non-empty API_KEY
-    import app.api.dependencies as deps_module
-    original_get_settings = deps_module.get_settings
+    import app.middleware.supabase_auth as auth_module
+    original_get_settings = auth_module.get_settings
 
     mock_settings = MagicMock(spec=Settings)
     mock_settings.API_KEY = "real-secret-key"
-    deps_module.get_settings = lambda: mock_settings  # type: ignore[assignment]
+    mock_settings.SUPABASE_JWT_SECRET = ""  # no JWT secret → JWT path skipped
+    auth_module.get_settings = lambda: mock_settings  # type: ignore[assignment]
 
     try:
-        # Build minimal test app — NO dependency override so auth runs for real
         @asynccontextmanager
         async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             from tests.conftest import FakeBedrockClient, FakeMemoryService, FakeRedis, FakeSupabase
@@ -158,4 +158,4 @@ def test_api_key_rejected_when_key_is_configured(
             )
             assert response.status_code == 200
     finally:
-        deps_module.get_settings = original_get_settings  # type: ignore[assignment]
+        auth_module.get_settings = original_get_settings  # type: ignore[assignment]
