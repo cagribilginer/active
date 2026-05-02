@@ -77,8 +77,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   StreamSubscription<MagnetometerEvent>? _magSub;
   StreamSubscription<AccelerometerEvent>? _accelSub;
   double _ax = 0, _ay = 0, _az = 9.8; // accelerometer (m/s²)
-  double _mx = 0, _my = 0, _mz = 0;   // magnetometer (µT)
-  double? _sensorHeadingDeg;           // tilt-compensated compass result
+  double _mx = 0, _my = 0, _mz = 0; // magnetometer (µT)
+  double? _sensorHeadingDeg; // tilt-compensated compass result
 
   @override
   void initState() {
@@ -92,22 +92,24 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     unawaited(_tileCacheStore.clean());
 
     // Subscribe to raw sensors for heading fallback.
-    _accelSub = accelerometerEventStream(
-      samplingPeriod: SensorInterval.normalInterval,
-    ).listen((e) {
-      _ax = e.x;
-      _ay = e.y;
-      _az = e.z;
-      _updateSensorHeading();
-    });
-    _magSub = magnetometerEventStream(
-      samplingPeriod: SensorInterval.normalInterval,
-    ).listen((e) {
-      _mx = e.x;
-      _my = e.y;
-      _mz = e.z;
-      _updateSensorHeading();
-    });
+    _accelSub =
+        accelerometerEventStream(
+          samplingPeriod: SensorInterval.normalInterval,
+        ).listen((e) {
+          _ax = e.x;
+          _ay = e.y;
+          _az = e.z;
+          _updateSensorHeading();
+        });
+    _magSub =
+        magnetometerEventStream(
+          samplingPeriod: SensorInterval.normalInterval,
+        ).listen((e) {
+          _mx = e.x;
+          _my = e.y;
+          _mz = e.z;
+          _updateSensorHeading();
+        });
   }
 
   /// Computes a tilt-compensated compass heading from the latest accelerometer
@@ -126,7 +128,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
 
     // Tilt-compensated magnetic north components.
     final mx2 = _mx * cosRoll + _mz * sinRoll;
-    final my2 = _mx * sinRoll * sinPitch + _my * cosPitch - _mz * cosRoll * sinPitch;
+    final my2 =
+        _mx * sinRoll * sinPitch + _my * cosPitch - _mz * cosRoll * sinPitch;
 
     // atan2 gives bearing east-of-north; negate to get clockwise-from-north.
     var deg = -math.atan2(my2, mx2) * 180.0 / math.pi;
@@ -198,14 +201,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       a.longitude + (b.longitude - a.longitude) * bestT,
     );
 
-    final travelled = <LatLng>[
-      ...points.sublist(0, bestSeg + 1),
-      projection,
-    ];
-    final remaining = <LatLng>[
-      projection,
-      ...points.sublist(bestSeg + 1),
-    ];
+    final travelled = <LatLng>[...points.sublist(0, bestSeg + 1), projection];
+    final remaining = <LatLng>[projection, ...points.sublist(bestSeg + 1)];
     return _RouteSplit(travelled: travelled, remaining: remaining);
   }
 
@@ -275,9 +272,14 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       return rawDeg;
     }
     var delta = rawDeg - _smoothedHeadingDeg!;
-    while (delta > 180) { delta -= 360; }
-    while (delta < -180) { delta += 360; }
-    _smoothedHeadingDeg = (_smoothedHeadingDeg! + _rotationAlpha * delta + 360) % 360;
+    while (delta > 180) {
+      delta -= 360;
+    }
+    while (delta < -180) {
+      delta += 360;
+    }
+    _smoothedHeadingDeg =
+        (_smoothedHeadingDeg! + _rotationAlpha * delta + 360) % 360;
     return _smoothedHeadingDeg!;
   }
 
@@ -313,16 +315,17 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     final center = hasArFix
         ? LatLng(arLocation!.latitude!, arLocation.longitude!)
         : hasFallbackFix
-            ? LatLng(fallbackLocation.latitude, fallbackLocation.longitude)
-            : _fallbackCenter;
+        ? LatLng(fallbackLocation.latitude, fallbackLocation.longitude)
+        : _fallbackCenter;
     // Sensor fusion priority:
     //   1. AR VPS smoothed heading (most accurate, only when AR is active)
     //   2. Tilt-compensated magnetometer compass (works while stationary)
     //   3. Last EMA value (holds the needle during brief sensor gaps)
-    final rawHeadingDeg = arLocation?.smoothedHeading
-        ?? _sensorHeadingDeg
-        ?? _smoothedHeadingDeg
-        ?? 0.0;
+    final rawHeadingDeg =
+        arLocation?.smoothedHeading ??
+        _sensorHeadingDeg ??
+        _smoothedHeadingDeg ??
+        0.0;
     final headingDeg = _applyRotationEma(rawHeadingDeg);
     final headingRad = headingDeg * math.pi / 180.0;
 
@@ -348,7 +351,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     // counts down as the user walks, not stuck at the original API response.
     int liveDistanceMeters = route?.distanceMeters ?? 0;
     int liveDurationSeconds = route?.durationSeconds ?? 0;
-    if (route != null && remainingPoints != null && remainingPoints.length >= 2) {
+    if (route != null &&
+        remainingPoints != null &&
+        remainingPoints.length >= 2) {
       const distance = Distance();
       var remainingM = 0.0;
       for (var i = 0; i < remainingPoints.length - 1; i++) {
@@ -362,8 +367,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       // Scale duration proportionally to remaining fraction of route.
       final originalM = route.distanceMeters;
       if (originalM > 0) {
-        liveDurationSeconds =
-            (route.durationSeconds * remainingM / originalM).round();
+        liveDurationSeconds = (route.durationSeconds * remainingM / originalM)
+            .round();
       }
     }
 
@@ -393,105 +398,108 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                     blurRadius: 12,
                     offset: Offset(0, 4),
                   ),
-            ],
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Map rotates beneath the fixed upward arrow.
-              Transform.rotate(
-                angle: -headingRad,
-                child: IgnorePointer(
-                  child: FlutterMap(
-                    mapController: _mapController,
-                    options: MapOptions(
-                      initialCenter: center,
-                      initialZoom: _zoom,
-                      interactionOptions: const InteractionOptions(
-                        flags: InteractiveFlag.none,
-                      ),
-                      backgroundColor: const Color(0xFF0A1626),
-                    ),
-                    children: [
-                      TileLayer(
-                        urlTemplate: _stadiaApiKey.isEmpty
-                            ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-                            : 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={api_key}',
-                        additionalOptions: {'api_key': _stadiaApiKey},
-                        retinaMode: RetinaMode.isHighDensity(context),
-                        maxNativeZoom: 20,
-                        userAgentPackageName: 'com.active.app',
-                        tileProvider: CachedTileProvider(
-                          store: _tileCacheStore,
-                          maxStale: const Duration(days: 14),
-                          dio: _tileDio,
+                ],
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Map rotates beneath the fixed upward arrow.
+                  Transform.rotate(
+                    angle: -headingRad,
+                    child: IgnorePointer(
+                      child: FlutterMap(
+                        mapController: _mapController,
+                        options: MapOptions(
+                          initialCenter: center,
+                          initialZoom: _zoom,
+                          interactionOptions: const InteractionOptions(
+                            flags: InteractiveFlag.none,
+                          ),
+                          backgroundColor: const Color(0xFF0A1626),
                         ),
-                        minZoom: 1,
-                        maxZoom: 19,
-                        errorImage: MemoryImage(_kTransparentPng),
-                        tileBuilder: _buildTile,
-                        evictErrorTileStrategy:
-                            EvictErrorTileStrategy.notVisibleRespectMargin,
-                        errorTileCallback: _onTileError,
-                      ),
-                      if (travelledPoints != null || remainingPoints != null)
-                        PolylineLayer(
-                          polylines: [
-                            if (travelledPoints != null &&
-                                travelledPoints.length >= 2)
-                              Polyline(
-                                points: travelledPoints,
-                                strokeWidth: 4.0,
-                                color: Colors.grey.withValues(alpha: 0.5),
-                              ),
-                            if (remainingPoints != null &&
-                                remainingPoints.length >= 2)
-                              Polyline(
-                                points: remainingPoints,
-                                strokeWidth: 4.0,
-                                color: const Color(0xFF4FC3F7),
-                              ),
-                          ],
-                        ),
-                      if (remainingPoints != null &&
-                          remainingPoints.length >= 2)
-                        MarkerLayer(
-                          markers: _buildDirectionChevrons(remainingPoints),
-                        ),
-                      if (hasFix)
-                        CircleLayer(
-                          circles: [
-                            CircleMarker(
-                              point: center,
-                              radius: 5,
-                              color: Colors.white,
-                              borderColor: const Color(0xFF1E88E5),
-                              borderStrokeWidth: 1.5,
-                              useRadiusInMeter: false,
+                        children: [
+                          TileLayer(
+                            urlTemplate: _stadiaApiKey.isEmpty
+                                ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+                                : 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={api_key}',
+                            additionalOptions: {'api_key': _stadiaApiKey},
+                            retinaMode: RetinaMode.isHighDensity(context),
+                            maxNativeZoom: 20,
+                            userAgentPackageName: 'com.active.app',
+                            tileProvider: CachedTileProvider(
+                              store: _tileCacheStore,
+                              maxStale: const Duration(days: 14),
+                              dio: _tileDio,
                             ),
-                          ],
-                        ),
-                    ],
+                            minZoom: 1,
+                            maxZoom: 19,
+                            errorImage: MemoryImage(_kTransparentPng),
+                            tileBuilder: _buildTile,
+                            evictErrorTileStrategy:
+                                EvictErrorTileStrategy.notVisibleRespectMargin,
+                            errorTileCallback: _onTileError,
+                          ),
+                          if (travelledPoints != null ||
+                              remainingPoints != null)
+                            PolylineLayer(
+                              polylines: [
+                                if (travelledPoints != null &&
+                                    travelledPoints.length >= 2)
+                                  Polyline(
+                                    points: travelledPoints,
+                                    strokeWidth: 4.0,
+                                    color: Colors.grey.withValues(alpha: 0.5),
+                                  ),
+                                if (remainingPoints != null &&
+                                    remainingPoints.length >= 2)
+                                  Polyline(
+                                    points: remainingPoints,
+                                    strokeWidth: 4.0,
+                                    color: const Color(0xFF4FC3F7),
+                                  ),
+                              ],
+                            ),
+                          if (remainingPoints != null &&
+                              remainingPoints.length >= 2)
+                            MarkerLayer(
+                              markers: _buildDirectionChevrons(remainingPoints),
+                            ),
+                          if (hasFix)
+                            CircleLayer(
+                              circles: [
+                                CircleMarker(
+                                  point: center,
+                                  radius: 5,
+                                  color: Colors.white,
+                                  borderColor: const Color(0xFF1E88E5),
+                                  borderStrokeWidth: 1.5,
+                                  useRadiusInMeter: false,
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
 
-              // Radar grid (concentric rings + crosshair), does not rotate.
-              IgnorePointer(child: CustomPaint(painter: _RadarGridPainter())),
+                  // Radar grid (concentric rings + crosshair), does not rotate.
+                  IgnorePointer(
+                    child: CustomPaint(painter: _RadarGridPainter()),
+                  ),
 
-              // Fixed upward-pointing user arrow at the centre.
-              const Center(
-                child: SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: CustomPaint(painter: _UserArrowPainter()),
-                ),
+                  // Fixed upward-pointing user arrow at the centre.
+                  const Center(
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CustomPaint(painter: _UserArrowPainter()),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
-    ),
       ],
     );
   }

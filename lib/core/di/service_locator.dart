@@ -108,8 +108,9 @@ Future<void> _setupSessionService() async {
 void _setupDio() {
   getIt.registerLazySingleton<Dio>(() {
     final baseUrl = resolveBaseUrl();
-    final effectiveBaseUrl =
-        baseUrl.isNotEmpty ? baseUrl : 'http://localhost:8000';
+    final effectiveBaseUrl = baseUrl.isNotEmpty
+        ? baseUrl
+        : 'https://active-production-b82f.up.railway.app';
 
     final dio = Dio(
       BaseOptions(
