@@ -1,6 +1,6 @@
 from fastapi import FastAPI
-from backend.agents.monitor_agent import MonitorAgent
-from backend.services.safety.bedrock_reasoner import BedrockSafetyReasoner
+from services.safety.bedrock_reasoner import BedrockSafetyReasoner
+from agents.monitor_agent import MonitorAgent
 
 app = FastAPI()
 
