@@ -31,9 +31,10 @@ _TEST_API_KEY = "static-test-api-key"
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
-def _make_settings(*, jwt_secret: str = _TEST_SECRET, api_key: str = "") -> MagicMock:
+def _make_settings(*, jwt_secret: str = _TEST_SECRET, api_key: str = "", supabase_url: str = "") -> MagicMock:
     s = MagicMock()
     s.SUPABASE_JWT_SECRET = jwt_secret
+    s.SUPABASE_URL = supabase_url
     s.API_KEY = api_key
     return s
 
@@ -74,11 +75,11 @@ def _make_app() -> FastAPI:
 @pytest.fixture
 def patch_settings(monkeypatch):
     """Return a helper that patches get_settings in the auth module."""
-    def _apply(*, jwt_secret: str = _TEST_SECRET, api_key: str = "") -> None:
+    def _apply(*, jwt_secret: str = _TEST_SECRET, api_key: str = "", supabase_url: str = "") -> None:
         monkeypatch.setattr(
             auth_module,
             "get_settings",
-            lambda: _make_settings(jwt_secret=jwt_secret, api_key=api_key),
+            lambda: _make_settings(jwt_secret=jwt_secret, api_key=api_key, supabase_url=supabase_url),
         )
     return _apply
 

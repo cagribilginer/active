@@ -1,6 +1,6 @@
 # Replace with your actual Duck DNS domain before deploying.
 # Example: api.active-study.duckdns.org
-api.<your-domain>.duckdns.org {
+api.active-study.duckdns.org {
     reverse_proxy backend:8000
 
     request_body {
