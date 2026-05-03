@@ -88,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         embed_model=settings.BEDROCK_EMBED_MODEL,
         embed_dimensions=settings.BEDROCK_EMBED_DIMENSIONS,
         enabled=settings.MEMORY_ENABLED,
+        qdrant_api_key=settings.QDRANT_API_KEY,
     )
     await memory_service.ensure_collection()
     app.state.memory_service = memory_service
