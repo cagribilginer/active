@@ -28,6 +28,7 @@ class MemoryService:
         embed_model: str,
         embed_dimensions: int,
         enabled: bool = False,
+        qdrant_api_key: str = "",
     ) -> None:
         self._enabled = enabled
         self._embed_model = embed_model
@@ -36,7 +37,10 @@ class MemoryService:
         self._qdrant: AsyncQdrantClient | None = None
         if enabled:
             self._bedrock = boto3.client("bedrock-runtime", region_name=aws_region)
-            self._qdrant = AsyncQdrantClient(url=qdrant_url)
+            self._qdrant = AsyncQdrantClient(
+                url=qdrant_url,
+                api_key=qdrant_api_key or None,
+            )
 
     async def ensure_collection(self) -> None:
         if not self._enabled or self._qdrant is None:

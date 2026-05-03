@@ -1,0 +1,16 @@
+# Replace with your actual Duck DNS domain before deploying.
+# Example: api.active-study.duckdns.org
+api.active-study.duckdns.org {
+    reverse_proxy backend:8000
+
+    request_body {
+        max_size 10MB
+    }
+
+    log {
+        output file /var/log/caddy/access.log {
+            roll_size 50MB
+            roll_keep 5
+        }
+    }
+}

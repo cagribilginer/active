@@ -9,6 +9,7 @@ import 'package:active/features/companion/domain/repositories/ai_agent_repositor
 import 'package:active/core/session/session_service.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 // ---------------------------------------------------------------------------
@@ -49,8 +50,12 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   }) async {
     final startedAt = DateTime.now();
 
+    final supabaseUser = Supabase.instance.client.auth.currentUser;
+    final accessToken = Supabase.instance.client.auth.currentSession?.accessToken;
+    final userId = supabaseUser?.id ?? await _session.userId();
+
     final packet = ContextPacketModel(
-      userId: await _session.userId(),
+      userId: userId,
       sessionId: await _session.sessionId(),
       requestId: _uuid.v4(),
       timestamp: startedAt.toUtc().toIso8601String(),
@@ -94,6 +99,9 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       final response = await _dio.post<Map<String, dynamic>>(
         '/v1/process',
         data: payload,
+        options: accessToken != null
+            ? Options(headers: {'Authorization': 'Bearer $accessToken'})
+            : null,
       );
 
       final data = response.data;

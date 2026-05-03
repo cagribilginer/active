@@ -1,3 +1,4 @@
+import subprocess
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -5,6 +6,19 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
+
+def _compute_version() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+        ).decode().strip()
+    except Exception:
+        return "unknown"
+
+
+_VERSION = _compute_version()
+
 
 from app.agent.runner import AgentRunner
 from app.api.dependencies import limiter
@@ -74,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         embed_model=settings.BEDROCK_EMBED_MODEL,
         embed_dimensions=settings.BEDROCK_EMBED_DIMENSIONS,
         enabled=settings.MEMORY_ENABLED,
+        qdrant_api_key=settings.QDRANT_API_KEY,
     )
     await memory_service.ensure_collection()
     app.state.memory_service = memory_service
@@ -102,6 +117,23 @@ async def _rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONR
     )
 
 
+def _cors_origins(environment: str, domain: str) -> tuple[list[str], bool]:
+    """Return (allow_origins, allow_credentials) based on deployment environment.
+
+    Dev / no domain configured → permissive wildcard (credentials disabled since
+    browsers reject * + credentials).
+    Production → restrict to the public domain only; allow localhost for tooling.
+    """
+    if environment == "dev" or not domain:
+        return ["*"], False
+    return [f"https://{domain}", "http://localhost", "http://localhost:8000"], True
+
+
+_cors_settings = get_settings()
+_origins, _credentials = _cors_origins(
+    _cors_settings.ENVIRONMENT, _cors_settings.BACKEND_PUBLIC_DOMAIN
+)
+
 app = FastAPI(
     title="A.C.T.I.V.E. Backend",
     version="0.1.0",
@@ -110,13 +142,19 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_origins,
+    allow_credentials=_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 register_exception_handlers(app)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)  # type: ignore[arg-type]
+
+
+@app.get("/healthz", include_in_schema=True)
+async def healthz() -> dict:
+    return {"status": "ok", "version": _VERSION}
+
 
 app.include_router(router, prefix="/v1")

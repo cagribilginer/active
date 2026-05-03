@@ -127,3 +127,11 @@ __pycache__/
 
 # Google Cloud Service Account Key
 assets/keys/gcp_credentials.json
+
+# --------------------------------------------------------------
+# Graphify exports (generated graph.json, Obsidian vault, manifest)
+# Repo root is active/ — ignore only if outputs live under this tree.
+# (graphify-out next to active/ in parent folder is outside the repo.)
+# --------------------------------------------------------------
+/graphify-out/
+.graphify_*

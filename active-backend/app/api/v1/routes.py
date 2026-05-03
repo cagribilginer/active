@@ -4,7 +4,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.agent.graph import active_graph
-from app.api.dependencies import limiter, verify_api_key
+from app.api.dependencies import limiter
+from app.middleware.supabase_auth import require_supabase_user
 from app.models.agent_response import AgentResponse
 from app.models.context_packet import ContextPacket
 from app.services.side_effects import (
@@ -13,6 +14,7 @@ from app.services.side_effects import (
     update_profile_from_conversation,
 )
 from app.utils import logging as log
+from app.utils.logging import set_log_context, set_log_duration
 
 router = APIRouter()
 
@@ -34,7 +36,7 @@ async def _store_session_memory(memory_service: object, packet: ContextPacket, r
 @router.post(
     "/process",
     response_model=AgentResponse,
-    dependencies=[Depends(verify_api_key)],
+    dependencies=[Depends(require_supabase_user)],
 )
 @limiter.limit("30/minute")
 async def process_request(
@@ -43,6 +45,11 @@ async def process_request(
     request: Request,
 ) -> AgentResponse | JSONResponse:
     start_ms = time.monotonic()
+    set_log_context(
+        request_id=packet.request_id,
+        user_id=getattr(request.state, "user_id", ""),
+        endpoint="/v1/process",
+    )
 
     # ── Request size guard ────────────────────────────────────────────────────
     try:
@@ -130,6 +137,7 @@ async def process_request(
             timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         )
 
+        set_log_duration(processing_time_ms)
         log.API.info(
             f"POST /v1/process user={packet.user_id} mode={mode} time={processing_time_ms}ms"
         )

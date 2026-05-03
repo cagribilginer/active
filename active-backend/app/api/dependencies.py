@@ -8,15 +8,15 @@ from slowapi.util import get_remote_address
 from app.config import get_settings
 
 
-async def _user_id_key(request: Request) -> str:
-    """Rate-limit key: user_id from the request body, falling back to client IP."""
-    try:
-        body = await request.json()
-        user_id = body.get("user_id", "")
-        if user_id:
-            return str(user_id)
-    except Exception:
-        pass
+def _user_id_key(request: Request) -> str:
+    """Rate-limit key: JWT-verified user_id from request.state, falling back to client IP.
+
+    request.state.user_id is set by require_supabase_user before the route handler is
+    invoked. Must be synchronous — slowapi calls key_func without await.
+    """
+    uid = getattr(request.state, "user_id", None)
+    if uid:
+        return str(uid)
     return get_remote_address(request)
 
 
