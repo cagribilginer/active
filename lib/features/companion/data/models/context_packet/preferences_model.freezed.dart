@@ -12,8 +12,7 @@ part of 'preferences_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
-);
+    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
 
 PreferencesModel _$PreferencesModelFromJson(Map<String, dynamic> json) {
   return _PreferencesModel.fromJson(json);
@@ -30,12 +29,8 @@ mixin _$PreferencesModel {
   /// Desired travel tempo: "slow" | "moderate" | "fast".
   String get pace => throw _privateConstructorUsedError;
 
-  /// Serializes this PreferencesModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-
-  /// Create a copy of PreferencesModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   $PreferencesModelCopyWith<PreferencesModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -43,9 +38,8 @@ mixin _$PreferencesModel {
 /// @nodoc
 abstract class $PreferencesModelCopyWith<$Res> {
   factory $PreferencesModelCopyWith(
-    PreferencesModel value,
-    $Res Function(PreferencesModel) then,
-  ) = _$PreferencesModelCopyWithImpl<$Res, PreferencesModel>;
+          PreferencesModel value, $Res Function(PreferencesModel) then) =
+      _$PreferencesModelCopyWithImpl<$Res, PreferencesModel>;
   @useResult
   $Res call({List<String> interests, List<String> avoidances, String pace});
 }
@@ -60,8 +54,6 @@ class _$PreferencesModelCopyWithImpl<$Res, $Val extends PreferencesModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
-  /// Create a copy of PreferencesModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -69,33 +61,29 @@ class _$PreferencesModelCopyWithImpl<$Res, $Val extends PreferencesModel>
     Object? avoidances = null,
     Object? pace = null,
   }) {
-    return _then(
-      _value.copyWith(
-            interests: null == interests
-                ? _value.interests
-                : interests // ignore: cast_nullable_to_non_nullable
-                      as List<String>,
-            avoidances: null == avoidances
-                ? _value.avoidances
-                : avoidances // ignore: cast_nullable_to_non_nullable
-                      as List<String>,
-            pace: null == pace
-                ? _value.pace
-                : pace // ignore: cast_nullable_to_non_nullable
-                      as String,
-          )
-          as $Val,
-    );
+    return _then(_value.copyWith(
+      interests: null == interests
+          ? _value.interests
+          : interests // ignore: cast_nullable_to_non_nullable
+              as List<String>,
+      avoidances: null == avoidances
+          ? _value.avoidances
+          : avoidances // ignore: cast_nullable_to_non_nullable
+              as List<String>,
+      pace: null == pace
+          ? _value.pace
+          : pace // ignore: cast_nullable_to_non_nullable
+              as String,
+    ) as $Val);
   }
 }
 
 /// @nodoc
 abstract class _$$PreferencesModelImplCopyWith<$Res>
     implements $PreferencesModelCopyWith<$Res> {
-  factory _$$PreferencesModelImplCopyWith(
-    _$PreferencesModelImpl value,
-    $Res Function(_$PreferencesModelImpl) then,
-  ) = __$$PreferencesModelImplCopyWithImpl<$Res>;
+  factory _$$PreferencesModelImplCopyWith(_$PreferencesModelImpl value,
+          $Res Function(_$PreferencesModelImpl) then) =
+      __$$PreferencesModelImplCopyWithImpl<$Res>;
   @override
   @useResult
   $Res call({List<String> interests, List<String> avoidances, String pace});
@@ -105,13 +93,10 @@ abstract class _$$PreferencesModelImplCopyWith<$Res>
 class __$$PreferencesModelImplCopyWithImpl<$Res>
     extends _$PreferencesModelCopyWithImpl<$Res, _$PreferencesModelImpl>
     implements _$$PreferencesModelImplCopyWith<$Res> {
-  __$$PreferencesModelImplCopyWithImpl(
-    _$PreferencesModelImpl _value,
-    $Res Function(_$PreferencesModelImpl) _then,
-  ) : super(_value, _then);
+  __$$PreferencesModelImplCopyWithImpl(_$PreferencesModelImpl _value,
+      $Res Function(_$PreferencesModelImpl) _then)
+      : super(_value, _then);
 
-  /// Create a copy of PreferencesModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -119,34 +104,32 @@ class __$$PreferencesModelImplCopyWithImpl<$Res>
     Object? avoidances = null,
     Object? pace = null,
   }) {
-    return _then(
-      _$PreferencesModelImpl(
-        interests: null == interests
-            ? _value._interests
-            : interests // ignore: cast_nullable_to_non_nullable
-                  as List<String>,
-        avoidances: null == avoidances
-            ? _value._avoidances
-            : avoidances // ignore: cast_nullable_to_non_nullable
-                  as List<String>,
-        pace: null == pace
-            ? _value.pace
-            : pace // ignore: cast_nullable_to_non_nullable
-                  as String,
-      ),
-    );
+    return _then(_$PreferencesModelImpl(
+      interests: null == interests
+          ? _value._interests
+          : interests // ignore: cast_nullable_to_non_nullable
+              as List<String>,
+      avoidances: null == avoidances
+          ? _value._avoidances
+          : avoidances // ignore: cast_nullable_to_non_nullable
+              as List<String>,
+      pace: null == pace
+          ? _value.pace
+          : pace // ignore: cast_nullable_to_non_nullable
+              as String,
+    ));
   }
 }
 
 /// @nodoc
 @JsonSerializable()
 class _$PreferencesModelImpl implements _PreferencesModel {
-  const _$PreferencesModelImpl({
-    required final List<String> interests,
-    required final List<String> avoidances,
-    required this.pace,
-  }) : _interests = interests,
-       _avoidances = avoidances;
+  const _$PreferencesModelImpl(
+      {required final List<String> interests,
+      required final List<String> avoidances,
+      required this.pace})
+      : _interests = interests,
+        _avoidances = avoidances;
 
   factory _$PreferencesModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$PreferencesModelImplFromJson(json);
@@ -187,69 +170,59 @@ class _$PreferencesModelImpl implements _PreferencesModel {
     return identical(this, other) ||
         (other.runtimeType == runtimeType &&
             other is _$PreferencesModelImpl &&
-            const DeepCollectionEquality().equals(
-              other._interests,
-              _interests,
-            ) &&
-            const DeepCollectionEquality().equals(
-              other._avoidances,
-              _avoidances,
-            ) &&
+            const DeepCollectionEquality()
+                .equals(other._interests, _interests) &&
+            const DeepCollectionEquality()
+                .equals(other._avoidances, _avoidances) &&
             (identical(other.pace, pace) || other.pace == pace));
   }
 
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   int get hashCode => Object.hash(
-    runtimeType,
-    const DeepCollectionEquality().hash(_interests),
-    const DeepCollectionEquality().hash(_avoidances),
-    pace,
-  );
+      runtimeType,
+      const DeepCollectionEquality().hash(_interests),
+      const DeepCollectionEquality().hash(_avoidances),
+      pace);
 
-  /// Create a copy of PreferencesModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   @pragma('vm:prefer-inline')
   _$$PreferencesModelImplCopyWith<_$PreferencesModelImpl> get copyWith =>
       __$$PreferencesModelImplCopyWithImpl<_$PreferencesModelImpl>(
-        this,
-        _$identity,
-      );
+          this, _$identity);
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$PreferencesModelImplToJson(this);
+    return _$$PreferencesModelImplToJson(
+      this,
+    );
   }
 }
 
 abstract class _PreferencesModel implements PreferencesModel {
-  const factory _PreferencesModel({
-    required final List<String> interests,
-    required final List<String> avoidances,
-    required final String pace,
-  }) = _$PreferencesModelImpl;
+  const factory _PreferencesModel(
+      {required final List<String> interests,
+      required final List<String> avoidances,
+      required final String pace}) = _$PreferencesModelImpl;
 
   factory _PreferencesModel.fromJson(Map<String, dynamic> json) =
       _$PreferencesModelImpl.fromJson;
 
-  /// Topics or place types the user enjoys, e.g. ["history", "food"].
   @override
+
+  /// Topics or place types the user enjoys, e.g. ["history", "food"].
   List<String> get interests;
+  @override
 
   /// Topics or place types the user wants to avoid, e.g. ["crowds"].
-  @override
   List<String> get avoidances;
+  @override
 
   /// Desired travel tempo: "slow" | "moderate" | "fast".
-  @override
   String get pace;
-
-  /// Create a copy of PreferencesModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   _$$PreferencesModelImplCopyWith<_$PreferencesModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

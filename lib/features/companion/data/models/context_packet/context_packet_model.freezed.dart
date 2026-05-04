@@ -12,8 +12,7 @@ part of 'context_packet_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
-);
+    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
 
 ContextPacketModel _$ContextPacketModelFromJson(Map<String, dynamic> json) {
   return _ContextPacketModel.fromJson(json);
@@ -51,12 +50,8 @@ mixin _$ContextPacketModel {
   /// User-declared travel preferences.
   PreferencesModel get preferences => throw _privateConstructorUsedError;
 
-  /// Serializes this ContextPacketModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   $ContextPacketModelCopyWith<ContextPacketModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -64,21 +59,19 @@ mixin _$ContextPacketModel {
 /// @nodoc
 abstract class $ContextPacketModelCopyWith<$Res> {
   factory $ContextPacketModelCopyWith(
-    ContextPacketModel value,
-    $Res Function(ContextPacketModel) then,
-  ) = _$ContextPacketModelCopyWithImpl<$Res, ContextPacketModel>;
+          ContextPacketModel value, $Res Function(ContextPacketModel) then) =
+      _$ContextPacketModelCopyWithImpl<$Res, ContextPacketModel>;
   @useResult
-  $Res call({
-    @JsonKey(name: 'user_id') String userId,
-    @JsonKey(name: 'session_id') String sessionId,
-    @JsonKey(name: 'request_id') String requestId,
-    String timestamp,
-    InputModel input,
-    LocationModel location,
-    PhysicalModel physical,
-    List<HistoryTurnModel> history,
-    PreferencesModel preferences,
-  });
+  $Res call(
+      {@JsonKey(name: 'user_id') String userId,
+      @JsonKey(name: 'session_id') String sessionId,
+      @JsonKey(name: 'request_id') String requestId,
+      String timestamp,
+      InputModel input,
+      LocationModel location,
+      PhysicalModel physical,
+      List<HistoryTurnModel> history,
+      PreferencesModel preferences});
 
   $InputModelCopyWith<$Res> get input;
   $LocationModelCopyWith<$Res> get location;
@@ -96,8 +89,6 @@ class _$ContextPacketModelCopyWithImpl<$Res, $Val extends ContextPacketModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -111,51 +102,46 @@ class _$ContextPacketModelCopyWithImpl<$Res, $Val extends ContextPacketModel>
     Object? history = null,
     Object? preferences = null,
   }) {
-    return _then(
-      _value.copyWith(
-            userId: null == userId
-                ? _value.userId
-                : userId // ignore: cast_nullable_to_non_nullable
-                      as String,
-            sessionId: null == sessionId
-                ? _value.sessionId
-                : sessionId // ignore: cast_nullable_to_non_nullable
-                      as String,
-            requestId: null == requestId
-                ? _value.requestId
-                : requestId // ignore: cast_nullable_to_non_nullable
-                      as String,
-            timestamp: null == timestamp
-                ? _value.timestamp
-                : timestamp // ignore: cast_nullable_to_non_nullable
-                      as String,
-            input: null == input
-                ? _value.input
-                : input // ignore: cast_nullable_to_non_nullable
-                      as InputModel,
-            location: null == location
-                ? _value.location
-                : location // ignore: cast_nullable_to_non_nullable
-                      as LocationModel,
-            physical: null == physical
-                ? _value.physical
-                : physical // ignore: cast_nullable_to_non_nullable
-                      as PhysicalModel,
-            history: null == history
-                ? _value.history
-                : history // ignore: cast_nullable_to_non_nullable
-                      as List<HistoryTurnModel>,
-            preferences: null == preferences
-                ? _value.preferences
-                : preferences // ignore: cast_nullable_to_non_nullable
-                      as PreferencesModel,
-          )
-          as $Val,
-    );
+    return _then(_value.copyWith(
+      userId: null == userId
+          ? _value.userId
+          : userId // ignore: cast_nullable_to_non_nullable
+              as String,
+      sessionId: null == sessionId
+          ? _value.sessionId
+          : sessionId // ignore: cast_nullable_to_non_nullable
+              as String,
+      requestId: null == requestId
+          ? _value.requestId
+          : requestId // ignore: cast_nullable_to_non_nullable
+              as String,
+      timestamp: null == timestamp
+          ? _value.timestamp
+          : timestamp // ignore: cast_nullable_to_non_nullable
+              as String,
+      input: null == input
+          ? _value.input
+          : input // ignore: cast_nullable_to_non_nullable
+              as InputModel,
+      location: null == location
+          ? _value.location
+          : location // ignore: cast_nullable_to_non_nullable
+              as LocationModel,
+      physical: null == physical
+          ? _value.physical
+          : physical // ignore: cast_nullable_to_non_nullable
+              as PhysicalModel,
+      history: null == history
+          ? _value.history
+          : history // ignore: cast_nullable_to_non_nullable
+              as List<HistoryTurnModel>,
+      preferences: null == preferences
+          ? _value.preferences
+          : preferences // ignore: cast_nullable_to_non_nullable
+              as PreferencesModel,
+    ) as $Val);
   }
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
   @pragma('vm:prefer-inline')
   $InputModelCopyWith<$Res> get input {
@@ -164,8 +150,6 @@ class _$ContextPacketModelCopyWithImpl<$Res, $Val extends ContextPacketModel>
     });
   }
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
   @pragma('vm:prefer-inline')
   $LocationModelCopyWith<$Res> get location {
@@ -174,8 +158,6 @@ class _$ContextPacketModelCopyWithImpl<$Res, $Val extends ContextPacketModel>
     });
   }
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
   @pragma('vm:prefer-inline')
   $PhysicalModelCopyWith<$Res> get physical {
@@ -184,8 +166,6 @@ class _$ContextPacketModelCopyWithImpl<$Res, $Val extends ContextPacketModel>
     });
   }
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
   @pragma('vm:prefer-inline')
   $PreferencesModelCopyWith<$Res> get preferences {
@@ -198,23 +178,21 @@ class _$ContextPacketModelCopyWithImpl<$Res, $Val extends ContextPacketModel>
 /// @nodoc
 abstract class _$$ContextPacketModelImplCopyWith<$Res>
     implements $ContextPacketModelCopyWith<$Res> {
-  factory _$$ContextPacketModelImplCopyWith(
-    _$ContextPacketModelImpl value,
-    $Res Function(_$ContextPacketModelImpl) then,
-  ) = __$$ContextPacketModelImplCopyWithImpl<$Res>;
+  factory _$$ContextPacketModelImplCopyWith(_$ContextPacketModelImpl value,
+          $Res Function(_$ContextPacketModelImpl) then) =
+      __$$ContextPacketModelImplCopyWithImpl<$Res>;
   @override
   @useResult
-  $Res call({
-    @JsonKey(name: 'user_id') String userId,
-    @JsonKey(name: 'session_id') String sessionId,
-    @JsonKey(name: 'request_id') String requestId,
-    String timestamp,
-    InputModel input,
-    LocationModel location,
-    PhysicalModel physical,
-    List<HistoryTurnModel> history,
-    PreferencesModel preferences,
-  });
+  $Res call(
+      {@JsonKey(name: 'user_id') String userId,
+      @JsonKey(name: 'session_id') String sessionId,
+      @JsonKey(name: 'request_id') String requestId,
+      String timestamp,
+      InputModel input,
+      LocationModel location,
+      PhysicalModel physical,
+      List<HistoryTurnModel> history,
+      PreferencesModel preferences});
 
   @override
   $InputModelCopyWith<$Res> get input;
@@ -230,13 +208,10 @@ abstract class _$$ContextPacketModelImplCopyWith<$Res>
 class __$$ContextPacketModelImplCopyWithImpl<$Res>
     extends _$ContextPacketModelCopyWithImpl<$Res, _$ContextPacketModelImpl>
     implements _$$ContextPacketModelImplCopyWith<$Res> {
-  __$$ContextPacketModelImplCopyWithImpl(
-    _$ContextPacketModelImpl _value,
-    $Res Function(_$ContextPacketModelImpl) _then,
-  ) : super(_value, _then);
+  __$$ContextPacketModelImplCopyWithImpl(_$ContextPacketModelImpl _value,
+      $Res Function(_$ContextPacketModelImpl) _then)
+      : super(_value, _then);
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -250,46 +225,44 @@ class __$$ContextPacketModelImplCopyWithImpl<$Res>
     Object? history = null,
     Object? preferences = null,
   }) {
-    return _then(
-      _$ContextPacketModelImpl(
-        userId: null == userId
-            ? _value.userId
-            : userId // ignore: cast_nullable_to_non_nullable
-                  as String,
-        sessionId: null == sessionId
-            ? _value.sessionId
-            : sessionId // ignore: cast_nullable_to_non_nullable
-                  as String,
-        requestId: null == requestId
-            ? _value.requestId
-            : requestId // ignore: cast_nullable_to_non_nullable
-                  as String,
-        timestamp: null == timestamp
-            ? _value.timestamp
-            : timestamp // ignore: cast_nullable_to_non_nullable
-                  as String,
-        input: null == input
-            ? _value.input
-            : input // ignore: cast_nullable_to_non_nullable
-                  as InputModel,
-        location: null == location
-            ? _value.location
-            : location // ignore: cast_nullable_to_non_nullable
-                  as LocationModel,
-        physical: null == physical
-            ? _value.physical
-            : physical // ignore: cast_nullable_to_non_nullable
-                  as PhysicalModel,
-        history: null == history
-            ? _value._history
-            : history // ignore: cast_nullable_to_non_nullable
-                  as List<HistoryTurnModel>,
-        preferences: null == preferences
-            ? _value.preferences
-            : preferences // ignore: cast_nullable_to_non_nullable
-                  as PreferencesModel,
-      ),
-    );
+    return _then(_$ContextPacketModelImpl(
+      userId: null == userId
+          ? _value.userId
+          : userId // ignore: cast_nullable_to_non_nullable
+              as String,
+      sessionId: null == sessionId
+          ? _value.sessionId
+          : sessionId // ignore: cast_nullable_to_non_nullable
+              as String,
+      requestId: null == requestId
+          ? _value.requestId
+          : requestId // ignore: cast_nullable_to_non_nullable
+              as String,
+      timestamp: null == timestamp
+          ? _value.timestamp
+          : timestamp // ignore: cast_nullable_to_non_nullable
+              as String,
+      input: null == input
+          ? _value.input
+          : input // ignore: cast_nullable_to_non_nullable
+              as InputModel,
+      location: null == location
+          ? _value.location
+          : location // ignore: cast_nullable_to_non_nullable
+              as LocationModel,
+      physical: null == physical
+          ? _value.physical
+          : physical // ignore: cast_nullable_to_non_nullable
+              as PhysicalModel,
+      history: null == history
+          ? _value._history
+          : history // ignore: cast_nullable_to_non_nullable
+              as List<HistoryTurnModel>,
+      preferences: null == preferences
+          ? _value.preferences
+          : preferences // ignore: cast_nullable_to_non_nullable
+              as PreferencesModel,
+    ));
   }
 }
 
@@ -297,17 +270,17 @@ class __$$ContextPacketModelImplCopyWithImpl<$Res>
 
 @JsonSerializable(explicitToJson: true)
 class _$ContextPacketModelImpl implements _ContextPacketModel {
-  const _$ContextPacketModelImpl({
-    @JsonKey(name: 'user_id') required this.userId,
-    @JsonKey(name: 'session_id') required this.sessionId,
-    @JsonKey(name: 'request_id') required this.requestId,
-    required this.timestamp,
-    required this.input,
-    required this.location,
-    required this.physical,
-    required final List<HistoryTurnModel> history,
-    required this.preferences,
-  }) : _history = history;
+  const _$ContextPacketModelImpl(
+      {@JsonKey(name: 'user_id') required this.userId,
+      @JsonKey(name: 'session_id') required this.sessionId,
+      @JsonKey(name: 'request_id') required this.requestId,
+      required this.timestamp,
+      required this.input,
+      required this.location,
+      required this.physical,
+      required final List<HistoryTurnModel> history,
+      required this.preferences})
+      : _history = history;
 
   factory _$ContextPacketModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$ContextPacketModelImplFromJson(json);
@@ -385,97 +358,91 @@ class _$ContextPacketModelImpl implements _ContextPacketModel {
                 other.preferences == preferences));
   }
 
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   int get hashCode => Object.hash(
-    runtimeType,
-    userId,
-    sessionId,
-    requestId,
-    timestamp,
-    input,
-    location,
-    physical,
-    const DeepCollectionEquality().hash(_history),
-    preferences,
-  );
+      runtimeType,
+      userId,
+      sessionId,
+      requestId,
+      timestamp,
+      input,
+      location,
+      physical,
+      const DeepCollectionEquality().hash(_history),
+      preferences);
 
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   @pragma('vm:prefer-inline')
   _$$ContextPacketModelImplCopyWith<_$ContextPacketModelImpl> get copyWith =>
       __$$ContextPacketModelImplCopyWithImpl<_$ContextPacketModelImpl>(
-        this,
-        _$identity,
-      );
+          this, _$identity);
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$ContextPacketModelImplToJson(this);
+    return _$$ContextPacketModelImplToJson(
+      this,
+    );
   }
 }
 
 abstract class _ContextPacketModel implements ContextPacketModel {
-  const factory _ContextPacketModel({
-    @JsonKey(name: 'user_id') required final String userId,
-    @JsonKey(name: 'session_id') required final String sessionId,
-    @JsonKey(name: 'request_id') required final String requestId,
-    required final String timestamp,
-    required final InputModel input,
-    required final LocationModel location,
-    required final PhysicalModel physical,
-    required final List<HistoryTurnModel> history,
-    required final PreferencesModel preferences,
-  }) = _$ContextPacketModelImpl;
+  const factory _ContextPacketModel(
+      {@JsonKey(name: 'user_id') required final String userId,
+      @JsonKey(name: 'session_id') required final String sessionId,
+      @JsonKey(name: 'request_id') required final String requestId,
+      required final String timestamp,
+      required final InputModel input,
+      required final LocationModel location,
+      required final PhysicalModel physical,
+      required final List<HistoryTurnModel> history,
+      required final PreferencesModel preferences}) = _$ContextPacketModelImpl;
 
   factory _ContextPacketModel.fromJson(Map<String, dynamic> json) =
       _$ContextPacketModelImpl.fromJson;
 
-  /// Stable user identifier (UUID or equivalent).
   @override
+
+  /// Stable user identifier (UUID or equivalent).
   @JsonKey(name: 'user_id')
   String get userId;
+  @override
 
   /// Groups related requests into a single conversation session.
-  @override
   @JsonKey(name: 'session_id')
   String get sessionId;
+  @override
 
   /// Unique ID for this individual request (used for de-duplication).
-  @override
   @JsonKey(name: 'request_id')
   String get requestId;
+  @override
 
   /// ISO 8601 UTC timestamp, e.g. "2025-04-20T14:30:00.000Z".
-  @override
   String get timestamp;
+  @override
 
   /// How the user sent this message and the raw text content.
-  @override
   InputModel get input;
+  @override
 
   /// User's GPS position and movement state.
-  @override
   LocationModel get location;
+  @override
 
   /// Physical / sensor context (steps, time, weather, battery).
-  @override
   PhysicalModel get physical;
+  @override
 
   /// Prior turns in the conversation for multi-turn context.
-  @override
   List<HistoryTurnModel> get history;
+  @override
 
   /// User-declared travel preferences.
-  @override
   PreferencesModel get preferences;
-
-  /// Create a copy of ContextPacketModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   _$$ContextPacketModelImplCopyWith<_$ContextPacketModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

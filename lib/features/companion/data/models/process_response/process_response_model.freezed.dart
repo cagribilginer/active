@@ -12,8 +12,7 @@ part of 'process_response_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
-);
+    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
 
 ProcessResponseModel _$ProcessResponseModelFromJson(Map<String, dynamic> json) {
   return _ProcessResponseModel.fromJson(json);
@@ -44,39 +43,31 @@ mixin _$ProcessResponseModel {
   /// ISO 8601 UTC timestamp generated server-side.
   String get timestamp => throw _privateConstructorUsedError;
 
-  /// Serializes this ProcessResponseModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-
-  /// Create a copy of ProcessResponseModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   $ProcessResponseModelCopyWith<ProcessResponseModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
 
 /// @nodoc
 abstract class $ProcessResponseModelCopyWith<$Res> {
-  factory $ProcessResponseModelCopyWith(
-    ProcessResponseModel value,
-    $Res Function(ProcessResponseModel) then,
-  ) = _$ProcessResponseModelCopyWithImpl<$Res, ProcessResponseModel>;
+  factory $ProcessResponseModelCopyWith(ProcessResponseModel value,
+          $Res Function(ProcessResponseModel) then) =
+      _$ProcessResponseModelCopyWithImpl<$Res, ProcessResponseModel>;
   @useResult
-  $Res call({
-    @JsonKey(name: 'request_id') String requestId,
-    String mode,
-    @JsonKey(name: 'reply_text') String replyText,
-    @JsonKey(name: 'tts_text') String ttsText,
-    @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
-    @JsonKey(name: 'processing_time_ms') int processingTimeMs,
-    String timestamp,
-  });
+  $Res call(
+      {@JsonKey(name: 'request_id') String requestId,
+      String mode,
+      @JsonKey(name: 'reply_text') String replyText,
+      @JsonKey(name: 'tts_text') String ttsText,
+      @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
+      @JsonKey(name: 'processing_time_ms') int processingTimeMs,
+      String timestamp});
 }
 
 /// @nodoc
-class _$ProcessResponseModelCopyWithImpl<
-  $Res,
-  $Val extends ProcessResponseModel
->
+class _$ProcessResponseModelCopyWithImpl<$Res,
+        $Val extends ProcessResponseModel>
     implements $ProcessResponseModelCopyWith<$Res> {
   _$ProcessResponseModelCopyWithImpl(this._value, this._then);
 
@@ -85,8 +76,6 @@ class _$ProcessResponseModelCopyWithImpl<
   // ignore: unused_field
   final $Res Function($Val) _then;
 
-  /// Create a copy of ProcessResponseModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -98,73 +87,65 @@ class _$ProcessResponseModelCopyWithImpl<
     Object? processingTimeMs = null,
     Object? timestamp = null,
   }) {
-    return _then(
-      _value.copyWith(
-            requestId: null == requestId
-                ? _value.requestId
-                : requestId // ignore: cast_nullable_to_non_nullable
-                      as String,
-            mode: null == mode
-                ? _value.mode
-                : mode // ignore: cast_nullable_to_non_nullable
-                      as String,
-            replyText: null == replyText
-                ? _value.replyText
-                : replyText // ignore: cast_nullable_to_non_nullable
-                      as String,
-            ttsText: null == ttsText
-                ? _value.ttsText
-                : ttsText // ignore: cast_nullable_to_non_nullable
-                      as String,
-            mapPins: null == mapPins
-                ? _value.mapPins
-                : mapPins // ignore: cast_nullable_to_non_nullable
-                      as List<MapPinModel>,
-            processingTimeMs: null == processingTimeMs
-                ? _value.processingTimeMs
-                : processingTimeMs // ignore: cast_nullable_to_non_nullable
-                      as int,
-            timestamp: null == timestamp
-                ? _value.timestamp
-                : timestamp // ignore: cast_nullable_to_non_nullable
-                      as String,
-          )
-          as $Val,
-    );
+    return _then(_value.copyWith(
+      requestId: null == requestId
+          ? _value.requestId
+          : requestId // ignore: cast_nullable_to_non_nullable
+              as String,
+      mode: null == mode
+          ? _value.mode
+          : mode // ignore: cast_nullable_to_non_nullable
+              as String,
+      replyText: null == replyText
+          ? _value.replyText
+          : replyText // ignore: cast_nullable_to_non_nullable
+              as String,
+      ttsText: null == ttsText
+          ? _value.ttsText
+          : ttsText // ignore: cast_nullable_to_non_nullable
+              as String,
+      mapPins: null == mapPins
+          ? _value.mapPins
+          : mapPins // ignore: cast_nullable_to_non_nullable
+              as List<MapPinModel>,
+      processingTimeMs: null == processingTimeMs
+          ? _value.processingTimeMs
+          : processingTimeMs // ignore: cast_nullable_to_non_nullable
+              as int,
+      timestamp: null == timestamp
+          ? _value.timestamp
+          : timestamp // ignore: cast_nullable_to_non_nullable
+              as String,
+    ) as $Val);
   }
 }
 
 /// @nodoc
 abstract class _$$ProcessResponseModelImplCopyWith<$Res>
     implements $ProcessResponseModelCopyWith<$Res> {
-  factory _$$ProcessResponseModelImplCopyWith(
-    _$ProcessResponseModelImpl value,
-    $Res Function(_$ProcessResponseModelImpl) then,
-  ) = __$$ProcessResponseModelImplCopyWithImpl<$Res>;
+  factory _$$ProcessResponseModelImplCopyWith(_$ProcessResponseModelImpl value,
+          $Res Function(_$ProcessResponseModelImpl) then) =
+      __$$ProcessResponseModelImplCopyWithImpl<$Res>;
   @override
   @useResult
-  $Res call({
-    @JsonKey(name: 'request_id') String requestId,
-    String mode,
-    @JsonKey(name: 'reply_text') String replyText,
-    @JsonKey(name: 'tts_text') String ttsText,
-    @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
-    @JsonKey(name: 'processing_time_ms') int processingTimeMs,
-    String timestamp,
-  });
+  $Res call(
+      {@JsonKey(name: 'request_id') String requestId,
+      String mode,
+      @JsonKey(name: 'reply_text') String replyText,
+      @JsonKey(name: 'tts_text') String ttsText,
+      @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
+      @JsonKey(name: 'processing_time_ms') int processingTimeMs,
+      String timestamp});
 }
 
 /// @nodoc
 class __$$ProcessResponseModelImplCopyWithImpl<$Res>
     extends _$ProcessResponseModelCopyWithImpl<$Res, _$ProcessResponseModelImpl>
     implements _$$ProcessResponseModelImplCopyWith<$Res> {
-  __$$ProcessResponseModelImplCopyWithImpl(
-    _$ProcessResponseModelImpl _value,
-    $Res Function(_$ProcessResponseModelImpl) _then,
-  ) : super(_value, _then);
+  __$$ProcessResponseModelImplCopyWithImpl(_$ProcessResponseModelImpl _value,
+      $Res Function(_$ProcessResponseModelImpl) _then)
+      : super(_value, _then);
 
-  /// Create a copy of ProcessResponseModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -176,38 +157,36 @@ class __$$ProcessResponseModelImplCopyWithImpl<$Res>
     Object? processingTimeMs = null,
     Object? timestamp = null,
   }) {
-    return _then(
-      _$ProcessResponseModelImpl(
-        requestId: null == requestId
-            ? _value.requestId
-            : requestId // ignore: cast_nullable_to_non_nullable
-                  as String,
-        mode: null == mode
-            ? _value.mode
-            : mode // ignore: cast_nullable_to_non_nullable
-                  as String,
-        replyText: null == replyText
-            ? _value.replyText
-            : replyText // ignore: cast_nullable_to_non_nullable
-                  as String,
-        ttsText: null == ttsText
-            ? _value.ttsText
-            : ttsText // ignore: cast_nullable_to_non_nullable
-                  as String,
-        mapPins: null == mapPins
-            ? _value._mapPins
-            : mapPins // ignore: cast_nullable_to_non_nullable
-                  as List<MapPinModel>,
-        processingTimeMs: null == processingTimeMs
-            ? _value.processingTimeMs
-            : processingTimeMs // ignore: cast_nullable_to_non_nullable
-                  as int,
-        timestamp: null == timestamp
-            ? _value.timestamp
-            : timestamp // ignore: cast_nullable_to_non_nullable
-                  as String,
-      ),
-    );
+    return _then(_$ProcessResponseModelImpl(
+      requestId: null == requestId
+          ? _value.requestId
+          : requestId // ignore: cast_nullable_to_non_nullable
+              as String,
+      mode: null == mode
+          ? _value.mode
+          : mode // ignore: cast_nullable_to_non_nullable
+              as String,
+      replyText: null == replyText
+          ? _value.replyText
+          : replyText // ignore: cast_nullable_to_non_nullable
+              as String,
+      ttsText: null == ttsText
+          ? _value.ttsText
+          : ttsText // ignore: cast_nullable_to_non_nullable
+              as String,
+      mapPins: null == mapPins
+          ? _value._mapPins
+          : mapPins // ignore: cast_nullable_to_non_nullable
+              as List<MapPinModel>,
+      processingTimeMs: null == processingTimeMs
+          ? _value.processingTimeMs
+          : processingTimeMs // ignore: cast_nullable_to_non_nullable
+              as int,
+      timestamp: null == timestamp
+          ? _value.timestamp
+          : timestamp // ignore: cast_nullable_to_non_nullable
+              as String,
+    ));
   }
 }
 
@@ -215,16 +194,16 @@ class __$$ProcessResponseModelImplCopyWithImpl<$Res>
 
 @JsonSerializable(explicitToJson: true)
 class _$ProcessResponseModelImpl implements _ProcessResponseModel {
-  const _$ProcessResponseModelImpl({
-    @JsonKey(name: 'request_id') required this.requestId,
-    required this.mode,
-    @JsonKey(name: 'reply_text') required this.replyText,
-    @JsonKey(name: 'tts_text') required this.ttsText,
-    @JsonKey(name: 'map_pins')
-    final List<MapPinModel> mapPins = const <MapPinModel>[],
-    @JsonKey(name: 'processing_time_ms') required this.processingTimeMs,
-    required this.timestamp,
-  }) : _mapPins = mapPins;
+  const _$ProcessResponseModelImpl(
+      {@JsonKey(name: 'request_id') required this.requestId,
+      required this.mode,
+      @JsonKey(name: 'reply_text') required this.replyText,
+      @JsonKey(name: 'tts_text') required this.ttsText,
+      @JsonKey(name: 'map_pins')
+      final List<MapPinModel> mapPins = const <MapPinModel>[],
+      @JsonKey(name: 'processing_time_ms') required this.processingTimeMs,
+      required this.timestamp})
+      : _mapPins = mapPins;
 
   factory _$ProcessResponseModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$ProcessResponseModelImplFromJson(json);
@@ -290,47 +269,43 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
                 other.timestamp == timestamp));
   }
 
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   int get hashCode => Object.hash(
-    runtimeType,
-    requestId,
-    mode,
-    replyText,
-    ttsText,
-    const DeepCollectionEquality().hash(_mapPins),
-    processingTimeMs,
-    timestamp,
-  );
+      runtimeType,
+      requestId,
+      mode,
+      replyText,
+      ttsText,
+      const DeepCollectionEquality().hash(_mapPins),
+      processingTimeMs,
+      timestamp);
 
-  /// Create a copy of ProcessResponseModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   @pragma('vm:prefer-inline')
   _$$ProcessResponseModelImplCopyWith<_$ProcessResponseModelImpl>
-  get copyWith =>
-      __$$ProcessResponseModelImplCopyWithImpl<_$ProcessResponseModelImpl>(
-        this,
-        _$identity,
-      );
+      get copyWith =>
+          __$$ProcessResponseModelImplCopyWithImpl<_$ProcessResponseModelImpl>(
+              this, _$identity);
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$ProcessResponseModelImplToJson(this);
+    return _$$ProcessResponseModelImplToJson(
+      this,
+    );
   }
 }
 
 abstract class _ProcessResponseModel implements ProcessResponseModel {
-  const factory _ProcessResponseModel({
-    @JsonKey(name: 'request_id') required final String requestId,
-    required final String mode,
-    @JsonKey(name: 'reply_text') required final String replyText,
-    @JsonKey(name: 'tts_text') required final String ttsText,
-    @JsonKey(name: 'map_pins') final List<MapPinModel> mapPins,
-    @JsonKey(name: 'processing_time_ms') required final int processingTimeMs,
-    required final String timestamp,
-  }) = _$ProcessResponseModelImpl;
+  const factory _ProcessResponseModel(
+      {@JsonKey(name: 'request_id') required final String requestId,
+      required final String mode,
+      @JsonKey(name: 'reply_text') required final String replyText,
+      @JsonKey(name: 'tts_text') required final String ttsText,
+      @JsonKey(name: 'map_pins') final List<MapPinModel> mapPins,
+      @JsonKey(name: 'processing_time_ms') required final int processingTimeMs,
+      required final String timestamp}) = _$ProcessResponseModelImpl;
 
   factory _ProcessResponseModel.fromJson(Map<String, dynamic> json) =
       _$ProcessResponseModelImpl.fromJson;
@@ -338,37 +313,34 @@ abstract class _ProcessResponseModel implements ProcessResponseModel {
   @override
   @JsonKey(name: 'request_id')
   String get requestId;
+  @override
 
   /// Either "informational" or "companion".
-  @override
   String get mode;
+  @override
 
   /// Full reply text (may include markdown) — for chat display.
-  @override
   @JsonKey(name: 'reply_text')
   String get replyText;
+  @override
 
   /// Markdown-stripped, TTS-safe version of the reply.
-  @override
   @JsonKey(name: 'tts_text')
   String get ttsText;
+  @override
 
   /// Places the agent mentioned or discovered; destined for the map.
-  @override
   @JsonKey(name: 'map_pins')
   List<MapPinModel> get mapPins;
   @override
   @JsonKey(name: 'processing_time_ms')
   int get processingTimeMs;
+  @override
 
   /// ISO 8601 UTC timestamp generated server-side.
-  @override
   String get timestamp;
-
-  /// Create a copy of ProcessResponseModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   _$$ProcessResponseModelImplCopyWith<_$ProcessResponseModelImpl>
-  get copyWith => throw _privateConstructorUsedError;
+      get copyWith => throw _privateConstructorUsedError;
 }

@@ -17,11 +17,9 @@ import 'package:uuid/uuid.dart';
 // ---------------------------------------------------------------------------
 
 class AIAgentRepositoryImpl implements AIAgentRepository {
-  AIAgentRepositoryImpl({
-    required Dio dio,
-    required SessionService session,
-  })  : _dio = dio,
-        _session = session;
+  AIAgentRepositoryImpl({required Dio dio, required SessionService session})
+    : _dio = dio,
+      _session = session;
 
   final Dio _dio;
   final SessionService _session;
@@ -47,12 +45,29 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     required LocationModel location,
     required DeviceStatusData status,
     WeatherModel? weather,
+    String? placeId,
   }) async {
     final startedAt = DateTime.now();
 
-    final supabaseUser = Supabase.instance.client.auth.currentUser;
-    final accessToken = Supabase.instance.client.auth.currentSession?.accessToken;
-    final userId = supabaseUser?.id ?? await _session.userId();
+    debugPrint(
+      '[Repository] 🚀 processInteraction called with placeId=$placeId',
+    );
+
+    // Ensure we have a fresh session — the SDK may not have auto-refreshed yet.
+    var session = Supabase.instance.client.auth.currentSession;
+    if (session == null || session.isExpired) {
+      try {
+        final refreshed = await Supabase.instance.client.auth.refreshSession();
+        session = refreshed.session;
+      } catch (_) {
+        session = null;
+      }
+    }
+    final accessToken = session?.accessToken;
+    final userId = session?.user.id ?? await _session.userId();
+    debugPrint(
+      '[AIAgent] auth: token=${accessToken != null ? "present (${accessToken.length} chars)" : "NULL"} userId=$userId',
+    );
 
     final packet = ContextPacketModel(
       userId: userId,
@@ -60,10 +75,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       requestId: _uuid.v4(),
       timestamp: startedAt.toUtc().toIso8601String(),
 
-      input: InputModel(
-        modality: modality,
-        text: text,
-      ),
+      input: InputModel(modality: modality, text: text, placeId: placeId),
 
       location: location,
 
@@ -95,6 +107,8 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     debugPrint('════════════════════════════════════════════════');
     debugPrint('');
 
+    debugPrint('[Repository] 📤 Sending to backend... placeId=$placeId');
+
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '/v1/process',
@@ -122,10 +136,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     } on DioException catch (e, st) {
       final msg = _friendlyDioError(e);
       debugPrint('[AIAgent] ❌ $msg\n$st');
-      throw AIAgentException(
-        message: msg,
-        statusCode: e.response?.statusCode,
-      );
+      throw AIAgentException(message: msg, statusCode: e.response?.statusCode);
     }
   }
 
@@ -143,12 +154,11 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     if (fenceIndex >= 0) {
       final before = raw.substring(0, fenceIndex).trim();
       if (before.isNotEmpty) return before;
-      final match =
-          RegExp(r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(raw);
+      final match = RegExp(
+        r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)"',
+      ).firstMatch(raw);
       if (match != null) {
-        return match.group(1)!
-            .replaceAll(r'\"', '"')
-            .replaceAll(r'\n', '\n');
+        return match.group(1)!.replaceAll(r'\"', '"').replaceAll(r'\n', '\n');
       }
     }
     return raw.trim();

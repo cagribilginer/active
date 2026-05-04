@@ -11,6 +11,7 @@ _$InputModelImpl _$$InputModelImplFromJson(Map<String, dynamic> json) =>
       modality: json['modality'] as String,
       text: json['text'] as String,
       language: json['language'] as String? ?? 'en',
+      placeId: json['place_id'] as String?,
     );
 
 Map<String, dynamic> _$$InputModelImplToJson(_$InputModelImpl instance) =>
@@ -18,4 +19,5 @@ Map<String, dynamic> _$$InputModelImplToJson(_$InputModelImpl instance) =>
       'modality': instance.modality,
       'text': instance.text,
       'language': instance.language,
+      'place_id': instance.placeId,
     };

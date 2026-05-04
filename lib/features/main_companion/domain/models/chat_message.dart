@@ -13,6 +13,10 @@ class ChatMessage {
   /// Used to render the mention in blue without regex parsing.
   final String? mention;
 
+  /// Google Places ID for the mentioned place, if any.
+  /// Sent to the backend so it can fetch place details directly.
+  final String? placeId;
+
   /// Places returned by the AI agent for this message — rendered as
   /// place-result cards inside the AI bubble.
   final List<MapPinEntity> mapPins;
@@ -24,6 +28,7 @@ class ChatMessage {
     required this.isStreaming,
     required this.timestamp,
     this.mention,
+    this.placeId,
     this.mapPins = const [],
   });
 
@@ -31,6 +36,7 @@ class ChatMessage {
     String? text,
     bool? isStreaming,
     String? mention,
+    String? placeId,
     List<MapPinEntity>? mapPins,
   }) {
     return ChatMessage(
@@ -40,6 +46,7 @@ class ChatMessage {
       isStreaming: isStreaming ?? this.isStreaming,
       timestamp: timestamp,
       mention: mention ?? this.mention,
+      placeId: placeId ?? this.placeId,
       mapPins: mapPins ?? this.mapPins,
     );
   }
