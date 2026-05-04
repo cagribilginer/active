@@ -87,8 +87,9 @@ class _MessageTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
-        crossAxisAlignment:
-            isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment: isUser
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
         children: [
           if (!isUser)
             // A.C.T.I.V.E avatar + name row
@@ -102,7 +103,11 @@ class _MessageTile extends StatelessWidget {
           else if (isUser)
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: width * 0.72),
-              child: _UserBubble(text: message.text, chatMode: chatMode),
+              child: _UserBubble(
+                text: message.text,
+                mention: message.mention,
+                chatMode: chatMode,
+              ),
             )
           else
             ConstrainedBox(
@@ -116,9 +121,7 @@ class _MessageTile extends StatelessWidget {
             child: Text(
               timeStr,
               style: TextStyle(
-                color: chatMode
-                    ? NeoColors.textHint
-                    : Colors.white54,
+                color: chatMode ? NeoColors.textHint : Colors.white54,
                 fontSize: 11,
               ),
             ),
@@ -148,14 +151,13 @@ class _AiHeader extends StatelessWidget {
               ? BoxDecoration(
                   color: NeoColors.limeYellow,
                   borderRadius: BorderRadius.circular(8),
-                  border:
-                      Border.all(color: NeoColors.black, width: 1.5),
+                  border: Border.all(color: NeoColors.black, width: 1.5),
                   boxShadow: const [
                     BoxShadow(
                       color: NeoColors.black,
                       offset: Offset(2, 2),
                       blurRadius: 0,
-                    )
+                    ),
                   ],
                 )
               : BoxDecoration(
@@ -185,9 +187,10 @@ class _AiHeader extends StatelessWidget {
 // ── User bubble ───────────────────────────────────────────────────────────────
 
 class _UserBubble extends StatelessWidget {
-  const _UserBubble({required this.text, required this.chatMode});
+  const _UserBubble({required this.text, required this.chatMode, this.mention});
 
   final String text;
+  final String? mention;
   final bool chatMode;
 
   @override
@@ -204,12 +207,14 @@ class _UserBubble extends StatelessWidget {
             bottomRight: Radius.circular(4),
           ),
         ),
-        child: Text(
-          text,
-          style: GoogleFonts.inter(
-            fontSize: 15,
-            color: Colors.white,
-            height: 1.45,
+        child: RichText(
+          text: TextSpan(
+            style: GoogleFonts.inter(
+              fontSize: 15,
+              color: Colors.white,
+              height: 1.45,
+            ),
+            children: _buildMentionSpans(text: text, baseColor: Colors.white),
           ),
         ),
       );
@@ -226,11 +231,43 @@ class _UserBubble extends StatelessWidget {
           bottomRight: Radius.circular(4),
         ),
       ),
-      child: Text(
-        text,
-        style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.4),
+      child: RichText(
+        text: TextSpan(
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 15,
+            height: 1.4,
+          ),
+          children: _buildMentionSpans(text: text, baseColor: Colors.white),
+        ),
       ),
     );
+  }
+
+  List<TextSpan> _buildMentionSpans({
+    required String text,
+    required Color baseColor,
+  }) {
+    final m = mention;
+    if (m != null && m.isNotEmpty && text.startsWith(m)) {
+      return [
+        TextSpan(
+          text: m,
+          style: const TextStyle(color: Colors.blue),
+        ),
+        if (text.length > m.length)
+          TextSpan(
+            text: text.substring(m.length),
+            style: TextStyle(color: baseColor),
+          ),
+      ];
+    }
+    return [
+      TextSpan(
+        text: text,
+        style: TextStyle(color: baseColor),
+      ),
+    ];
   }
 }
 
@@ -366,8 +403,11 @@ class _InlinePlaceCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
             child: Row(
               children: [
-                const Icon(Icons.place_rounded,
-                    size: 15, color: NeoColors.black),
+                const Icon(
+                  Icons.place_rounded,
+                  size: 15,
+                  color: NeoColors.black,
+                ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -392,14 +432,10 @@ class _InlinePlaceCard extends StatelessWidget {
                 bottomRight: Radius.circular(8),
               ),
             ),
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             child: Text(
               pin.placeId,
-              style: GoogleFonts.inter(
-                fontSize: 11,
-                color: Colors.white70,
-              ),
+              style: GoogleFonts.inter(fontSize: 11, color: Colors.white70),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

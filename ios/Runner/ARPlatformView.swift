@@ -313,6 +313,7 @@ class ARPlatformView: NSObject,
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "initSession":             initSession(call: call, result: result)
+    case "pauseSession":            pauseSession(result: result)
     case "placeAnchor":             placeAnchor(call: call, result: result)
     case "placeTerrainAnchor":      placeTerrainAnchor(call: call, result: result)
     case "removeAnchor":            removeAnchor(call: call, result: result)
@@ -323,6 +324,15 @@ class ARPlatformView: NSObject,
     case "spawnLocalSphere":        spawnLocalSphere(result: result)
     default:                        result(FlutterMethodNotImplemented)
     }
+  }
+
+  // MARK: - pauseSession
+
+  /// Stops ARKit/GAR session activity and camera capture while keeping the
+  /// platform view alive for a fast next `initSession`.
+  private func pauseSession(result: FlutterResult) {
+    teardownSession()
+    result(nil)
   }
 
   // MARK: - initSession

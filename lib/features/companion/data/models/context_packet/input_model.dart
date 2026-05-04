@@ -15,6 +15,10 @@ class InputModel with _$InputModel {
 
     /// BCP-47 language code of the input text. Defaults to English.
     @Default('en') String language,
+
+    /// Google Places ID for the mentioned place, if any.
+    /// Allows the backend to fetch place details directly.
+    @JsonKey(name: 'place_id') String? placeId,
   }) = _InputModel;
 
   factory InputModel.fromJson(Map<String, dynamic> json) =>

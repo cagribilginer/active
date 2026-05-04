@@ -24,6 +24,9 @@ abstract class AIAgentRepository {
   /// - [weather]  — live weather from [WeatherNotifier].  When `null` the
   ///   implementation substitutes a safe placeholder so the packet is always
   ///   sent regardless of weather-fetch outcome.
+  /// - [placeId]  — Google Places ID for a mentioned place, if any.  Passed
+  ///   through to `input.place_id` so the backend can fetch place details
+  ///   directly without a Find Place lookup.
   ///
   /// Returns the parsed [CompanionResponseEntity] carrying `reply_text`,
   /// `tts_text`, `mode`, and `map_pins` from the backend.
@@ -35,5 +38,6 @@ abstract class AIAgentRepository {
     required LocationModel location,
     required DeviceStatusData status,
     WeatherModel? weather,
+    String? placeId,
   });
 }

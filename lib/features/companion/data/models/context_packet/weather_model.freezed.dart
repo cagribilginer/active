@@ -12,8 +12,7 @@ part of 'weather_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
-);
+    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
 
 WeatherModel _$WeatherModelFromJson(Map<String, dynamic> json) {
   return _WeatherModel.fromJson(json);
@@ -32,12 +31,8 @@ mixin _$WeatherModel {
   @JsonKey(name: 'humidity_pct')
   double get humidityPct => throw _privateConstructorUsedError;
 
-  /// Serializes this WeatherModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-
-  /// Create a copy of WeatherModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   $WeatherModelCopyWith<WeatherModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -45,15 +40,13 @@ mixin _$WeatherModel {
 /// @nodoc
 abstract class $WeatherModelCopyWith<$Res> {
   factory $WeatherModelCopyWith(
-    WeatherModel value,
-    $Res Function(WeatherModel) then,
-  ) = _$WeatherModelCopyWithImpl<$Res, WeatherModel>;
+          WeatherModel value, $Res Function(WeatherModel) then) =
+      _$WeatherModelCopyWithImpl<$Res, WeatherModel>;
   @useResult
-  $Res call({
-    String condition,
-    @JsonKey(name: 'temperature_c') double temperatureC,
-    @JsonKey(name: 'humidity_pct') double humidityPct,
-  });
+  $Res call(
+      {String condition,
+      @JsonKey(name: 'temperature_c') double temperatureC,
+      @JsonKey(name: 'humidity_pct') double humidityPct});
 }
 
 /// @nodoc
@@ -66,8 +59,6 @@ class _$WeatherModelCopyWithImpl<$Res, $Val extends WeatherModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
-  /// Create a copy of WeatherModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -75,23 +66,20 @@ class _$WeatherModelCopyWithImpl<$Res, $Val extends WeatherModel>
     Object? temperatureC = null,
     Object? humidityPct = null,
   }) {
-    return _then(
-      _value.copyWith(
-            condition: null == condition
-                ? _value.condition
-                : condition // ignore: cast_nullable_to_non_nullable
-                      as String,
-            temperatureC: null == temperatureC
-                ? _value.temperatureC
-                : temperatureC // ignore: cast_nullable_to_non_nullable
-                      as double,
-            humidityPct: null == humidityPct
-                ? _value.humidityPct
-                : humidityPct // ignore: cast_nullable_to_non_nullable
-                      as double,
-          )
-          as $Val,
-    );
+    return _then(_value.copyWith(
+      condition: null == condition
+          ? _value.condition
+          : condition // ignore: cast_nullable_to_non_nullable
+              as String,
+      temperatureC: null == temperatureC
+          ? _value.temperatureC
+          : temperatureC // ignore: cast_nullable_to_non_nullable
+              as double,
+      humidityPct: null == humidityPct
+          ? _value.humidityPct
+          : humidityPct // ignore: cast_nullable_to_non_nullable
+              as double,
+    ) as $Val);
   }
 }
 
@@ -99,16 +87,14 @@ class _$WeatherModelCopyWithImpl<$Res, $Val extends WeatherModel>
 abstract class _$$WeatherModelImplCopyWith<$Res>
     implements $WeatherModelCopyWith<$Res> {
   factory _$$WeatherModelImplCopyWith(
-    _$WeatherModelImpl value,
-    $Res Function(_$WeatherModelImpl) then,
-  ) = __$$WeatherModelImplCopyWithImpl<$Res>;
+          _$WeatherModelImpl value, $Res Function(_$WeatherModelImpl) then) =
+      __$$WeatherModelImplCopyWithImpl<$Res>;
   @override
   @useResult
-  $Res call({
-    String condition,
-    @JsonKey(name: 'temperature_c') double temperatureC,
-    @JsonKey(name: 'humidity_pct') double humidityPct,
-  });
+  $Res call(
+      {String condition,
+      @JsonKey(name: 'temperature_c') double temperatureC,
+      @JsonKey(name: 'humidity_pct') double humidityPct});
 }
 
 /// @nodoc
@@ -116,12 +102,9 @@ class __$$WeatherModelImplCopyWithImpl<$Res>
     extends _$WeatherModelCopyWithImpl<$Res, _$WeatherModelImpl>
     implements _$$WeatherModelImplCopyWith<$Res> {
   __$$WeatherModelImplCopyWithImpl(
-    _$WeatherModelImpl _value,
-    $Res Function(_$WeatherModelImpl) _then,
-  ) : super(_value, _then);
+      _$WeatherModelImpl _value, $Res Function(_$WeatherModelImpl) _then)
+      : super(_value, _then);
 
-  /// Create a copy of WeatherModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -129,33 +112,30 @@ class __$$WeatherModelImplCopyWithImpl<$Res>
     Object? temperatureC = null,
     Object? humidityPct = null,
   }) {
-    return _then(
-      _$WeatherModelImpl(
-        condition: null == condition
-            ? _value.condition
-            : condition // ignore: cast_nullable_to_non_nullable
-                  as String,
-        temperatureC: null == temperatureC
-            ? _value.temperatureC
-            : temperatureC // ignore: cast_nullable_to_non_nullable
-                  as double,
-        humidityPct: null == humidityPct
-            ? _value.humidityPct
-            : humidityPct // ignore: cast_nullable_to_non_nullable
-                  as double,
-      ),
-    );
+    return _then(_$WeatherModelImpl(
+      condition: null == condition
+          ? _value.condition
+          : condition // ignore: cast_nullable_to_non_nullable
+              as String,
+      temperatureC: null == temperatureC
+          ? _value.temperatureC
+          : temperatureC // ignore: cast_nullable_to_non_nullable
+              as double,
+      humidityPct: null == humidityPct
+          ? _value.humidityPct
+          : humidityPct // ignore: cast_nullable_to_non_nullable
+              as double,
+    ));
   }
 }
 
 /// @nodoc
 @JsonSerializable()
 class _$WeatherModelImpl implements _WeatherModel {
-  const _$WeatherModelImpl({
-    required this.condition,
-    @JsonKey(name: 'temperature_c') required this.temperatureC,
-    @JsonKey(name: 'humidity_pct') required this.humidityPct,
-  });
+  const _$WeatherModelImpl(
+      {required this.condition,
+      @JsonKey(name: 'temperature_c') required this.temperatureC,
+      @JsonKey(name: 'humidity_pct') required this.humidityPct});
 
   factory _$WeatherModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$WeatherModelImplFromJson(json);
@@ -192,14 +172,12 @@ class _$WeatherModelImpl implements _WeatherModel {
                 other.humidityPct == humidityPct));
   }
 
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   int get hashCode =>
       Object.hash(runtimeType, condition, temperatureC, humidityPct);
 
-  /// Create a copy of WeatherModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   @pragma('vm:prefer-inline')
   _$$WeatherModelImplCopyWith<_$WeatherModelImpl> get copyWith =>
@@ -207,38 +185,38 @@ class _$WeatherModelImpl implements _WeatherModel {
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$WeatherModelImplToJson(this);
+    return _$$WeatherModelImplToJson(
+      this,
+    );
   }
 }
 
 abstract class _WeatherModel implements WeatherModel {
-  const factory _WeatherModel({
-    required final String condition,
-    @JsonKey(name: 'temperature_c') required final double temperatureC,
-    @JsonKey(name: 'humidity_pct') required final double humidityPct,
-  }) = _$WeatherModelImpl;
+  const factory _WeatherModel(
+          {required final String condition,
+          @JsonKey(name: 'temperature_c') required final double temperatureC,
+          @JsonKey(name: 'humidity_pct') required final double humidityPct}) =
+      _$WeatherModelImpl;
 
   factory _WeatherModel.fromJson(Map<String, dynamic> json) =
       _$WeatherModelImpl.fromJson;
 
-  /// Short condition string, e.g. "clear", "rain", "cloudy".
   @override
+
+  /// Short condition string, e.g. "clear", "rain", "cloudy".
   String get condition;
+  @override
 
   /// Temperature in degrees Celsius.
-  @override
   @JsonKey(name: 'temperature_c')
   double get temperatureC;
+  @override
 
   /// Relative humidity as a percentage (0–100).
-  @override
   @JsonKey(name: 'humidity_pct')
   double get humidityPct;
-
-  /// Create a copy of WeatherModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   _$$WeatherModelImplCopyWith<_$WeatherModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

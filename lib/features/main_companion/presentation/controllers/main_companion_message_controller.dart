@@ -37,9 +37,15 @@ class MainCompanionMessageController {
     required WidgetRef ref,
     required String text,
     String modality = 'text',
+    String? mention,
+    String? placeId,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+
+    debugPrint(
+      '[Controller] 🎯 sendMessage called: placeId=$placeId, modality=$modality',
+    );
 
     ref.read(ttsProvider.notifier).stop().ignore();
 
@@ -50,6 +56,8 @@ class MainCompanionMessageController {
       text: trimmed,
       isStreaming: false,
       timestamp: DateTime.now(),
+      mention: mention,
+      placeId: placeId,
     );
     ref.read(chatMessagesProvider.notifier).state = [
       ...ref.read(chatMessagesProvider),
@@ -100,12 +108,17 @@ class MainCompanionMessageController {
           .read(weatherNotifierProvider.notifier)
           .fetchWeather(location.latitude, location.longitude);
 
+      debugPrint(
+        '[Controller] 📡 Calling repository.processInteraction with placeId=$placeId',
+      );
+
       final response = await getIt<AIAgentRepository>().processInteraction(
         text: trimmed,
         modality: modality,
         location: location,
         status: status,
         weather: weather,
+        placeId: placeId,
       );
 
       replacePlaceholder(
@@ -113,6 +126,7 @@ class MainCompanionMessageController {
         isStreaming: false,
         mapPins: response.mapPins,
       );
+      debugPrint('[Controller] ✅ Got response from backend');
 
       if (response.mapPins.isNotEmpty) {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;

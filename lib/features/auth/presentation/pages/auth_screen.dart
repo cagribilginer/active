@@ -16,14 +16,14 @@ class AuthScreen extends ConsumerStatefulWidget {
 
 class _AuthScreenState extends ConsumerState<AuthScreen>
     with SingleTickerProviderStateMixin {
-  final _formKey     = GlobalKey<FormState>();
-  final _emailCtrl   = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+  final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
-  final _nameCtrl    = TextEditingController();
+  final _nameCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
 
   late final TabController _tabCtrl;
-  bool _isLogin       = true;
+  bool _isLogin = true;
   bool _agreedToTerms = false;
 
   @override
@@ -87,18 +87,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     }
   }
 
-  void _continueAsGuest() =>
-      ref.read(isGuestProvider.notifier).state = true;
+  void _continueAsGuest() => ref.read(isGuestProvider.notifier).state = true;
 
   void _showSnack(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg,
-          style: GoogleFonts.inter(fontSize: 13, color: Colors.white)),
-      backgroundColor: NeoColors.black,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          msg,
+          style: GoogleFonts.inter(fontSize: 13, color: Colors.white),
+        ),
+        backgroundColor: NeoColors.black,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
   }
 
   // ── Build ──────────────────────────────────────────────────────────────────
@@ -168,7 +171,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   prefixIcon: Icons.mail_outline_rounded,
                   textInputAction: TextInputAction.next,
                   validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Email is required';
+                    if (v == null || v.trim().isEmpty)
+                      return 'Email is required';
                     if (!v.contains('@') || !v.contains('.')) {
                       return 'Enter a valid email';
                     }
@@ -182,12 +186,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   hint: 'Minimum 8 characters',
                   obscureText: true,
                   prefixIcon: Icons.lock_outline_rounded,
-                  textInputAction:
-                      _isLogin ? TextInputAction.done : TextInputAction.next,
+                  textInputAction: _isLogin
+                      ? TextInputAction.done
+                      : TextInputAction.next,
                   onFieldSubmitted: _isLogin
                       ? (_) => profileState.isAuthenticating
-                          ? null
-                          : _submit(ctrl, profileState)
+                            ? null
+                            : _submit(ctrl, profileState)
                       : null,
                   validator: (v) {
                     if (v == null || v.length < 8) {
@@ -208,7 +213,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                       },
                       style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 0, vertical: 4),
+                          horizontal: 0,
+                          vertical: 4,
+                        ),
                         minimumSize: Size.zero,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
@@ -384,20 +391,23 @@ class _LogoRow extends StatelessWidget {
 class _MapPin extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    const double sz     = 50;
-    const double cirSz  = 20;
-    const double cirTop = 4;
-    const double cirLeft = (sz - cirSz) / 2 - 1;
+    const double sz = 50;
+    const double cirSz = 20;
+    const double cirTop = 10;
 
     return SizedBox(
       width: sz,
       height: sz,
       child: Stack(
+        alignment: Alignment.topCenter,
         children: [
-          const Icon(Icons.location_on_rounded, size: sz, color: NeoColors.black),
+          const Icon(
+            Icons.location_on_rounded,
+            size: sz,
+            color: NeoColors.black,
+          ),
           Positioned(
             top: cirTop,
-            left: cirLeft,
             child: Container(
               width: cirSz,
               height: cirSz,
@@ -470,7 +480,11 @@ class _AiTravelBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.location_on_rounded, size: 11, color: NeoColors.limeYellow),
+          const Icon(
+            Icons.location_on_rounded,
+            size: 11,
+            color: NeoColors.limeYellow,
+          ),
           const SizedBox(width: 5),
           Text(
             'AI TRAVEL COMPANION',
@@ -496,7 +510,9 @@ class _DynamicHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = isLogin ? 'Your journey\nstarts here.' : 'Begin your\nadventure.';
+    final title = isLogin
+        ? 'Your journey\nstarts here.'
+        : 'Begin your\nadventure.';
     final sub = isLogin
         ? 'Sign in to continue exploring the world with your\nintelligent travel companion.'
         : 'Create your account and let A.C.T.I.V.E.\nplan your perfect trip.';
@@ -570,9 +586,23 @@ class _CustomTabBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(child: _TabItem(label: 'Login', active: isLogin, onTap: onLoginTap, leftRounded: true)),
+          Expanded(
+            child: _TabItem(
+              label: 'Login',
+              active: isLogin,
+              onTap: onLoginTap,
+              leftRounded: true,
+            ),
+          ),
           Container(width: 2, color: NeoColors.black),
-          Expanded(child: _TabItem(label: 'Sign Up', active: !isLogin, onTap: onSignUpTap, leftRounded: false)),
+          Expanded(
+            child: _TabItem(
+              label: 'Sign Up',
+              active: !isLogin,
+              onTap: onSignUpTap,
+              leftRounded: false,
+            ),
+          ),
         ],
       ),
     );
@@ -727,7 +757,9 @@ class _AuthFieldState extends State<_AuthField> {
                   )
                 : null,
             contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16, vertical: 16),
+              horizontal: 16,
+              vertical: 16,
+            ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(10),
               borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
@@ -777,7 +809,8 @@ class _TermsCheckbox extends StatelessWidget {
             activeColor: NeoColors.black,
             checkColor: NeoColors.limeYellow,
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(4)),
+              borderRadius: BorderRadius.circular(4),
+            ),
             side: const BorderSide(color: NeoColors.black, width: 1.5),
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             visualDensity: VisualDensity.compact,
@@ -788,7 +821,10 @@ class _TermsCheckbox extends StatelessWidget {
           child: RichText(
             text: TextSpan(
               style: GoogleFonts.inter(
-                  fontSize: 12, color: NeoColors.textSecondary, height: 1.5),
+                fontSize: 12,
+                color: NeoColors.textSecondary,
+                height: 1.5,
+              ),
               children: [
                 const TextSpan(text: "I agree to A.C.T.I.V.E.'s "),
                 TextSpan(
@@ -866,15 +902,22 @@ class _PrimaryButtonState extends State<_PrimaryButton> {
               ? NeoColors.limeYellow.withAlpha(160)
               : NeoColors.limeYellow,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: NeoColors.black, width: NeoDimensions.borderWidth),
-          boxShadow: (_pressed || disabled) ? [NeoShadows.pressed] : [NeoShadows.hard],
+          border: Border.all(
+            color: NeoColors.black,
+            width: NeoDimensions.borderWidth,
+          ),
+          boxShadow: (_pressed || disabled)
+              ? [NeoShadows.pressed]
+              : [NeoShadows.hard],
         ),
         child: widget.isLoading
             ? const SizedBox(
                 width: 22,
                 height: 22,
                 child: CircularProgressIndicator(
-                    strokeWidth: 2.5, color: NeoColors.black),
+                  strokeWidth: 2.5,
+                  color: NeoColors.black,
+                ),
               )
             : Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -927,9 +970,10 @@ class _OrDivider extends StatelessWidget {
           child: Text(
             'or continue with',
             style: GoogleFonts.inter(
-                fontSize: 12,
-                color: NeoColors.textSecondary,
-                fontWeight: FontWeight.w400),
+              fontSize: 12,
+              color: NeoColors.textSecondary,
+              fontWeight: FontWeight.w400,
+            ),
           ),
         ),
         const Expanded(child: Divider(color: Color(0xFFDDDDDD), thickness: 1)),
@@ -980,4 +1024,3 @@ class _SocialButton extends StatelessWidget {
     );
   }
 }
-

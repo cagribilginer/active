@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -219,13 +220,50 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     setState(() => _isArViewReady = true);
   }
 
-  Future<void> _openChatPage() async {
+  Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
     // Clear the unread-response badge the instant the user navigates to chat.
     ref.read(hasUnreadResponseProvider.notifier).state = false;
     await Navigator.push<void>(
       context,
-      MaterialPageRoute<void>(builder: (_) => const MainCompanionChatPage()),
+      MaterialPageRoute<void>(
+        builder: (_) => MainCompanionChatPage(initialPlace: initialPlace),
+      ),
     );
+  }
+
+  void _onAskAIFromPoiCard() {
+    final place = _poiDetails;
+    _closePoiCard();
+    _openChatPage(initialPlace: place);
+  }
+
+  void _simulateArSphereTap() {
+    if (!mounted) return;
+    setState(() {
+      _poiCardExitDirection = 1.0;
+      _showPoiCard = true;
+      _loadingDetails = false;
+      _poiDetails = const PlaceDetails(
+        name: 'Mock POI Test Card',
+        types: ['restaurant', 'point_of_interest'],
+        rating: 4.6,
+        userRatingsTotal: 312,
+        isOpen: true,
+        placeId: 'mock-poi-id',
+        priceLevel: 2,
+        openingWeekdayText: [
+          'Monday: 9:00 AM - 10:00 PM',
+          'Tuesday: 9:00 AM - 10:00 PM',
+          'Wednesday: 9:00 AM - 10:00 PM',
+          'Thursday: 9:00 AM - 10:00 PM',
+          'Friday: 9:00 AM - 11:00 PM',
+          'Saturday: 10:00 AM - 11:00 PM',
+          'Sunday: 10:00 AM - 9:00 PM',
+        ],
+        crowdLevel: 'Moderate',
+        recommendedPath: 'Scenic route',
+      );
+    });
   }
 
   Future<void> _pauseAr() async {
@@ -366,6 +404,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               ),
             ),
 
+            if (kDebugMode)
+              Positioned(
+                top: 12,
+                left: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: _NeoIconButton(
+                    icon: Icons.touch_app_rounded,
+                    onTap: _simulateArSphereTap,
+                  ),
+                ),
+              ),
+
             // ── 2D mini-map — shown only while a navigation route is active
             // AND the polyline has been successfully parsed (non-empty).
             // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
@@ -454,6 +505,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                         _poiCardExitDirection = direction;
                       },
                       onClose: _closePoiCard,
+                      onAskAI: _onAskAIFromPoiCard,
                     ),
                   ),
                 ),
@@ -634,38 +686,48 @@ class _NeoNavBar extends StatelessWidget {
           ],
         ),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
-            _NavItem(
-              icon: Icons.chat_bubble_outline_rounded,
-              label: 'Chat',
-              selected: true,
-              selectedColor: NeoColors.limeYellow,
-              hasBadge: hasUnread,
-              onTap: onChat,
+            Expanded(
+              child: _NavItem(
+                icon: Icons.chat_bubble_outline_rounded,
+                label: 'Chat',
+                selected: true,
+                selectedColor: NeoColors.limeYellow,
+                hasBadge: hasUnread,
+                onTap: onChat,
+              ),
             ),
-            _NavItem(
-              icon: isArActive
-                  ? Icons.videocam_rounded
-                  : Icons.videocam_off_rounded,
-              label: 'AR',
-              selected: isArActive,
-              selectedColor: NeoColors.pastelmint,
-              onTap: onArToggle,
+            const SizedBox(width: 7),
+            Expanded(
+              child: _NavItem(
+                icon: isArActive
+                    ? Icons.videocam_rounded
+                    : Icons.videocam_off_rounded,
+                label: 'AR',
+                selected: isArActive,
+                selectedColor: NeoColors.pastelmint,
+                onTap: onArToggle,
+              ),
             ),
-            _NavItem(
-              icon: Icons.place_outlined,
-              label: 'Places',
-              selected: false,
-              selectedColor: NeoColors.limeYellow,
-              onTap: onPlaces,
+            const SizedBox(width: 7),
+            Expanded(
+              child: _NavItem(
+                icon: Icons.place_outlined,
+                label: 'Places',
+                selected: false,
+                selectedColor: NeoColors.limeYellow,
+                onTap: onPlaces,
+              ),
             ),
-            _NavItem(
-              icon: isSpeaking ? Icons.mic_rounded : Icons.mic_none_rounded,
-              label: 'Speak',
-              selected: isSpeaking,
-              selectedColor: NeoColors.coral,
-              onTap: onSpeak,
+            const SizedBox(width: 7),
+            Expanded(
+              child: _NavItem(
+                icon: isSpeaking ? Icons.mic_rounded : Icons.mic_none_rounded,
+                label: 'Speak',
+                selected: isSpeaking,
+                selectedColor: NeoColors.coral,
+                onTap: onSpeak,
+              ),
             ),
           ],
         ),
@@ -700,7 +762,9 @@ class _NavItem extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        width: double.infinity,
+        height: 50,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: selected ? selectedColor : NeoColors.white,
           borderRadius: BorderRadius.circular(10),
@@ -718,13 +782,14 @@ class _NavItem extends StatelessWidget {
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             // Icon wrapped in a Stack so the unread badge can float at
             // the top-right corner without affecting layout metrics.
             Stack(
               clipBehavior: Clip.none,
               children: [
-                Icon(icon, size: 20, color: NeoColors.black),
+                Icon(icon, size: 19, color: NeoColors.black),
                 Positioned(
                   top: -4,
                   right: -5,
@@ -745,13 +810,16 @@ class _NavItem extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.spaceGrotesk(
-                fontSize: 10,
+                fontSize: 9.5,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 color: NeoColors.black,
+                height: 1,
               ),
             ),
           ],

@@ -28,6 +28,7 @@ class NeoInteractionCard extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
+        constraints: const BoxConstraints(minHeight: 176),
         decoration: BoxDecoration(
           color: active ? NeoColors.black : Colors.white,
           borderRadius: BorderRadius.circular(12),
@@ -45,16 +46,14 @@ class NeoInteractionCard extends StatelessWidget {
                 color: active ? NeoColors.limeYellow : const Color(0xFFF0F0F0),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(
-                iconData,
-                size: 22,
-                color: NeoColors.black,
-              ),
+              child: Icon(iconData, size: 22, color: NeoColors.black),
             ),
             const SizedBox(height: 10),
             Text(
               title,
               textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -66,6 +65,8 @@ class NeoInteractionCard extends StatelessWidget {
             Text(
               subtitle,
               textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.inter(
                 fontSize: 11,
                 fontWeight: FontWeight.w400,
