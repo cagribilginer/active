@@ -162,6 +162,8 @@ class NearbyPoiService {
   Future<List<ArPoi>> fetchAround({
     required double lat,
     required double lng,
+    int maxPages = 1,
+    bool bypassCache = false,
   }) async {
     await _cache.invalidateIfMovedMoreThan(
       km: invalidateAfterKm,
@@ -169,22 +171,25 @@ class NearbyPoiService {
       fromLng: lng,
     );
 
-    final cached = _cache.getAllFresh(
-      nearLat: lat,
-      nearLng: lng,
-      radiusMeters: defaultRadiusMeters,
-    );
-    if (cached.isNotEmpty) {
-      debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
-      return cached.take(maxPois).map((c) {
-        final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
-        return ArPoi.fromCache(c, distanceKm: km);
-      }).toList();
+    if (!bypassCache) {
+      final cached = _cache.getAllFresh(
+        nearLat: lat,
+        nearLng: lng,
+        radiusMeters: defaultRadiusMeters,
+      );
+      if (cached.isNotEmpty) {
+        debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
+        return cached.take(maxPois).map((c) {
+          final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
+          return ArPoi.fromCache(c, distanceKm: km);
+        }).toList();
+      }
     }
 
     debugPrint(
       '[NearbyPoiService] cache miss — fanning out Places Nearby Search '
-      '(${pillarTypes.length} types, radius=$defaultRadiusMeters m)',
+      '(${pillarTypes.length} types, radius=$defaultRadiusMeters m, '
+      'maxPages=${maxPages.clamp(1, 3)})',
     );
 
     // Fan out one Places Nearby call per pillar type in parallel. We
@@ -198,6 +203,7 @@ class NearbyPoiService {
             lng: lng,
             radiusMeters: defaultRadiusMeters,
             type: t,
+            maxPages: maxPages,
           );
         } catch (e) {
           debugPrint('[NearbyPoiService] Places($t) failed: $e');

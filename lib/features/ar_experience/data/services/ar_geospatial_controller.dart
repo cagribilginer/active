@@ -88,6 +88,20 @@ class ARGeospatialController {
     }
   }
 
+  /// Pauses the native ARKit session and stops camera capture.
+  Future<void> pauseSession() async {
+    try {
+      await _channel.invokeMethod<void>('pauseSession');
+      debugPrint('[ARGeospatialController] pauseSession OK');
+    } on MissingPluginException {
+      // Native iOS changes require a full rebuild; during hot-reload/hot-restart
+      // the running binary may not yet expose this method. Treat as a no-op.
+      debugPrint('[ARGeospatialController] pauseSession not implemented (rebuild iOS app)');
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] pauseSession failed: ${e.message}');
+    }
+  }
+
   /// Spawns a 2-D billboard sphere 1.5 m in front of the camera for local
   /// session testing.  Retries automatically if the camera is not yet tracking.
   Future<void> spawnLocalSphere() async {

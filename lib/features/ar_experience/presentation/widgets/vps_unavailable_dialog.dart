@@ -5,6 +5,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:active/core/navigation/app_navigator.dart';
+import 'package:active/core/theme/neo_theme.dart';
 
 enum VpsUnavailableDialogResult { exitAr, continueAnyway }
 
@@ -32,9 +33,6 @@ Future<VpsUnavailableDialogResult> showVpsUnavailableDialog([
 class VpsUnavailableDialog extends StatelessWidget {
   const VpsUnavailableDialog({super.key});
 
-  static const _dialogBg = Color(0xFF1A1A1A);
-  static const _bodyText = Color(0xFFB3B3B3);
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -45,106 +43,90 @@ class VpsUnavailableDialog extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 360),
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 24),
-              padding: const EdgeInsets.fromLTRB(28, 30, 28, 24),
+              padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
               decoration: BoxDecoration(
-                color: _dialogBg,
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x66000000),
-                    blurRadius: 24,
-                    offset: Offset(0, 12),
-                  ),
-                ],
+                color: NeoColors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: NeoColors.black, width: 2),
+                boxShadow: [NeoShadows.hard],
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.gps_off_rounded,
+                        size: 20,
+                        color: NeoColors.black,
+                      ),
+                      SizedBox(width: 8),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
                     'VPS not available',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'Roboto',
-                      letterSpacing: -0.15,
+                    style: NeoTextStyles.titleMd.copyWith(
                       decoration: TextDecoration.none,
-                      height: 1.25,
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const Text(
+                  Text(
                     'The Google Visual Positioning Service (VPS) is not '
                     'available at your current location. High-precision '
                     'positioning may be degraded, but you can continue using '
                     'AR with GPS-based accuracy.',
-                    style: TextStyle(
-                      color: _bodyText,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w400,
-                      fontFamily: 'Roboto',
+                    style: NeoTextStyles.bodyMd.copyWith(
                       decoration: TextDecoration.none,
-                      letterSpacing: 0.1,
-                      height: 1.55,
                     ),
                   ),
-                  const SizedBox(height: 30),
+                  const SizedBox(height: 20),
                   Column(
                     children: [
                       SizedBox(
                         width: double.infinity,
-                        height: 52,
+                        height: 50,
                         child: TextButton(
-                          onPressed: () => Navigator.of(context).pop(
-                            VpsUnavailableDialogResult.continueAnyway,
-                          ),
+                          onPressed: () => Navigator.of(
+                            context,
+                          ).pop(VpsUnavailableDialogResult.continueAnyway),
                           style: TextButton.styleFrom(
-                            backgroundColor: Colors.white,
+                            backgroundColor: NeoColors.limeYellow,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(26),
+                              borderRadius: BorderRadius.circular(10),
+                              side: const BorderSide(
+                                color: NeoColors.black,
+                                width: 2,
+                              ),
                             ),
                             padding: const EdgeInsets.symmetric(horizontal: 16),
+                            foregroundColor: NeoColors.black,
                           ),
-                          child: const Text(
-                            'Continue',
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: 'Roboto',
-                              letterSpacing: 0.2,
-                              height: 1.2,
-                            ),
-                          ),
+                          child: Text('Continue', style: NeoTextStyles.labelLg),
                         ),
                       ),
                       const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
-                        height: 52,
+                        height: 50,
                         child: TextButton(
-                          onPressed: () => Navigator.of(context).pop(
-                            VpsUnavailableDialogResult.exitAr,
-                          ),
+                          onPressed: () => Navigator.of(
+                            context,
+                          ).pop(VpsUnavailableDialogResult.exitAr),
                           style: TextButton.styleFrom(
-                            backgroundColor: const Color(0xFF2C2C2C),
+                            backgroundColor: NeoColors.white,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(26),
+                              borderRadius: BorderRadius.circular(10),
+                              side: const BorderSide(
+                                color: NeoColors.black,
+                                width: 2,
+                              ),
                             ),
                             padding: const EdgeInsets.symmetric(horizontal: 16),
+                            foregroundColor: NeoColors.black,
                           ),
-                          child: const Text(
-                            'Exit AR',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              fontFamily: 'Roboto',
-                              letterSpacing: 0.2,
-                              height: 1.2,
-                            ),
-                          ),
+                          child: Text('Exit AR', style: NeoTextStyles.labelLg),
                         ),
                       ),
                     ],

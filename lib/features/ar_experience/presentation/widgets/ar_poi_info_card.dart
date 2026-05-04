@@ -20,6 +20,7 @@ class ArPoiInfoCard extends StatefulWidget {
     required this.isVisible,
     required this.onClose,
     this.onSwipeDismiss,
+    this.onAskAI,
   });
 
   final PlaceDetails? details;
@@ -27,6 +28,10 @@ class ArPoiInfoCard extends StatefulWidget {
   final bool isVisible;
   final VoidCallback onClose;
   final ValueChanged<double>? onSwipeDismiss;
+
+  /// Tapped when the user hits the "Ask AI" affordance on the Type row.
+  /// When null, the button is hidden.
+  final VoidCallback? onAskAI;
 
   @override
   State<ArPoiInfoCard> createState() => _ArPoiInfoCardState();
@@ -137,6 +142,7 @@ class _ArPoiInfoCardState extends State<ArPoiInfoCard> {
                         : _CardBody(
                             details: detailsForDisplay,
                             onClose: widget.onClose,
+                            onAskAI: widget.onAskAI,
                           ),
                   ),
                 ),
@@ -168,10 +174,15 @@ class _LoadingBody extends StatelessWidget {
 // ── Populated card ────────────────────────────────────────────────────────────
 
 class _CardBody extends StatelessWidget {
-  const _CardBody({required this.details, required this.onClose});
+  const _CardBody({
+    required this.details,
+    required this.onClose,
+    this.onAskAI,
+  });
 
   final PlaceDetails? details;
   final VoidCallback onClose;
+  final VoidCallback? onAskAI;
 
   @override
   Widget build(BuildContext context) {
@@ -284,14 +295,42 @@ class _CardBody extends StatelessWidget {
 
         if (d.rating != null) const SizedBox(height: 8),
 
-        // ── Type row ───────────────────────────────────────────────────────
-        _InfoRow(
-          icon: Icons.checkroom_outlined,
-          label: 'Type',
-          child: Text(
-            d.categoryLabel,
-            style: const TextStyle(color: Colors.white, fontSize: 13),
-          ),
+        // ── Type row (with optional "Ask AI" trailing button) ──────────────
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.checkroom_outlined,
+              color: Colors.white70,
+              size: 16,
+            ),
+            const SizedBox(width: 8),
+            RichText(
+              text: const TextSpan(
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.white,
+                  height: 1.3,
+                ),
+                children: [
+                  TextSpan(
+                    text: 'Type: ',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 2),
+            Flexible(
+              child: Text(
+                d.categoryLabel,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const Spacer(),
+            if (onAskAI != null) _AskAIButton(onTap: onAskAI!),
+          ],
         ),
 
         // ── Bottom crowd / path pill ───────────────────────────────────────
@@ -407,6 +446,55 @@ class _StarRow extends StatelessWidget {
           size: 14,
         );
       }),
+    );
+  }
+}
+
+// ── "Ask AI" trailing button (Type row) ───────────────────────────────────────
+
+/// Compact glassmorphic chip used on the Type row to launch a contextual
+/// chat session about the focussed POI.
+class _AskAIButton extends StatelessWidget {
+  const _AskAIButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.35),
+            width: 1,
+          ),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.chat_bubble_outline,
+              size: 16,
+              color: Colors.white,
+            ),
+            SizedBox(width: 6),
+            Text(
+              'Ask AI',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
