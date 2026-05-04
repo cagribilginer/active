@@ -15,15 +15,15 @@ class PlacesService {
   final String _apiKey;
   final Dio _dio;
 
-  PlacesService({required String apiKey})
-      : _apiKey = apiKey,
-        _dio = Dio();
+  PlacesService({required String apiKey}) : _apiKey = apiKey, _dio = Dio();
 
   /// Fetches nearby places within [radiusMeters] of the given [lat]/[lng].
   ///
-  /// Follows `next_page_token` pagination automatically (up to 3 pages /
-  /// 60 results per call) so dense areas are not clipped at the 20-result
-  /// first-page limit. Google mandates a short delay before each subsequent
+  /// By default, fetches **only the first page** (up to 20 results) for the
+  /// fastest time-to-first-results.
+  ///
+  /// When [maxPages] > 1, follows `next_page_token` pagination (up to 3 pages /
+  /// 60 results per call). Google mandates a short delay before each subsequent
   /// page token becomes active; we wait [_pageTokenDelay] between requests.
   ///
   /// Each returned [PlaceModel] has [PlaceModel.distanceKm] pre-calculated
@@ -33,6 +33,7 @@ class PlacesService {
     required double lng,
     int radiusMeters = 1000,
     String? type,
+    int maxPages = 1,
   }) async {
     if (_apiKey.isEmpty) {
       throw Exception(
@@ -48,7 +49,8 @@ class PlacesService {
     // Google Places Nearby Search returns at most 20 results per page and up
     // to 3 pages (60 total). We exhaust all pages so dense areas like Taksim
     // are not silently clipped at the first-page limit.
-    for (int page = 0; page < 3; page++) {
+    final pagesToFetch = maxPages.clamp(1, 3);
+    for (int page = 0; page < pagesToFetch; page++) {
       if (page > 0 && nextPageToken == null) break;
 
       // Google requires a short delay before a page token becomes active.
@@ -111,7 +113,8 @@ double _distanceKm(double lat1, double lng1, double lat2, double lng2) {
   const earthRadiusKm = 6371.0;
   final dLat = _toRad(lat2 - lat1);
   final dLng = _toRad(lng2 - lng1);
-  final a = sin(dLat / 2) * sin(dLat / 2) +
+  final a =
+      sin(dLat / 2) * sin(dLat / 2) +
       cos(_toRad(lat1)) * cos(_toRad(lat2)) * sin(dLng / 2) * sin(dLng / 2);
   return earthRadiusKm * 2 * atan2(sqrt(a), sqrt(1 - a));
 }
