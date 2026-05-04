@@ -22,9 +22,18 @@ Valid mode values: "companion", "informational", "monitor"
 async def supervisor_node(state: ActiveState) -> dict:
     packet = state["packet"]
     llm = state["llm"]
+    modality = packet.input.modality
+
+    # Deterministic routing — skip LLM call for unambiguous modalities
+    if modality == "ar_tap":
+        log.AGENT.info("[SUPERVISOR] modality=ar_tap → mode=informational (fast-path)")
+        return {"mode": "informational"}
+    if modality == "auto":
+        log.AGENT.info("[SUPERVISOR] modality=auto → mode=monitor (fast-path)")
+        return {"mode": "monitor"}
 
     user_message = (
-        f"modality={packet.input.modality}\n"
+        f"modality={modality}\n"
         f"text={packet.input.text!r}\n"
         f"ar_tap_place_id={packet.input.ar_tap.place_id if packet.input.ar_tap else 'none'}"
     )
@@ -39,5 +48,5 @@ async def supervisor_node(state: ActiveState) -> dict:
     except Exception as exc:
         log.AGENT.warning(f"[SUPERVISOR] Routing failed, defaulting to companion: {exc}")
 
-    log.AGENT.info(f"[SUPERVISOR] modality={packet.input.modality} → mode={mode}")
+    log.AGENT.info(f"[SUPERVISOR] modality={modality} → mode={mode}")
     return {"mode": mode}

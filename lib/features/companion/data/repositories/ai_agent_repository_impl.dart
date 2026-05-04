@@ -50,9 +50,19 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   }) async {
     final startedAt = DateTime.now();
 
-    final supabaseUser = Supabase.instance.client.auth.currentUser;
-    final accessToken = Supabase.instance.client.auth.currentSession?.accessToken;
-    final userId = supabaseUser?.id ?? await _session.userId();
+    // Ensure we have a fresh session — the SDK may not have auto-refreshed yet.
+    var session = Supabase.instance.client.auth.currentSession;
+    if (session == null || session.isExpired) {
+      try {
+        final refreshed = await Supabase.instance.client.auth.refreshSession();
+        session = refreshed.session;
+      } catch (_) {
+        session = null;
+      }
+    }
+    final accessToken = session?.accessToken;
+    final userId = session?.user.id ?? await _session.userId();
+    debugPrint('[AIAgent] auth: token=${accessToken != null ? "present (${accessToken.length} chars)" : "NULL"} userId=$userId');
 
     final packet = ContextPacketModel(
       userId: userId,
