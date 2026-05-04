@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
@@ -5,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.agent.graph import active_graph
 from app.api.dependencies import limiter
+from app.services.geocoding import reverse_geocode
 from app.middleware.supabase_auth import require_supabase_user
 from app.models.agent_response import AgentResponse
 from app.models.context_packet import ContextPacket
@@ -91,9 +93,9 @@ async def process_request(
         )
 
     try:
-        # ── Context rules (pre-graph, used by all nodes) ──────────────────────
+        # ── Pre-graph: context rules + reverse geocode (parallel) ────────────
         context_rules_tool = request.app.state.tools["evaluate_context_rules"]
-        context_rules_output = await context_rules_tool.execute({
+        context_rules_coro = context_rules_tool.execute({
             "step_count": packet.physical.step_count,
             "time_of_day": packet.physical.time_of_day,
             "weather_condition": packet.physical.weather.condition if packet.physical.weather else None,
@@ -101,6 +103,10 @@ async def process_request(
             "latitude": packet.location.latitude,
             "longitude": packet.location.longitude,
         })
+        geocode_coro = reverse_geocode(packet.location.latitude, packet.location.longitude)
+        context_rules_output, location_name = await asyncio.gather(
+            context_rules_coro, geocode_coro
+        )
 
         # ── Graph invocation ──────────────────────────────────────────────────
         final_state = await active_graph.ainvoke({
@@ -109,6 +115,7 @@ async def process_request(
             "tools": request.app.state.tools,
             "memory_service": request.app.state.memory_service,
             "context_rules_output": context_rules_output,
+            "location_name": location_name,
             "mode": "",
             "memory_context": "none",
             "system_prompt": "",

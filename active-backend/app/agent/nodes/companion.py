@@ -38,7 +38,8 @@ async def companion_node(state: ActiveState) -> dict:
     else:
         memory_context = "none"
 
-    context = build_context_dict(packet, context_rules_output, memory_context=memory_context)
+    location_name: str = state.get("location_name", "")  # type: ignore[assignment]
+    context = build_context_dict(packet, context_rules_output, memory_context=memory_context, location_name=location_name)
     system_prompt = build_system_prompt("companion", context)
 
     tool_results: list[dict] = []

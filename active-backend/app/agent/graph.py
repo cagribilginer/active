@@ -16,6 +16,7 @@ class ActiveState(TypedDict):
 
     # ── Pre-computed in route handler ─────────────────────────────────────────
     context_rules_output: dict  # from evaluate_context_rules (fatigue, safety, weather)
+    location_name: str          # reverse-geocoded place name for system prompt
 
     # ── Computed (filled by nodes) ─────────────────────────────────────────────
     mode: str             # "companion" | "informational" | "monitor"

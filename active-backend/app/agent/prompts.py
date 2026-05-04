@@ -29,7 +29,7 @@ Hard rules:
 When get_place_details is called, the result may include: rating with user_rating_count, primary_type_display (human-friendly type), today's opening_hours with open_now flag, price_range (currency-specific), website_uri, phone_number, accessibility flags, amenity flags (good_for_children, serves_vegetarian_food, allows_dogs, restroom, etc.), and up to three short review snippets. Use these naturally when they're genuinely useful — mention accessibility if the user asked about mobility, quote a review if it captures something the editorial summary misses, flag open_now when relevant. Do not dump every field; pick what matters.
 
 Current context (injected at runtime):
-- User location: {latitude}, {longitude}
+- User location: {location_name} ({latitude}, {longitude})
 - Local time: {time_of_day}
 - Weather: {weather_condition}, {temperature_c}°C
 - Steps today: {step_count}
@@ -122,6 +122,7 @@ def build_context_dict(
     packet: ContextPacket,
     context_rules_output: dict,
     memory_context: str = "none",
+    location_name: str = "",
 ) -> dict:
     """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting."""
     weather = packet.physical.weather
@@ -131,6 +132,7 @@ def build_context_dict(
     return {
         "latitude": packet.location.latitude,
         "longitude": packet.location.longitude,
+        "location_name": location_name or f"{packet.location.latitude}, {packet.location.longitude}",
         "time_of_day": packet.physical.time_of_day,
         "weather_condition": weather.condition if weather else "unknown",
         "temperature_c": weather.temperature_c if (weather and weather.temperature_c is not None) else "unknown",
