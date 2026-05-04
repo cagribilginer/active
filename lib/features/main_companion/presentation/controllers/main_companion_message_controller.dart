@@ -35,6 +35,7 @@ class MainCompanionMessageController {
     required WidgetRef ref,
     required String text,
     String modality = 'text',
+    String? mention,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -48,6 +49,7 @@ class MainCompanionMessageController {
       text: trimmed,
       isStreaming: false,
       timestamp: DateTime.now(),
+      mention: mention,
     );
     ref.read(chatMessagesProvider.notifier).state = [
       ...ref.read(chatMessagesProvider),
@@ -71,8 +73,10 @@ class MainCompanionMessageController {
       final idx = current.indexWhere((m) => m.id == placeholderId);
       if (idx < 0) return;
       final updated = List<ChatMessage>.from(current);
-      updated[idx] =
-          updated[idx].copyWith(text: value, isStreaming: isStreaming);
+      updated[idx] = updated[idx].copyWith(
+        text: value,
+        isStreaming: isStreaming,
+      );
       ref.read(chatMessagesProvider.notifier).state = updated;
     }
 

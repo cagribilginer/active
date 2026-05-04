@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -218,13 +219,50 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     setState(() => _isArViewReady = true);
   }
 
-  Future<void> _openChatPage() async {
+  Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
     // Clear the unread-response badge the instant the user navigates to chat.
     ref.read(hasUnreadResponseProvider.notifier).state = false;
     await Navigator.push<void>(
       context,
-      MaterialPageRoute<void>(builder: (_) => const MainCompanionChatPage()),
+      MaterialPageRoute<void>(
+        builder: (_) => MainCompanionChatPage(initialPlace: initialPlace),
+      ),
     );
+  }
+
+  void _onAskAIFromPoiCard() {
+    final place = _poiDetails;
+    _closePoiCard();
+    _openChatPage(initialPlace: place);
+  }
+
+  void _simulateArSphereTap() {
+    if (!mounted) return;
+    setState(() {
+      _poiCardExitDirection = 1.0;
+      _showPoiCard = true;
+      _loadingDetails = false;
+      _poiDetails = const PlaceDetails(
+        name: 'Mock POI Test Card',
+        types: ['restaurant', 'point_of_interest'],
+        rating: 4.6,
+        userRatingsTotal: 312,
+        isOpen: true,
+        placeId: 'mock-poi-id',
+        priceLevel: 2,
+        openingWeekdayText: [
+          'Monday: 9:00 AM - 10:00 PM',
+          'Tuesday: 9:00 AM - 10:00 PM',
+          'Wednesday: 9:00 AM - 10:00 PM',
+          'Thursday: 9:00 AM - 10:00 PM',
+          'Friday: 9:00 AM - 11:00 PM',
+          'Saturday: 10:00 AM - 11:00 PM',
+          'Sunday: 10:00 AM - 9:00 PM',
+        ],
+        crowdLevel: 'Moderate',
+        recommendedPath: 'Scenic route',
+      );
+    });
   }
 
   Future<void> _pauseAr() async {
@@ -365,6 +403,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               ),
             ),
 
+            if (kDebugMode)
+              Positioned(
+                top: 12,
+                left: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: _NeoIconButton(
+                    icon: Icons.touch_app_rounded,
+                    onTap: _simulateArSphereTap,
+                  ),
+                ),
+              ),
+
             // ── 2D mini-map — shown only while a navigation route is active
             // AND the polyline has been successfully parsed (non-empty).
             // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
@@ -443,6 +494,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                         _poiCardExitDirection = direction;
                       },
                       onClose: _closePoiCard,
+                      onAskAI: _onAskAIFromPoiCard,
                     ),
                   ),
                 ),

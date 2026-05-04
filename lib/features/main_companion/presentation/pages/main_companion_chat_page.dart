@@ -5,30 +5,51 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/main_companion/presentation/utils/poi_suggestion_generator.dart';
 import 'package:active/features/main_companion/presentation/widgets/chat_message_list.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
 class MainCompanionChatPage extends ConsumerStatefulWidget {
-  const MainCompanionChatPage({super.key});
+  const MainCompanionChatPage({super.key, this.initialPlace});
+
+  /// Optional POI context. When provided, the chat opens with `@{name}`
+  /// pre-filled in the input and 3 category-specific suggestion pills above
+  /// the input bar.
+  final PlaceDetails? initialPlace;
 
   @override
   ConsumerState<MainCompanionChatPage> createState() =>
       _MainCompanionChatPageState();
 }
 
-class _MainCompanionChatPageState
-    extends ConsumerState<MainCompanionChatPage> {
-  final TextEditingController _inputController = TextEditingController();
+class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
+  late final _MentionTextEditingController _inputController;
   Timer? _autoSendTimer;
   late final dynamic _voiceNotifier;
+
+  List<String> _suggestions = const [];
+  bool _suggestionsVisible = false;
 
   @override
   void initState() {
     super.initState();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
+
+    final place = widget.initialPlace;
+    final mention = place != null ? '@${place.name} ' : null;
+    _inputController = _MentionTextEditingController(mention: mention);
+    if (place != null) {
+      _suggestions = PoiSuggestionGenerator.generateSuggestions(place);
+      _suggestionsVisible = true;
+      _inputController.text = mention!;
+      _inputController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _inputController.text.length),
+      );
+    }
   }
 
   @override
@@ -42,8 +63,34 @@ class _MainCompanionChatPageState
   Future<void> _handleSend(String text) async {
     if (text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    // Capture mention before clearing the controller.
+    final mention = _inputController.mention;
     _inputController.clear();
-    await MainCompanionMessageController.sendMessage(ref: ref, text: text);
+    if (_suggestionsVisible) {
+      setState(() => _suggestionsVisible = false);
+    }
+    await MainCompanionMessageController.sendMessage(
+      ref: ref,
+      text: text,
+      mention: mention,
+    );
+  }
+
+  void _onSuggestionTapped(String suggestion) {
+    final current = _inputController.text;
+    final needsSpace = current.isNotEmpty && !current.endsWith(' ');
+    final composed = '$current${needsSpace ? ' ' : ''}$suggestion';
+    _inputController.text = composed;
+    _inputController.selection = TextSelection.fromPosition(
+      TextPosition(offset: composed.length),
+    );
+
+    setState(() => _suggestionsVisible = false);
+
+    _autoSendTimer?.cancel();
+    _autoSendTimer = Timer(const Duration(milliseconds: 100), () {
+      if (mounted) _handleSend(_inputController.text.trim());
+    });
   }
 
   @override
@@ -72,12 +119,26 @@ class _MainCompanionChatPageState
       body: Column(
         children: [
           const Expanded(
-            child: _ChatBackground(
-              child: ChatMessageList(
-                chatMode: true,
+            child: _ChatBackground(child: ChatMessageList(chatMode: true)),
+          ),
+          if (_suggestionsVisible && _suggestions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Column(
+                children: [
+                  for (var i = 0; i < _suggestions.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _SuggestionPill(
+                        label: _suggestions[i],
+                        onTap: () => _onSuggestionTapped(_suggestions[i]),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ),
           SafeArea(
             top: false,
             child: CompanionInputBar(
@@ -97,9 +158,7 @@ class _MainCompanionChatPageState
       child: Container(
         decoration: const BoxDecoration(
           color: NeoColors.white,
-          border: Border(
-            bottom: BorderSide(color: NeoColors.black, width: 2),
-          ),
+          border: Border(bottom: BorderSide(color: NeoColors.black, width: 2)),
         ),
         child: SafeArea(
           bottom: false,
@@ -130,6 +189,40 @@ class _MainCompanionChatPageState
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MentionTextEditingController extends TextEditingController {
+  _MentionTextEditingController({this.mention});
+
+  final String? mention;
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final baseStyle = style ?? const TextStyle();
+    final currentText = text;
+    final mentionText = mention;
+
+    if (mentionText == null ||
+        mentionText.isEmpty ||
+        !currentText.startsWith(mentionText)) {
+      return TextSpan(text: currentText, style: baseStyle);
+    }
+
+    return TextSpan(
+      style: baseStyle,
+      children: [
+        TextSpan(
+          text: mentionText,
+          style: baseStyle.copyWith(color: Colors.blue),
+        ),
+        TextSpan(text: currentText.substring(mentionText.length)),
+      ],
     );
   }
 }
@@ -170,14 +263,14 @@ class _NeoBackButtonState extends State<_NeoBackButton> {
                     color: NeoColors.black,
                     offset: Offset(1.5, 1.5),
                     blurRadius: 0,
-                  )
+                  ),
                 ]
               : const [
                   BoxShadow(
                     color: NeoColors.black,
                     offset: Offset(3, 3),
                     blurRadius: 0,
-                  )
+                  ),
                 ],
         ),
         transform: _pressed
@@ -230,25 +323,85 @@ class _NeoMuteButtonState extends State<_NeoMuteButton> {
                     color: NeoColors.black,
                     offset: Offset(1.5, 1.5),
                     blurRadius: 0,
-                  )
+                  ),
                 ]
               : const [
                   BoxShadow(
                     color: NeoColors.black,
                     offset: Offset(3, 3),
                     blurRadius: 0,
-                  )
+                  ),
                 ],
         ),
         transform: _pressed
             ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
         child: Icon(
-          widget.muted
-              ? Icons.volume_off_outlined
-              : Icons.volume_up_outlined,
+          widget.muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
           size: 18,
           color: NeoColors.black,
+        ),
+      ),
+    );
+  }
+}
+
+// ── Suggestion pill (POI contextual quick-reply) ─────────────────────────────
+
+/// Neo-brutalist pill rendered above the chat input when a POI context is
+/// active. Tapping appends the [label] to the input and triggers an auto-send.
+class _SuggestionPill extends StatefulWidget {
+  const _SuggestionPill({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_SuggestionPill> createState() => _SuggestionPillState();
+}
+
+class _SuggestionPillState extends State<_SuggestionPill> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: NeoColors.black, width: 1.5),
+          boxShadow: _pressed
+              ? const []
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(2, 2),
+                    blurRadius: 0,
+                  ),
+                ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(2, 2, 0)
+            : Matrix4.identity(),
+        child: Text(
+          widget.label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: NeoColors.black,
+          ),
         ),
       ),
     );
@@ -263,10 +416,7 @@ class _ChatBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _DotGridPainter(),
-      child: child,
-    );
+    return CustomPaint(painter: _DotGridPainter(), child: child);
   }
 }
 
