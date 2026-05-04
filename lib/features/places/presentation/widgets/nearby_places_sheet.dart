@@ -4,8 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/poi_category_filter_provider.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/navigation/presentation/controllers/start_route_action.dart';
 import 'package:active/features/places/domain/place_category.dart';
 
@@ -338,6 +341,46 @@ class _PoiTile extends ConsumerWidget {
             PoiStatusChip(eval: eval),
             const SizedBox(width: 8),
           ],
+          FilledButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              final initialPlace = PlaceDetails(
+                name: poi.name,
+                types: poi.types,
+                placeId: poi.placeId,
+                rating: poi.rating,
+                userRatingsTotal: poi.userRatingsTotal,
+              );
+              ref.read(hasUnreadResponseProvider.notifier).state = false;
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      MainCompanionChatPage(initialPlace: initialPlace),
+                ),
+              );
+            },
+            child: const Icon(
+              Icons.chat_bubble_outline,
+              size: 16,
+              color: NeoColors.black,
+            ),
+            style: TextButton.styleFrom(
+              backgroundColor: NeoColors.white,
+              foregroundColor: NeoColors.black,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: const BorderSide(
+                  color: NeoColors.black,
+                  width: NeoDimensions.borderWidth,
+                ),
+              ),
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+          const SizedBox(width: 8),
           FilledButton(
             onPressed: () {
               // Dismiss immediately; route fetch is fire-and-forget and
