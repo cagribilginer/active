@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:active/core/di/service_locator.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -76,22 +75,39 @@ class MainCompanionMessageController {
       ref.read(chatMessagesProvider.notifier).state = updated;
     }
 
-    try {
-      await ref.read(locationNotifierProvider.notifier).fetch();
-      await ref.read(deviceStatusNotifierProvider.notifier).fetch();
+      if (!ref.read(ttsMutedProvider)) {
+        ref.read(ttsProvider.notifier).speak(accumulatedText).ignore();
+      }
+    } catch (e) {
+      final current = ref.read(chatMessagesProvider);
+      if (current.isNotEmpty &&
+          current.last.role == ChatRole.assistant &&
+          current.last.isStreaming) {
+        final updated = List<ChatMessage>.from(current);
 
-      final location = ref.read(locationNotifierProvider).valueOrNull;
-      final status = ref.read(deviceStatusNotifierProvider).valueOrNull;
+        final errorText = e.toString();
+        var userMessage = 'Sorry, something went wrong. Try again.';
 
-      if (location == null || status == null) {
-        throw StateError('Missing location or device status context.');
+        if (errorText.contains('429') ||
+            errorText.contains('RESOURCE_EXHAUSTED') ||
+            errorText.contains('quota')) {
+          userMessage =
+              'AI usage limit reached. Please wait a moment and try again.';
+        }
+
+        updated[updated.length - 1] = updated.last.copyWith(
+          text: userMessage,
+          isStreaming: false,
+        );
+        return;
       }
 
       final weather = await ref
           .read(weatherNotifierProvider.notifier)
           .fetchWeather(location.latitude, location.longitude);
 
-      final response = await getIt<AIAgentRepository>().processInteraction(
+      final response =
+          await GetIt.instance<AIAgentRepository>().processInteraction(
         text: trimmed,
         modality: modality,
         location: location,
@@ -105,7 +121,9 @@ class MainCompanionMessageController {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
       }
 
-      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
+      if (!ref.read(ttsProvider).isMuted && response.ttsText.isNotEmpty) {
+        // ignore: avoid_print — explicit console diagnostics for TTS pipeline
+        print('🎙️ Sending text to TTS: ${response.ttsText}');
         unawaited(ref.read(ttsProvider.notifier).speak(response.ttsText));
       }
 
@@ -115,18 +133,10 @@ class MainCompanionMessageController {
       );
     } catch (e) {
       debugPrint('[AIAgent] ❌ dispatch failed: $e');
-
-      final errorText = e.toString();
-      var userMessage =
-          'Sorry, the AI backend is unreachable right now. Please try again.';
-      if (errorText.contains('429') ||
-          errorText.contains('RESOURCE_EXHAUSTED') ||
-          errorText.contains('quota')) {
-        userMessage =
-            'AI usage limit reached. Please wait a moment and try again.';
-      }
-
-      replacePlaceholder(userMessage, isStreaming: false);
+      replacePlaceholder(
+        'Sorry, the AI backend is unreachable right now. Please try again.',
+        isStreaming: false,
+      );
     }
   }
 }
