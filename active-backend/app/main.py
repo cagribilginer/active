@@ -22,6 +22,7 @@ _VERSION = _compute_version()
 
 from app.agent.runner import AgentRunner
 from app.api.dependencies import limiter
+from app.api.v1.monitor_routes import router as monitor_router
 from app.api.v1.routes import router
 from app.config import get_settings
 from app.services.bedrock_client import BedrockClient
@@ -80,6 +81,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # ── Agent Runner (kept for backwards-compatible tooling) ──────────────────
     agent_runner = AgentRunner(llm, tools)
     app.state.agent_runner = agent_runner
+
+    # ── Safety Monitor Agent ──────────────────────────────────────────────────
+    from app.services.safety.bedrock_reasoner import BedrockSafetyReasoner
+    from app.services.safety.monitor_agent import MonitorAgent
+
+    safety_reasoner = BedrockSafetyReasoner(bedrock_client=llm)
+    monitor_agent = MonitorAgent(safety_reasoner=safety_reasoner)
+    app.state.monitor_agent = monitor_agent
+    log.API.info("MonitorAgent (safety) initialised")
 
     # ── Memory Service (Qdrant + Titan embeddings) ────────────────────────────
     memory_service = MemoryService(
@@ -158,3 +168,4 @@ async def healthz() -> dict:
 
 
 app.include_router(router, prefix="/v1")
+app.include_router(monitor_router, prefix="/v1")

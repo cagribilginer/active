@@ -17,7 +17,7 @@ class MonitorAgentService {
   Future<RouteWithSafety> evaluateRoutes(List<RouteResult> routes) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
-        '/api/monitor/evaluate-routes',
+        '/v1/monitor/evaluate-routes',
         data: {
           'routes': routes.map((r) => {
             'encodedPolyline': r.encodedPolyline,
@@ -50,7 +50,7 @@ class MonitorAgentService {
   ) async {
     try {
       final response = await _dio.post<Map<String, dynamic>>(
-        '/api/monitor/check-location',
+        '/v1/monitor/check-location',
         data: {
           'location': [location.latitude, location.longitude],
           'context': {'route_type': routeType},

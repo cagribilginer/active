@@ -110,7 +110,7 @@ void _setupDio() {
     final baseUrl = resolveBaseUrl();
     final effectiveBaseUrl = baseUrl.isNotEmpty
         ? baseUrl
-        : 'https://active-production-b82f.up.railway.app';
+        : 'https://api.active-study.duckdns.org';
 
     final dio = Dio(
       BaseOptions(

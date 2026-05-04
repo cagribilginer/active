@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 from app.models.safety import RouteEvaluation, SafetyAssessment
 from app.services.safety_interface import ISafetyReasoner
-from agents.monitor_agent import MonitorAgent
+from app.services.safety.monitor_agent import MonitorAgent
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -72,9 +72,9 @@ async def test_evaluate_route_safety_returns_safest(mock_safety_reasoner: AsyncM
     result = await agent.evaluate_route_safety(routes)
 
     assert result["primary_route"]["id"] == "route_2"
-    assert result["primary_assessment"].safety_score == 80
+    assert result["primary_assessment"]["safety_score"] == 80
 
-    alternative_scores = [a["assessment"].safety_score for a in result["alternatives"]]
+    alternative_scores = [a["assessment"]["safety_score"] for a in result["alternatives"]]
     assert alternative_scores == sorted(alternative_scores, reverse=True)
     assert 45 in alternative_scores
     assert 62 in alternative_scores
@@ -149,7 +149,7 @@ async def test_evaluate_route_safety_single_route(mock_safety_reasoner: AsyncMoc
     result = await agent.evaluate_route_safety([_make_route("only_route")])
 
     assert result["primary_route"]["id"] == "only_route"
-    assert result["primary_assessment"].safety_score == 70
+    assert result["primary_assessment"]["safety_score"] == 70
     assert result["alternatives"] == []
 
 
@@ -164,9 +164,9 @@ async def test_evaluate_route_safety_two_routes_one_alternative(mock_safety_reas
     routes = [_make_route("r1"), _make_route("r2")]
     result = await agent.evaluate_route_safety(routes)
 
-    assert result["primary_assessment"].safety_score == 60
+    assert result["primary_assessment"]["safety_score"] == 60
     assert len(result["alternatives"]) == 1
-    assert result["alternatives"][0]["assessment"].safety_score == 40
+    assert result["alternatives"][0]["assessment"]["safety_score"] == 40
 
 
 @pytest.mark.asyncio

@@ -81,10 +81,10 @@ class SafetyAlert {
 
   factory SafetyAlert.fromJson(Map<String, dynamic> json) {
     return SafetyAlert(
-      alert: json['alert'] as bool,
-      message: json['message'] as String,
-      severity: json['severity'] as String,
-      safetyScore: json['safety_score'] as int,
+      alert: json['alert'] as bool? ?? false,
+      message: json['message'] as String? ?? '',
+      severity: json['severity'] as String? ?? 'medium',
+      safetyScore: json['safety_score'] as int? ?? 100,
     );
   }
 
