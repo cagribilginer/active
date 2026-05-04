@@ -1,0 +1,35 @@
+{
+    "user_id": "6a9b01eb-b38b-4bb0-bd7a-56917c2644e9",
+    "session_id": "ff9e70c7-c76e-40b0-861a-4b99dd49fe6b",
+    "request_id": "b1c2d3e4-f5a6-7890-abcd-ef1234567890",
+    "timestamp": "2026-05-04T22:09:36.702592Z",
+    "input": {
+      "modality": "text",
+      "text": "hey",
+      "language": "en",
+      "place_id": null
+    },
+    "location": {
+      "latitude": 41.20435,
+      "longitude": 29.06912,
+      "accuracy_meters": 20.0,
+      "heading": 343.0,
+      "speed_mps": 0.0
+    },
+    "physical": {
+      "step_count": 0,
+      "time_of_day": "01:09",
+      "weather": {
+        "condition": "rain",
+        "temperature_c": 9.2,
+        "humidity_pct": 85.0
+      },
+      "battery_level": 0.8
+    },
+    "history": [],
+    "preferences": {
+      "interests": ["history", "food", "culture"],
+      "avoidances": [],
+      "pace": "moderate"
+    }
+  }
