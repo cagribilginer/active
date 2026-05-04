@@ -36,8 +36,7 @@ class CompanionInputBar extends ConsumerStatefulWidget {
   final bool chatMode;
 
   @override
-  ConsumerState<CompanionInputBar> createState() =>
-      _CompanionInputBarState();
+  ConsumerState<CompanionInputBar> createState() => _CompanionInputBarState();
 }
 
 class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
@@ -96,7 +95,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
           ],
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             // Text field
             Expanded(
@@ -106,6 +105,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                   controller: widget.controller,
                   maxLines: 3,
                   minLines: 1,
+                  textAlignVertical: TextAlignVertical.center,
                   enabled: !isProcessing,
                   textInputAction: TextInputAction.newline,
                   cursorColor: NeoColors.black,
@@ -118,8 +118,8 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                     hintText: isProcessing
                         ? 'Transcribing…'
                         : isListening
-                            ? 'Listening…'
-                            : 'Ask your companion…',
+                        ? 'Listening…'
+                        : 'Ask your companion…',
                     hintStyle: GoogleFonts.inter(
                       fontSize: 15,
                       color: NeoColors.textHint,
@@ -129,7 +129,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                     focusedBorder: InputBorder.none,
                     disabledBorder: InputBorder.none,
                     filled: false,
-                    contentPadding: EdgeInsets.zero,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 2),
                     isDense: true,
                   ),
                   onSubmitted: (_) => _send(),
@@ -187,8 +187,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 250),
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: 0.38),
               borderRadius: BorderRadius.circular(24),
@@ -200,7 +199,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
               ),
             ),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
                   child: Material(
@@ -209,6 +208,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                       controller: widget.controller,
                       maxLines: 3,
                       minLines: 1,
+                      textAlignVertical: TextAlignVertical.center,
                       enabled: !isProcessing,
                       textInputAction: TextInputAction.newline,
                       cursorColor: Colors.white,
@@ -221,8 +221,8 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                         hintText: isProcessing
                             ? 'Transcribing…'
                             : isListening
-                                ? 'Listening…'
-                                : 'Ask your companion…',
+                            ? 'Listening…'
+                            : 'Ask your companion…',
                         hintStyle: const TextStyle(
                           color: Colors.white54,
                           fontSize: 15,
@@ -233,7 +233,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                         disabledBorder: InputBorder.none,
                         filled: false,
                         fillColor: Colors.transparent,
-                        contentPadding: EdgeInsets.zero,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 2),
                         isDense: true,
                       ),
                       onSubmitted: (_) => _send(),
@@ -303,9 +303,7 @@ class _MicButton extends StatelessWidget {
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: isListening
-                ? AppColors.error
-                : NeoColors.limeYellow,
+            color: isListening ? AppColors.error : NeoColors.limeYellow,
             shape: BoxShape.circle,
             border: Border.all(color: NeoColors.black, width: 1.5),
           ),
@@ -340,15 +338,15 @@ class _MicButton extends StatelessWidget {
           color: isListening
               ? AppColors.error.withValues(alpha: 0.90)
               : isProcessing
-                  ? AppColors.primary.withValues(alpha: 0.50)
-                  : Colors.white.withValues(alpha: 0.15),
+              ? AppColors.primary.withValues(alpha: 0.50)
+              : Colors.white.withValues(alpha: 0.15),
           boxShadow: isListening
               ? [
                   BoxShadow(
                     color: AppColors.error.withValues(alpha: 0.40),
                     blurRadius: 12,
                     spreadRadius: 2,
-                  )
+                  ),
                 ]
               : null,
         ),
@@ -408,11 +406,7 @@ class _SendButton extends StatelessWidget {
           shape: BoxShape.circle,
           color: AppColors.primary,
         ),
-        child: const Icon(
-          Icons.send_rounded,
-          color: Colors.white,
-          size: 18,
-        ),
+        child: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
       ),
     );
   }

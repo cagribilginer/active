@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/ar_experience/data/models/opening_status.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
@@ -45,35 +46,39 @@ class NearbyPlacesSheet extends ConsumerWidget {
       builder: (context, scrollController) {
         return Container(
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            color: NeoColors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+            border: Border.all(
+              color: NeoColors.black,
+              width: NeoDimensions.borderWidth,
+            ),
+            boxShadow: [NeoShadows.hard],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _DragHandle(),
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 8,
+                ),
                 child: Row(
                   children: [
-                    Text(
-                      'Nearby Places',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                    Text('Nearby Places', style: NeoTextStyles.titleMd),
                     const Spacer(),
                     Text(
                       '${pois.length}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Colors.grey,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      style: NeoTextStyles.bodySm.copyWith(
+                        color: NeoColors.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ],
                 ),
               ),
               const _CategoryChipRow(),
-              const Divider(height: 1),
+              const Divider(height: 1, color: NeoColors.black),
               Expanded(
                 child: pois.isEmpty
                     ? const _EmptyState()
@@ -81,8 +86,11 @@ class NearbyPlacesSheet extends ConsumerWidget {
                         controller: scrollController,
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         itemCount: pois.length,
-                        separatorBuilder: (_, __) =>
-                            const Divider(indent: 72, endIndent: 16),
+                        separatorBuilder: (_, __) => const Divider(
+                          indent: 72,
+                          endIndent: 16,
+                          color: Color(0x220D0D0D),
+                        ),
                         itemBuilder: (context, i) => _PoiTile(poi: pois[i]),
                       ),
               ),
@@ -119,36 +127,89 @@ class _CategoryChipRow extends ConsumerWidget {
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
           if (i == PlaceCategory.pillars.length) {
-            return ActionChip(
-              avatar: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('Show all'),
-              onPressed: notifier.enableAll,
+            return _NeoCategoryButton(
+              iconData: Icons.refresh_rounded,
+              label: 'Show all',
+              backgroundColor: NeoColors.limeYellow,
+              borderColor: NeoColors.black,
+              iconColor: NeoColors.black,
+              textColor: NeoColors.black,
+              onTap: notifier.enableAll,
             );
           }
           final category = PlaceCategory.pillars[i];
           final enabled = active.contains(category);
-          return FilterChip(
-            selected: enabled,
-            onSelected: (_) => notifier.toggle(category),
-            avatar: Icon(
-              category.icon,
-              size: 18,
-              color: enabled ? Colors.white : category.color,
-            ),
-            label: Text(category.label),
-            labelStyle: TextStyle(
-              color: enabled ? Colors.white : null,
-              fontWeight: FontWeight.w600,
-            ),
-            selectedColor: category.color,
-            checkmarkColor: Colors.white,
-            showCheckmark: false,
-            backgroundColor: category.color.withValues(alpha: 0.08),
-            side: BorderSide(
-              color: enabled ? category.color : category.color.withValues(alpha: 0.3),
-            ),
+          return _NeoCategoryButton(
+            iconData: category.icon,
+            label: category.label,
+            backgroundColor: enabled
+                ? category.color.withValues(alpha: 0.12)
+                : NeoColors.white,
+            borderColor: enabled
+                ? category.color.withValues(alpha: 0.55)
+                : category.color.withValues(alpha: 0.25),
+            iconColor: category.color,
+            textColor: enabled ? category.color : NeoColors.textSecondary,
+            onTap: () => notifier.toggle(category),
           );
         },
+      ),
+    );
+  }
+}
+
+class _NeoCategoryButton extends StatelessWidget {
+  const _NeoCategoryButton({
+    required this.iconData,
+    required this.label,
+    required this.backgroundColor,
+    required this.borderColor,
+    required this.iconColor,
+    required this.textColor,
+    required this.onTap,
+  });
+
+  final IconData iconData;
+  final String label;
+  final Color backgroundColor;
+  final Color borderColor;
+  final Color iconColor;
+  final Color textColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: backgroundColor,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: borderColor,
+              width: NeoDimensions.borderWidth,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(iconData, size: 17, color: iconColor),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: NeoTextStyles.bodySm.copyWith(
+                  color: textColor,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -163,7 +224,7 @@ class _DragHandle extends StatelessWidget {
         width: 40,
         height: 4,
         decoration: BoxDecoration(
-          color: Colors.grey.shade400,
+          color: NeoColors.black.withValues(alpha: 0.25),
           borderRadius: BorderRadius.circular(2),
         ),
       ),
@@ -185,26 +246,18 @@ class _PoiTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final category = poi.category;
-    final eval      = poi.openingEval;
+    final eval = poi.openingEval;
 
     final distLabel = poi.distanceKm != null
         ? '${(poi.distanceKm! * 1000).round()} m away'
         : null;
 
-    // Subtitle: prefer today's exact hours range (when the Hive record has been
-    // enriched via a previous Place Details fetch), then fall back to
-    // category + distance.
+    // Keep distance/category on one row and render hours on its own row so
+    // longer opening ranges do not collide with distance text.
     final hoursLabel = eval.todayHours;
-    final String subtitle;
-    if (hoursLabel != null && distLabel != null) {
-      subtitle = '$hoursLabel · $distLabel';
-    } else if (hoursLabel != null) {
-      subtitle = hoursLabel;
-    } else if (distLabel != null) {
-      subtitle = '${category.label} · $distLabel';
-    } else {
-      subtitle = category.label;
-    }
+    final String subtitle = distLabel != null
+        ? '${category.label} · $distLabel'
+        : category.label;
 
     final rating = poi.rating;
     final reviewCount = poi.userRatingsTotal;
@@ -214,9 +267,9 @@ class _PoiTile extends ConsumerWidget {
       leading: _CategoryAvatar(category: category, dim: eval.shouldDim),
       title: Text(
         poi.name,
-        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+        style: NeoTextStyles.bodyMd.copyWith(
           fontWeight: FontWeight.w600,
-          color: eval.shouldDim ? Colors.grey.shade500 : null,
+          color: eval.shouldDim ? NeoColors.textHint : NeoColors.textPrimary,
         ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -227,32 +280,50 @@ class _PoiTile extends ConsumerWidget {
         children: [
           Text(
             subtitle,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Colors.grey.shade600,
+            style: NeoTextStyles.bodySm.copyWith(
+              color: NeoColors.textSecondary,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
+          if (hoursLabel != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              hoursLabel,
+              style: NeoTextStyles.bodySm.copyWith(
+                color: NeoColors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
           if (rating != null) ...[
             const SizedBox(height: 3),
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.star_rounded, size: 13, color: Color(0xFFFFCC00)),
+                const Icon(
+                  Icons.star_rounded,
+                  size: 13,
+                  color: Color(0xFFFFCC00),
+                ),
                 const SizedBox(width: 3),
                 Text(
                   rating.toStringAsFixed(1),
-                  style: const TextStyle(
-                    fontSize: 12,
+                  style: NeoTextStyles.bodySm.copyWith(
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF374151),
+                    color: NeoColors.textPrimary,
                   ),
                 ),
                 if (reviewCount != null) ...[
                   const SizedBox(width: 3),
                   Text(
                     '(${_formatCount(reviewCount)})',
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                    style: NeoTextStyles.bodySm.copyWith(
+                      color: NeoColors.textHint,
+                      fontSize: 11,
+                    ),
                   ),
                 ],
               ],
@@ -267,16 +338,28 @@ class _PoiTile extends ConsumerWidget {
             PoiStatusChip(eval: eval),
             const SizedBox(width: 8),
           ],
-          FilledButton.tonalIcon(
+          FilledButton(
             onPressed: () {
               // Dismiss immediately; route fetch is fire-and-forget and
               // publishes its result via activeRouteProvider.
               Navigator.of(context).pop();
               startRouteToPoi(ref, poi);
             },
-            icon: const Icon(Icons.navigation_rounded, size: 16),
-            label: const Text('Go'),
-            style: FilledButton.styleFrom(
+            child: const Icon(
+              Icons.navigation_rounded,
+              size: 16,
+              color: NeoColors.black,
+            ),
+            style: TextButton.styleFrom(
+              backgroundColor: NeoColors.limeYellow,
+              foregroundColor: NeoColors.black,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: const BorderSide(
+                  color: NeoColors.black,
+                  width: NeoDimensions.borderWidth,
+                ),
+              ),
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               minimumSize: const Size(0, 32),
@@ -293,7 +376,7 @@ class _CategoryAvatar extends StatelessWidget {
   const _CategoryAvatar({required this.category, this.dim = false});
 
   final PlaceCategory category;
-  final bool          dim;
+  final bool dim;
 
   @override
   Widget build(BuildContext context) {
@@ -303,11 +386,15 @@ class _CategoryAvatar extends StatelessWidget {
         width: 40,
         height: 40,
         decoration: BoxDecoration(
-          color: dim ? Colors.grey.shade400 : category.color,
+          color: dim ? NeoColors.textHint : category.color,
           shape: BoxShape.circle,
+          border: Border.all(
+            color: NeoColors.black,
+            width: NeoDimensions.borderWidth,
+          ),
         ),
         alignment: Alignment.center,
-        child: Icon(category.icon, color: Colors.white, size: 22),
+        child: Icon(category.icon, color: NeoColors.black, size: 22),
       ),
     );
   }
@@ -324,27 +411,23 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.explore_outlined,
-              color: Colors.grey.shade400,
-              size: 48,
-            ),
+            Icon(Icons.explore_outlined, color: NeoColors.textHint, size: 48),
             const SizedBox(height: 12),
             Text(
               'No active POIs nearby.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Colors.grey.shade600,
-                    fontWeight: FontWeight.w600,
-                  ),
+              style: NeoTextStyles.bodyMd.copyWith(
+                color: NeoColors.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 6),
             Text(
               'Walk outside and wait for the AR session to acquire GPS, or '
               're-enable a category in the chips above.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Colors.grey.shade600,
-                  ),
+              style: NeoTextStyles.bodySm.copyWith(
+                color: NeoColors.textSecondary,
+              ),
               textAlign: TextAlign.center,
             ),
           ],
