@@ -1315,6 +1315,7 @@ class ArSessionService {
     _vpsStatusSub = null;
     _nativeNodeTapSub?.cancel();
     _nativeNodeTapSub = null;
+    await _controller?.pauseSession();
     _controller?.dispose();
     _controller = null;
 
@@ -1451,7 +1452,9 @@ class ArSessionService {
     _accuracyPollTimer?.cancel();
     _vpsStatusSub?.cancel();
     _nativeNodeTapSub?.cancel();
+    await _controller?.pauseSession();
     _controller?.dispose();
+    _controller = null;
     _isInitialized = false;
 
     await _confidenceController.close();
