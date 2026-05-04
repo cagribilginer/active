@@ -12,8 +12,7 @@ part of 'history_turn_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
-);
+    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
 
 HistoryTurnModel _$HistoryTurnModelFromJson(Map<String, dynamic> json) {
   return _HistoryTurnModel.fromJson(json);
@@ -27,12 +26,8 @@ mixin _$HistoryTurnModel {
   /// Message content for this turn.
   String get text => throw _privateConstructorUsedError;
 
-  /// Serializes this HistoryTurnModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-
-  /// Create a copy of HistoryTurnModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   $HistoryTurnModelCopyWith<HistoryTurnModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -40,9 +35,8 @@ mixin _$HistoryTurnModel {
 /// @nodoc
 abstract class $HistoryTurnModelCopyWith<$Res> {
   factory $HistoryTurnModelCopyWith(
-    HistoryTurnModel value,
-    $Res Function(HistoryTurnModel) then,
-  ) = _$HistoryTurnModelCopyWithImpl<$Res, HistoryTurnModel>;
+          HistoryTurnModel value, $Res Function(HistoryTurnModel) then) =
+      _$HistoryTurnModelCopyWithImpl<$Res, HistoryTurnModel>;
   @useResult
   $Res call({String role, String text});
 }
@@ -57,34 +51,31 @@ class _$HistoryTurnModelCopyWithImpl<$Res, $Val extends HistoryTurnModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
-  /// Create a copy of HistoryTurnModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
-  $Res call({Object? role = null, Object? text = null}) {
-    return _then(
-      _value.copyWith(
-            role: null == role
-                ? _value.role
-                : role // ignore: cast_nullable_to_non_nullable
-                      as String,
-            text: null == text
-                ? _value.text
-                : text // ignore: cast_nullable_to_non_nullable
-                      as String,
-          )
-          as $Val,
-    );
+  $Res call({
+    Object? role = null,
+    Object? text = null,
+  }) {
+    return _then(_value.copyWith(
+      role: null == role
+          ? _value.role
+          : role // ignore: cast_nullable_to_non_nullable
+              as String,
+      text: null == text
+          ? _value.text
+          : text // ignore: cast_nullable_to_non_nullable
+              as String,
+    ) as $Val);
   }
 }
 
 /// @nodoc
 abstract class _$$HistoryTurnModelImplCopyWith<$Res>
     implements $HistoryTurnModelCopyWith<$Res> {
-  factory _$$HistoryTurnModelImplCopyWith(
-    _$HistoryTurnModelImpl value,
-    $Res Function(_$HistoryTurnModelImpl) then,
-  ) = __$$HistoryTurnModelImplCopyWithImpl<$Res>;
+  factory _$$HistoryTurnModelImplCopyWith(_$HistoryTurnModelImpl value,
+          $Res Function(_$HistoryTurnModelImpl) then) =
+      __$$HistoryTurnModelImplCopyWithImpl<$Res>;
   @override
   @useResult
   $Res call({String role, String text});
@@ -94,28 +85,26 @@ abstract class _$$HistoryTurnModelImplCopyWith<$Res>
 class __$$HistoryTurnModelImplCopyWithImpl<$Res>
     extends _$HistoryTurnModelCopyWithImpl<$Res, _$HistoryTurnModelImpl>
     implements _$$HistoryTurnModelImplCopyWith<$Res> {
-  __$$HistoryTurnModelImplCopyWithImpl(
-    _$HistoryTurnModelImpl _value,
-    $Res Function(_$HistoryTurnModelImpl) _then,
-  ) : super(_value, _then);
+  __$$HistoryTurnModelImplCopyWithImpl(_$HistoryTurnModelImpl _value,
+      $Res Function(_$HistoryTurnModelImpl) _then)
+      : super(_value, _then);
 
-  /// Create a copy of HistoryTurnModel
-  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
-  $Res call({Object? role = null, Object? text = null}) {
-    return _then(
-      _$HistoryTurnModelImpl(
-        role: null == role
-            ? _value.role
-            : role // ignore: cast_nullable_to_non_nullable
-                  as String,
-        text: null == text
-            ? _value.text
-            : text // ignore: cast_nullable_to_non_nullable
-                  as String,
-      ),
-    );
+  $Res call({
+    Object? role = null,
+    Object? text = null,
+  }) {
+    return _then(_$HistoryTurnModelImpl(
+      role: null == role
+          ? _value.role
+          : role // ignore: cast_nullable_to_non_nullable
+              as String,
+      text: null == text
+          ? _value.text
+          : text // ignore: cast_nullable_to_non_nullable
+              as String,
+    ));
   }
 }
 
@@ -149,48 +138,43 @@ class _$HistoryTurnModelImpl implements _HistoryTurnModel {
             (identical(other.text, text) || other.text == text));
   }
 
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   int get hashCode => Object.hash(runtimeType, role, text);
 
-  /// Create a copy of HistoryTurnModel
-  /// with the given fields replaced by the non-null parameter values.
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   @override
   @pragma('vm:prefer-inline')
   _$$HistoryTurnModelImplCopyWith<_$HistoryTurnModelImpl> get copyWith =>
       __$$HistoryTurnModelImplCopyWithImpl<_$HistoryTurnModelImpl>(
-        this,
-        _$identity,
-      );
+          this, _$identity);
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$HistoryTurnModelImplToJson(this);
+    return _$$HistoryTurnModelImplToJson(
+      this,
+    );
   }
 }
 
 abstract class _HistoryTurnModel implements HistoryTurnModel {
-  const factory _HistoryTurnModel({
-    required final String role,
-    required final String text,
-  }) = _$HistoryTurnModelImpl;
+  const factory _HistoryTurnModel(
+      {required final String role,
+      required final String text}) = _$HistoryTurnModelImpl;
 
   factory _HistoryTurnModel.fromJson(Map<String, dynamic> json) =
       _$HistoryTurnModelImpl.fromJson;
 
-  /// Speaker role: "user" or "assistant".
   @override
+
+  /// Speaker role: "user" or "assistant".
   String get role;
+  @override
 
   /// Message content for this turn.
-  @override
   String get text;
-
-  /// Create a copy of HistoryTurnModel
-  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(includeFromJson: false, includeToJson: false)
+  @JsonKey(ignore: true)
   _$$HistoryTurnModelImplCopyWith<_$HistoryTurnModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

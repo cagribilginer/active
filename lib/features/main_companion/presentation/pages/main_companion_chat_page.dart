@@ -34,6 +34,10 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
   List<String> _suggestions = const [];
   bool _suggestionsVisible = false;
 
+  /// Preserved from [MainCompanionChatPage.initialPlace] so it can be forwarded
+  /// to [MainCompanionMessageController.sendMessage] on the first send.
+  String? _initialPlaceId;
+
   @override
   void initState() {
     super.initState();
@@ -43,6 +47,10 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
     final mention = place != null ? '@${place.name} ' : null;
     _inputController = _MentionTextEditingController(mention: mention);
     if (place != null) {
+      _initialPlaceId = place.placeId;
+      debugPrint(
+        '[Chat] 🏛️ Initialized with POI: name=${place.name}, placeId=$_initialPlaceId',
+      );
       _suggestions = PoiSuggestionGenerator.generateSuggestions(place);
       _suggestionsVisible = true;
       _inputController.text = mention!;
@@ -63,8 +71,17 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
   Future<void> _handleSend(String text) async {
     if (text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    // Capture mention before clearing the controller.
+    // Capture mention + placeId before clearing the controller.
     final mention = _inputController.mention;
+    // placeId is only relevant when the mention prefix is still present in the
+    // message; clear it afterwards so subsequent messages don't re-attach it.
+    final placeId =
+        (mention != null && text.trimLeft().startsWith(mention.trimRight()))
+        ? _initialPlaceId
+        : null;
+    debugPrint(
+      '[Chat] 📤 Sending message: text="$text", mention="$mention", placeId="$placeId"',
+    );
     _inputController.clear();
     if (_suggestionsVisible) {
       setState(() => _suggestionsVisible = false);
@@ -73,6 +90,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
       ref: ref,
       text: text,
       mention: mention,
+      placeId: placeId,
     );
   }
 

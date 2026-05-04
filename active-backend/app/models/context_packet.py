@@ -20,6 +20,7 @@ class InputData(BaseModel):
     text: str
     language: str = "en"
     ar_tap: ArTapData | None = None
+    place_id: str | None = None
 
 
 class LocationData(BaseModel):
