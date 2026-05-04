@@ -14,7 +14,8 @@ async def monitor_node(state: ActiveState) -> dict:
 
     monitor_tools = {k: v for k, v in all_tools.items() if k in _MONITOR_TOOLS}
 
-    context = build_context_dict(packet, context_rules_output)
+    location_name: str = state.get("location_name", "")  # type: ignore[assignment]
+    context = build_context_dict(packet, context_rules_output, location_name=location_name)
     system_prompt = build_system_prompt("monitor", context)
     history = build_conversation_history(packet)
     user_message = _build_user_message(packet)
