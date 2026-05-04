@@ -14,13 +14,13 @@ import 'package:active/features/ar_experience/presentation/widgets/vps_unavailab
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
+import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
-import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
-import 'package:active/features/main_companion/presentation/widgets/companion_mute_button.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
@@ -290,8 +290,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       final last = next.last;
       if (last.role != ChatRole.assistant ||
           last.isStreaming ||
-          last.text.isEmpty)
+          last.text.isEmpty) {
         return;
+      }
       final prevIdx = prev.indexWhere((m) => m.id == last.id);
       if (prevIdx >= 0 && prev[prevIdx].isStreaming) {
         ref.read(hasUnreadResponseProvider.notifier).state = true;
