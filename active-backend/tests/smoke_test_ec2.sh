@@ -14,7 +14,7 @@
 #     -d '{"email":"your@email.com","password":"yourpassword"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 # ---------------------------------------------------------------------------
 
-set -euo pipefail
+set -uo pipefail
 
 BASE_URL="https://api.active-study.duckdns.org"
 JWT="${JWT:-}"
@@ -27,8 +27,8 @@ RED='\033[0;31m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-pass() { echo -e "${GREEN}  ✓ $1${NC}"; ((PASS++)); }
-fail() { echo -e "${RED}  ✗ $1${NC}"; ((FAIL++)); }
+pass() { echo -e "${GREEN}  ✓ $1${NC}"; PASS=$((PASS+1)); }
+fail() { echo -e "${RED}  ✗ $1${NC}"; FAIL=$((FAIL+1)); }
 header() { echo -e "\n${YELLOW}── $1 ──${NC}"; }
 
 # ── auth header ──────────────────────────────────────────────────────────────
