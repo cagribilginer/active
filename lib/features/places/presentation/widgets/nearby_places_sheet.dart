@@ -255,12 +255,9 @@ class _PoiTile extends ConsumerWidget {
         ? '${(poi.distanceKm! * 1000).round()} m away'
         : null;
 
-    // Keep distance/category on one row and render hours on its own row so
-    // longer opening ranges do not collide with distance text.
+    // Keep distance on one row and render hours on its own row so longer
+    // opening ranges do not collide with distance text.
     final hoursLabel = eval.todayHours;
-    final String subtitle = distLabel != null
-        ? '${category.label} · $distLabel'
-        : category.label;
 
     final rating = poi.rating;
     final reviewCount = poi.userRatingsTotal;
@@ -281,14 +278,15 @@ class _PoiTile extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            subtitle,
-            style: NeoTextStyles.bodySm.copyWith(
-              color: NeoColors.textSecondary,
+          if (distLabel != null)
+            Text(
+              distLabel,
+              style: NeoTextStyles.bodySm.copyWith(
+                color: NeoColors.textSecondary,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
           if (hoursLabel != null) ...[
             const SizedBox(height: 2),
             Text(
