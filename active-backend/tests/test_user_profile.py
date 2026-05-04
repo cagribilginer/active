@@ -230,15 +230,15 @@ async def test_update_returns_fallback_when_supabase_unreachable() -> None:
     assert result["profile_source"] == "default_fallback"
 
 
-# ── Gemini declarations ───────────────────────────────────────────────────────
+# ── Tool schema declarations ─────────────────────────────────────────────────
 
-def test_get_tool_gemini_declaration(get_tool: UserProfileTool) -> None:
-    decl = get_tool.to_gemini_declaration()
+def test_get_tool_schema(get_tool: UserProfileTool) -> None:
+    decl = get_tool.to_tool_schema()
     assert decl["name"] == "get_user_profile"
     assert "user_id" in decl["parameters"]["required"]
 
 
-def test_update_tool_gemini_declaration(update_tool: UpdateUserProfileTool) -> None:
-    decl = update_tool.to_gemini_declaration()
+def test_update_tool_schema(update_tool: UpdateUserProfileTool) -> None:
+    decl = update_tool.to_tool_schema()
     assert decl["name"] == "update_user_profile"
     assert "user_id" in decl["parameters"]["required"]

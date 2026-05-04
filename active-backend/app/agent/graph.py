@@ -10,7 +10,7 @@ from app.models.context_packet import ContextPacket
 class ActiveState(TypedDict):
     # ── Input (populated before graph invocation) ─────────────────────────────
     packet: ContextPacket
-    gemini: Any           # BedrockClient — not serialized, passed by reference
+    llm: Any              # BedrockClient — not serialized, passed by reference
     tools: Any            # dict[str, Tool]
     memory_service: Any   # MemoryService
 

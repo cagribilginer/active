@@ -28,11 +28,11 @@ def _packet(modality: str, text: str = "", place_id: str = "") -> ContextPacket:
     return ContextPacket.model_validate(data)
 
 
-def _mock_gemini(json_response: dict) -> MagicMock:
-    gemini = MagicMock()
-    gemini.generate_json = AsyncMock(return_value=json.dumps(json_response))
-    gemini.generate_with_tool_loop = AsyncMock(return_value="stub reply")
-    return gemini
+def _mock_llm(json_response: dict) -> MagicMock:
+    llm = MagicMock()
+    llm.generate_json = AsyncMock(return_value=json.dumps(json_response))
+    llm.generate_with_tool_loop = AsyncMock(return_value="stub reply")
+    return llm
 
 
 def test_graph_compiles() -> None:
@@ -49,10 +49,10 @@ def test_graph_has_nodes() -> None:
 
 @pytest.mark.asyncio
 async def test_supervisor_routes_ar_tap_to_informational() -> None:
-    gemini = _mock_gemini({"mode": "informational"})
+    llm = _mock_llm({"mode": "informational"})
     state = await active_graph.ainvoke({
         "packet": _packet("ar_tap", place_id="ChIJJxwBkr65yhQRrk9EN29vbiM"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "mode": "",
@@ -69,10 +69,10 @@ async def test_supervisor_routes_ar_tap_to_informational() -> None:
 
 @pytest.mark.asyncio
 async def test_supervisor_routes_voice_recommendation_to_companion() -> None:
-    gemini = _mock_gemini({"mode": "companion"})
+    llm = _mock_llm({"mode": "companion"})
     state = await active_graph.ainvoke({
         "packet": _packet("voice", "I could use a coffee somewhere cozy"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "mode": "",
@@ -89,10 +89,10 @@ async def test_supervisor_routes_voice_recommendation_to_companion() -> None:
 
 @pytest.mark.asyncio
 async def test_supervisor_routes_auto_to_monitor() -> None:
-    gemini = _mock_gemini({"mode": "monitor"})
+    llm = _mock_llm({"mode": "monitor"})
     state = await active_graph.ainvoke({
         "packet": _packet("auto", "context check"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "mode": "",
@@ -109,14 +109,14 @@ async def test_supervisor_routes_auto_to_monitor() -> None:
 
 @pytest.mark.asyncio
 async def test_supervisor_defaults_to_companion_on_invalid_json() -> None:
-    gemini = MagicMock()
-    gemini.generate_json = AsyncMock(side_effect=ValueError("bad json"))
-    gemini.generate_with_tool_loop = AsyncMock(return_value="fallback reply")
+    llm = MagicMock()
+    llm.generate_json = AsyncMock(side_effect=ValueError("bad json"))
+    llm.generate_with_tool_loop = AsyncMock(return_value="fallback reply")
     memory_service = MagicMock()
     memory_service.retrieve_relevant_memories = AsyncMock(return_value=[])
     state = await active_graph.ainvoke({
         "packet": _packet("voice", "tell me something"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {},
         "memory_service": memory_service,
         "mode": "",
@@ -132,14 +132,14 @@ async def test_supervisor_defaults_to_companion_on_invalid_json() -> None:
 
 
 def _full_state(modality: str, text: str = "", place_id: str = "") -> dict:
-    gemini = MagicMock()
-    gemini.generate_json = AsyncMock(return_value=json.dumps({"mode": "informational"}))
-    gemini.generate_with_tool_loop = AsyncMock(return_value="stub reply")
+    llm = MagicMock()
+    llm.generate_json = AsyncMock(return_value=json.dumps({"mode": "informational"}))
+    llm.generate_with_tool_loop = AsyncMock(return_value="stub reply")
     memory_service = MagicMock()
     memory_service.retrieve_relevant_memories = AsyncMock(return_value=[])
     return {
         "packet": _packet(modality, text, place_id),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {},
         "memory_service": memory_service,
         "mode": "",
@@ -163,12 +163,12 @@ async def test_info_node_blocks_disallowed_tools() -> None:
         "search_nearby_places": MagicMock(execute=fake_tool),
         "update_user_profile": MagicMock(execute=fake_tool),  # should be blocked
     }
-    gemini = MagicMock()
-    gemini.generate_with_tool_loop = AsyncMock(return_value="test reply")
+    llm = MagicMock()
+    llm.generate_with_tool_loop = AsyncMock(return_value="test reply")
 
     state: dict = {
         "packet": _packet("ar_tap", place_id="ChIJtest"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": all_tools,
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "context_rules_output": {},
@@ -201,12 +201,12 @@ async def test_companion_node_injects_memory_into_system_prompt() -> None:
         captured_system_prompt.append(system_prompt)
         return "great reply"
 
-    gemini = MagicMock()
-    gemini.generate_with_tool_loop = capture_prompt
+    llm = MagicMock()
+    llm.generate_with_tool_loop = capture_prompt
 
     state: dict = {
         "packet": _packet("voice", "Any good spots nearby?"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {},
         "memory_service": memory_service,
         "context_rules_output": {},
@@ -237,12 +237,12 @@ async def test_monitor_node_blocks_search_tool() -> None:
             blocked_call_made = True
         return {"result": "data"}
 
-    gemini = MagicMock()
-    gemini.generate_with_tool_loop = AsyncMock(return_value="proactive message")
+    llm = MagicMock()
+    llm.generate_with_tool_loop = AsyncMock(return_value="proactive message")
 
     state: dict = {
         "packet": _packet("auto", "periodic_check"),
-        "gemini": gemini,
+        "llm": llm,
         "tools": {"evaluate_context_rules": MagicMock(), "search_nearby_places": MagicMock()},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "context_rules_output": {"fatigue_level": "high"},

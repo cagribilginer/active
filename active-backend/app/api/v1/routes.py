@@ -105,7 +105,7 @@ async def process_request(
         # ── Graph invocation ──────────────────────────────────────────────────
         final_state = await active_graph.ainvoke({
             "packet": packet,
-            "gemini": request.app.state.gemini,
+            "llm": request.app.state.llm,
             "tools": request.app.state.tools,
             "memory_service": request.app.state.memory_service,
             "context_rules_output": context_rules_output,

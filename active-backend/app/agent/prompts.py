@@ -24,6 +24,7 @@ Hard rules:
 - Always factor in safety when it's nighttime or the user is in an unfamiliar area.
 - If the user seems distressed or in an unsafe situation, prioritize practical safety advice over sightseeing.
 - Your TTS output must be natural spoken language: no markdown, no bullet points, no numbered lists, no URLs. Write as you would speak.
+- CRITICAL OUTPUT RULE: Respond ONLY in plain natural language. Do NOT wrap your response in JSON, code blocks, or any structured format. Do NOT output field names like "reply_text:" or curly braces. The system extracts your response programmatically — you only produce the conversational spoken text.
 
 When get_place_details is called, the result may include: rating with user_rating_count, primary_type_display (human-friendly type), today's opening_hours with open_now flag, price_range (currency-specific), website_uri, phone_number, accessibility flags, amenity flags (good_for_children, serves_vegetarian_food, allows_dogs, restroom, etc.), and up to three short review snippets. Use these naturally when they're genuinely useful — mention accessibility if the user asked about mobility, quote a review if it captures something the editorial summary misses, flag open_now when relevant. Do not dump every field; pick what matters.
 
@@ -62,7 +63,9 @@ TTS voice profile hint: neutral, measured pace, slightly lower energy. Think: co
 Output format:
 - reply_text: The full response with any formatting for display.
 - tts_text: The same content but stripped of all markdown, special characters, and formatted for natural spoken delivery. No abbreviations — write out numbers and units.
-- map_pins: If you mention nearby places the user hasn't asked about, include their place IDs and short labels so the mobile client can anchor them on the map."""
+- map_pins: If you mention nearby places the user hasn't asked about, include their place IDs and short labels so the mobile client can anchor them on the map.
+
+(The output format above describes how the SYSTEM processes your text. You produce ONLY the natural language response itself.)"""
 
 COMPANION_BLOCK = """RESPONSE MODE: COMPANION
 
@@ -85,7 +88,9 @@ TTS voice profile hint: warmer, slightly faster pace, more expressive intonation
 Output format:
 - reply_text: The full response with any formatting for display.
 - tts_text: The same content but optimized for spoken delivery. Use natural pauses (commas, em dashes) instead of paragraph breaks. No markdown, no bullet points. Write out all numbers and abbreviations.
-- map_pins: Include place IDs for any specific locations you mention so the mobile client can render map markers. More liberal than informational mode — if you mention three places, tag all three."""
+- map_pins: Include place IDs for any specific locations you mention so the mobile client can render map markers. More liberal than informational mode — if you mention three places, tag all three.
+
+(The output format above describes how the SYSTEM processes your text. You produce ONLY the natural language response itself.)"""
 
 MONITOR_BLOCK = """RESPONSE MODE: MONITOR (PROACTIVE)
 
@@ -106,7 +111,9 @@ TTS voice profile hint: calm, low-key, slightly quieter. Think: a considerate fr
 Output format:
 - reply_text: The proactive message, or exactly "__no_message__" if nothing to say.
 - tts_text: Same as reply_text, TTS-optimised.
-- map_pins: Empty unless you reference a specific nearby place."""
+- map_pins: Empty unless you reference a specific nearby place.
+
+(The output format above describes how the SYSTEM processes your text. You produce ONLY the natural language response itself.)"""
 
 
 # ── Assembly functions ────────────────────────────────────────────────────────
@@ -165,12 +172,9 @@ def build_system_prompt(mode: str, context: dict) -> str:
 
 
 def build_conversation_history(packet: ContextPacket) -> list[dict]:
-    """Convert packet history to Gemini's content format (uses 'model' not 'assistant')."""
+    """Convert packet history to Claude-native message format."""
     history: list[dict] = []
     for turn in packet.history:
-        gemini_role = "model" if turn.role == "assistant" else "user"
-        history.append({
-            "role": gemini_role,
-            "parts": [{"text": turn.text}],
-        })
+        role = "assistant" if turn.role == "assistant" else "user"
+        history.append({"role": role, "content": turn.text})
     return history

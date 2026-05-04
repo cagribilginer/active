@@ -1,6 +1,6 @@
 from app.agent.graph import ActiveState
 from app.agent.prompts import build_context_dict, build_conversation_history, build_system_prompt
-from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins
+from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins, unwrap_json_reply
 from app.utils import logging as log
 
 _INFO_TOOLS = {"get_place_details", "search_nearby_places"}
@@ -8,7 +8,7 @@ _INFO_TOOLS = {"get_place_details", "search_nearby_places"}
 
 async def info_node(state: ActiveState) -> dict:
     packet = state["packet"]
-    gemini = state["gemini"]
+    llm = state["llm"]
     all_tools: dict = state["tools"]
     context_rules_output: dict = state.get("context_rules_output", {})  # type: ignore[assignment]
 
@@ -29,12 +29,13 @@ async def info_node(state: ActiveState) -> dict:
         tool_results.append({"tool": tool_name, "args": args, "result": result})
         return result
 
-    reply_text = await gemini.generate_with_tool_loop(
+    reply_text = await llm.generate_with_tool_loop(
         system_prompt=system_prompt,
         user_message=user_message,
         history=history,
         tool_executor=tool_executor,
     )
+    reply_text = unwrap_json_reply(reply_text)
 
     tts_text = clean_for_tts(reply_text)
     map_pins = extract_map_pins(reply_text, tool_results)

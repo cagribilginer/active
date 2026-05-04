@@ -21,7 +21,7 @@ Valid mode values: "companion", "informational", "monitor"
 
 async def supervisor_node(state: ActiveState) -> dict:
     packet = state["packet"]
-    gemini = state["gemini"]
+    llm = state["llm"]
 
     user_message = (
         f"modality={packet.input.modality}\n"
@@ -31,7 +31,7 @@ async def supervisor_node(state: ActiveState) -> dict:
 
     mode = "companion"  # safe default
     try:
-        raw = await gemini.generate_json(_SYSTEM_PROMPT, user_message)
+        raw = await llm.generate_json(_SYSTEM_PROMPT, user_message)
         parsed = json.loads(raw)
         candidate = str(parsed.get("mode", "companion")).lower()
         if candidate in {"companion", "informational", "monitor"}:

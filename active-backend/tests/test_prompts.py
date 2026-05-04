@@ -199,14 +199,14 @@ def test_prompt_contains_user_interests(
 
 # ── build_conversation_history ────────────────────────────────────────────────
 
-def test_history_converts_assistant_to_model_role(
+def test_history_uses_assistant_role(
     hagia_sophia_packet: ContextPacket,
 ) -> None:
     history = build_conversation_history(hagia_sophia_packet)
 
     roles = [turn["role"] for turn in history]
-    assert "assistant" not in roles
-    assert "model" in roles
+    assert "assistant" in roles
+    assert "model" not in roles
 
 
 def test_history_preserves_user_role(
@@ -218,15 +218,14 @@ def test_history_preserves_user_role(
     assert "user" in roles
 
 
-def test_history_has_correct_parts_structure(
+def test_history_has_correct_content_structure(
     hagia_sophia_packet: ContextPacket,
 ) -> None:
     history = build_conversation_history(hagia_sophia_packet)
 
     for turn in history:
-        assert "parts" in turn
-        assert isinstance(turn["parts"], list)
-        assert "text" in turn["parts"][0]
+        assert "content" in turn
+        assert isinstance(turn["content"], str)
 
 
 def test_history_preserves_text_content(
@@ -234,7 +233,7 @@ def test_history_preserves_text_content(
 ) -> None:
     history = build_conversation_history(hagia_sophia_packet)
 
-    all_text = " ".join(t["parts"][0]["text"] for t in history)
+    all_text = " ".join(t["content"] for t in history)
     assert "Sultanahmet" in all_text
 
 

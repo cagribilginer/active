@@ -58,11 +58,10 @@ class BedrockClient:
         for turn in history:
             role = turn.get("role", "user")
             claude_role = "assistant" if role in ("model", "assistant") else "user"
-            if "parts" in turn:
+            text = turn.get("content") or turn.get("text") or ""
+            if not text and "parts" in turn:
                 parts = turn.get("parts") or []
                 text = parts[0].get("text", "") if parts else ""
-            else:
-                text = turn.get("text", "")
             if text:
                 messages.append({"role": claude_role, "content": text})
         return messages

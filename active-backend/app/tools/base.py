@@ -21,7 +21,7 @@ class Tool(ABC):
     async def execute(self, args: dict) -> dict:
         pass
 
-    def to_gemini_declaration(self) -> dict:
+    def to_tool_schema(self) -> dict:
         return {
             "name": self.name,
             "description": self.description,

@@ -118,7 +118,7 @@ def test_api_key_rejected_when_key_is_configured(
 
             fake_redis = FakeRedis()
             fake_supabase = FakeSupabase()
-            fake_gemini = FakeBedrockClient()
+            fake_llm = FakeBedrockClient()
             fake_memory = FakeMemoryService()
             cr = ContextRulesTool()
             pt = PlacesTool(fake_redis, "key")  # type: ignore[arg-type]
@@ -127,7 +127,7 @@ def test_api_key_rejected_when_key_is_configured(
             tools = {cr.name: cr, pt.name: pt, up.name: up, uu.name: uu}
             app.state.redis = fake_redis
             app.state.supabase = fake_supabase
-            app.state.gemini = fake_gemini
+            app.state.llm = fake_llm
             app.state.tools = tools
             app.state.memory_service = fake_memory
             app.state.limiter = limiter

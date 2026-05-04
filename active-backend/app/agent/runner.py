@@ -1,3 +1,4 @@
+import json
 import re
 import uuid
 from datetime import datetime, timezone
@@ -21,10 +22,45 @@ _ABBREVIATIONS: list[tuple[str, str]] = [
     (r"\betc\.", "et cetera"),
 ]
 
+_FILLER_PHRASES: list[str] = [
+    r"It's worth noting that\s*",
+    r"It is worth noting that\s*",
+    r"Interestingly,?\s*",
+    r"As a matter of fact,?\s*",
+    r"In fact,?\s*",
+    r"Actually,?\s*",
+    r"To be honest,?\s*",
+    r"I should mention that\s*",
+    r"It's important to note that\s*",
+    r"You might find it interesting that\s*",
+    r"Just so you know,?\s*",
+    r"Fun fact:?\s*",
+    r"By the way,?\s*",
+]
+
+_PRACTICAL_PAREN_RE = re.compile(
+    r"\b(closed|open|free|entry|fee|price|cash|card|accessible)\b", re.IGNORECASE
+)
+
+_EMOJI_RE = re.compile(
+    r"[\U0001F600-\U0001F64F"
+    r"\U0001F300-\U0001F5FF"
+    r"\U0001F680-\U0001F6FF"
+    r"\U0001F1E0-\U0001F1FF"
+    r"\U00002702-\U000027B0"
+    r"\U0001FA00-\U0001FA6F"
+    r"\U0001FA70-\U0001FAFF"
+    r"\U00002600-\U000026FF"
+    r"]+",
+)
+
+_MAX_TTS_SENTENCES = 3
+_MAX_TTS_CHARS = 300
+
 
 class AgentRunner:
     def __init__(self, llm_client: BedrockClient, tools: dict[str, Tool]) -> None:
-        self._gemini = llm_client
+        self._llm = llm_client
         self._tools = tools
 
     async def run(
@@ -54,12 +90,13 @@ class AgentRunner:
                 tool_results.append({"tool": tool_name, "args": args, "result": error})
                 return error
 
-        reply_text = await self._gemini.generate_with_tool_loop(
+        reply_text = await self._llm.generate_with_tool_loop(
             system_prompt=system_prompt,
             user_message=user_message,
             history=history,
             tool_executor=tool_executor,
         )
+        reply_text = unwrap_json_reply(reply_text)
 
         tts_text = clean_for_tts(reply_text)
         map_pins = extract_map_pins(reply_text, tool_results)
@@ -74,6 +111,25 @@ class AgentRunner:
             timestamp=datetime.now(timezone.utc).isoformat(),
         )
         return agent_response, tool_results
+
+
+# ── JSON unwrap safety net ────────────────────────────────────────────────────
+
+def unwrap_json_reply(text: str) -> str:
+    """If the LLM accidentally wraps its reply in JSON, extract the text value."""
+    stripped = text.strip()
+    if not stripped.startswith("{"):
+        return text
+    try:
+        parsed = json.loads(stripped)
+        if not isinstance(parsed, dict):
+            return text
+        for key in ("reply_text", "reply", "text", "response", "message", "tts_text"):
+            if key in parsed and isinstance(parsed[key], str):
+                return parsed[key]
+        return text
+    except (json.JSONDecodeError, ValueError):
+        return text
 
 
 # ── User message builder ──────────────────────────────────────────────────────
@@ -95,7 +151,7 @@ def _build_user_message(packet: ContextPacket) -> str:
 # ── TTS cleaner ───────────────────────────────────────────────────────────────
 
 def clean_for_tts(text: str) -> str:
-    """Strip markdown and formatting so the text sounds natural when spoken."""
+    """Strip markdown, filler, and excess length so the text is concise for TTS."""
     # Remove markdown images
     text = re.sub(r"!\[.*?\]\(.*?\)", "", text)
     # Remove markdown links — keep the display text
@@ -114,6 +170,15 @@ def clean_for_tts(text: str) -> str:
     text = re.sub(r"^\s*\d+\.\s+", "", text, flags=re.MULTILINE)
     # Replace em dashes with commas for natural pausing
     text = re.sub(r"\s*—\s*", ", ", text)
+    # Remove non-practical parenthetical asides
+    def _keep_paren(m: re.Match) -> str:  # type: ignore[type-arg]
+        return m.group(0) if _PRACTICAL_PAREN_RE.search(m.group(0)) else ""
+    text = re.sub(r"\s*\([^)]{0,80}\)", _keep_paren, text)
+    # Strip filler phrases
+    for filler in _FILLER_PHRASES:
+        text = re.sub(filler, "", text, flags=re.IGNORECASE)
+    # Remove emoji
+    text = _EMOJI_RE.sub("", text)
     # Expand abbreviations
     for pattern, replacement in _ABBREVIATIONS:
         text = re.sub(pattern, replacement, text)
@@ -126,6 +191,19 @@ def clean_for_tts(text: str) -> str:
     # Ensure text ends with proper punctuation
     if text and text[-1] not in (".", "!", "?"):
         text += "."
+    # Truncate to concise spoken length
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    if len(sentences) > _MAX_TTS_SENTENCES:
+        text = " ".join(sentences[:_MAX_TTS_SENTENCES])
+        if text and text[-1] not in (".", "!", "?"):
+            text += "."
+    if len(text) > _MAX_TTS_CHARS:
+        truncated = text[:_MAX_TTS_CHARS]
+        last_end = max(truncated.rfind("."), truncated.rfind("!"), truncated.rfind("?"))
+        if last_end > 0:
+            text = truncated[: last_end + 1]
+        else:
+            text = truncated.rstrip() + "."
     return text
 
 

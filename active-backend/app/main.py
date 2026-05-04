@@ -73,9 +73,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         sonnet_model_id=settings.BEDROCK_AGENT_MODEL_SONNET,
         haiku_model_id=settings.BEDROCK_AGENT_MODEL_HAIKU,
     )
-    tool_declarations = [t.to_gemini_declaration() for t in tools.values()]
+    tool_declarations = [t.to_tool_schema() for t in tools.values()]
     llm.setup(tool_declarations)
-    app.state.gemini = llm  # keep key name for backward compat with existing state access
+    app.state.llm = llm
     log.API.info(f"Bedrock client initialised (region={settings.AWS_REGION})")
 
     # ── Agent Runner (kept for backwards-compatible tooling) ──────────────────

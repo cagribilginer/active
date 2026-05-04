@@ -139,10 +139,10 @@ async def test_all_optional_fields_provided(tool: ContextRulesTool) -> None:
     assert result["weather_advisory"] == "comfortable"
 
 
-# ── Gemini declaration ────────────────────────────────────────────────────────
+# ── Tool schema declaration ───────────────────────────────────────────────────
 
-def test_to_gemini_declaration_has_required_fields(tool: ContextRulesTool) -> None:
-    decl = tool.to_gemini_declaration()
+def test_to_tool_schema_has_required_fields(tool: ContextRulesTool) -> None:
+    decl = tool.to_tool_schema()
     assert decl["name"] == "evaluate_context_rules"
     assert "description" in decl
     assert "parameters" in decl

@@ -6,7 +6,7 @@ AgentRunner.run() integration is covered in test_routes.py (Prompt 12).
 """
 import pytest
 
-from app.agent.runner import clean_for_tts, extract_map_pins
+from app.agent.runner import _MAX_TTS_CHARS, clean_for_tts, extract_map_pins, unwrap_json_reply
 from app.models.agent_response import MapPin
 
 
@@ -211,3 +211,79 @@ def test_extract_map_pins_multiple_distinct_places() -> None:
     place_ids = {p.place_id for p in pins}
     assert "ChIJplace1" in place_ids
     assert "ChIJplace2" in place_ids
+
+
+# ── unwrap_json_reply ────────────────────────────────────────────────────────
+
+def test_unwrap_json_reply_passes_plain_text_through() -> None:
+    assert unwrap_json_reply("Hello, welcome to Istanbul.") == "Hello, welcome to Istanbul."
+
+
+def test_unwrap_json_reply_extracts_reply_text_field() -> None:
+    raw = '{"reply_text": "The Hagia Sophia was built in 537 AD.", "tts_text": "short"}'
+    assert unwrap_json_reply(raw) == "The Hagia Sophia was built in 537 AD."
+
+
+def test_unwrap_json_reply_extracts_reply_field() -> None:
+    raw = '{"reply": "Welcome back!"}'
+    assert unwrap_json_reply(raw) == "Welcome back!"
+
+
+def test_unwrap_json_reply_returns_original_on_unrecognized_json() -> None:
+    raw = '{"unrelated_key": 42}'
+    assert unwrap_json_reply(raw) == raw
+
+
+def test_unwrap_json_reply_handles_malformed_json() -> None:
+    raw = '{this is not valid json'
+    assert unwrap_json_reply(raw) == raw
+
+
+# ── clean_for_tts — enhanced conciseness ─────────────────────────────────────
+
+def test_clean_for_tts_removes_non_practical_parenthetical() -> None:
+    text = "The Hagia Sophia (built in 537 AD) is stunning."
+    result = clean_for_tts(text)
+    assert "(built in 537 AD)" not in result
+    assert "Hagia Sophia" in result
+    assert "stunning" in result
+
+
+def test_clean_for_tts_preserves_practical_parenthetical() -> None:
+    text = "The museum (closed Mondays) is worth visiting."
+    result = clean_for_tts(text)
+    assert "closed Mondays" in result
+
+
+def test_clean_for_tts_strips_filler_interestingly() -> None:
+    text = "Interestingly, this building is over 1000 years old."
+    result = clean_for_tts(text)
+    assert "Interestingly" not in result
+    assert "1000 years old" in result
+
+
+def test_clean_for_tts_strips_filler_worth_noting() -> None:
+    text = "It's worth noting that the doors close at 5pm."
+    result = clean_for_tts(text)
+    assert "worth noting" not in result
+    assert "doors close at 5pm" in result
+
+
+def test_clean_for_tts_removes_emoji() -> None:
+    text = "Welcome to Istanbul! \U0001f54c You'll love it here."
+    result = clean_for_tts(text)
+    assert "\U0001f54c" not in result
+    assert "Welcome to Istanbul" in result
+
+
+def test_clean_for_tts_truncates_to_three_sentences() -> None:
+    text = "Sentence one. Sentence two. Sentence three. Sentence four. Sentence five."
+    result = clean_for_tts(text)
+    assert "Sentence four" not in result
+    assert "Sentence three" in result
+
+
+def test_clean_for_tts_respects_character_limit() -> None:
+    long = "A" * 150 + ". " + "B" * 150 + ". " + "C" * 150 + "."
+    result = clean_for_tts(long)
+    assert len(result) <= _MAX_TTS_CHARS + 1

@@ -177,7 +177,7 @@ def mock_supabase() -> FakeSupabase:
 
 
 @pytest.fixture
-def mock_gemini_client() -> FakeBedrockClient:
+def mock_llm_client() -> FakeBedrockClient:
     return FakeBedrockClient()
 
 
@@ -192,7 +192,7 @@ def mock_memory_service() -> FakeMemoryService:
 def client(
     mock_redis: FakeRedis,
     mock_supabase: FakeSupabase,
-    mock_gemini_client: FakeBedrockClient,
+    mock_llm_client: FakeBedrockClient,
     mock_memory_service: FakeMemoryService,
 ) -> TestClient:
     @asynccontextmanager
@@ -211,7 +211,7 @@ def client(
 
         app.state.redis = mock_redis
         app.state.supabase = mock_supabase
-        app.state.gemini = mock_gemini_client
+        app.state.llm = mock_llm_client
         app.state.tools = tools
         app.state.memory_service = mock_memory_service
         app.state.limiter = limiter
