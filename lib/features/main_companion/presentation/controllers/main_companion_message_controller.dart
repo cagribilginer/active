@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:active/core/di/service_locator.dart';
+import 'package:active/features/companion/data/models/context_packet/location_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -80,12 +81,20 @@ class MainCompanionMessageController {
       await ref.read(locationNotifierProvider.notifier).fetch();
       await ref.read(deviceStatusNotifierProvider.notifier).fetch();
 
-      final location = ref.read(locationNotifierProvider).valueOrNull;
-      final status = ref.read(deviceStatusNotifierProvider).valueOrNull;
-
-      if (location == null || status == null) {
-        throw StateError('Missing location or device status context.');
-      }
+      final location = ref.read(locationNotifierProvider).valueOrNull ??
+          const LocationModel(
+            latitude: 0.0,
+            longitude: 0.0,
+            accuracyMeters: 9999.0,
+            heading: 0.0,
+            speedMps: 0.0,
+          );
+      final status = ref.read(deviceStatusNotifierProvider).valueOrNull ??
+          DeviceStatusData(
+            batteryLevel: 1.0,
+            timeOfDay:
+                '${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}',
+          );
 
       final weather = await ref
           .read(weatherNotifierProvider.notifier)
@@ -119,6 +128,10 @@ class MainCompanionMessageController {
       final errorText = e.toString();
       var userMessage =
           'Sorry, the AI backend is unreachable right now. Please try again.';
+      if (errorText.toLowerCase().contains('timed out')) {
+        userMessage =
+            'The AI response is taking too long right now. Please try again in a moment.';
+      }
       if (errorText.contains('429') ||
           errorText.contains('RESOURCE_EXHAUSTED') ||
           errorText.contains('quota')) {

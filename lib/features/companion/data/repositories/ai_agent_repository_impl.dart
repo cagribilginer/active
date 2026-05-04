@@ -17,11 +17,9 @@ import 'package:uuid/uuid.dart';
 // ---------------------------------------------------------------------------
 
 class AIAgentRepositoryImpl implements AIAgentRepository {
-  AIAgentRepositoryImpl({
-    required Dio dio,
-    required SessionService session,
-  })  : _dio = dio,
-        _session = session;
+  AIAgentRepositoryImpl({required Dio dio, required SessionService session})
+    : _dio = dio,
+      _session = session;
 
   final Dio _dio;
   final SessionService _session;
@@ -51,7 +49,8 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     final startedAt = DateTime.now();
 
     final supabaseUser = Supabase.instance.client.auth.currentUser;
-    final accessToken = Supabase.instance.client.auth.currentSession?.accessToken;
+    final accessToken =
+        Supabase.instance.client.auth.currentSession?.accessToken;
     final userId = supabaseUser?.id ?? await _session.userId();
 
     final packet = ContextPacketModel(
@@ -60,10 +59,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       requestId: _uuid.v4(),
       timestamp: startedAt.toUtc().toIso8601String(),
 
-      input: InputModel(
-        modality: modality,
-        text: text,
-      ),
+      input: InputModel(modality: modality, text: text),
 
       location: location,
 
@@ -99,9 +95,14 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       final response = await _dio.post<Map<String, dynamic>>(
         '/v1/process',
         data: payload,
-        options: accessToken != null
-            ? Options(headers: {'Authorization': 'Bearer $accessToken'})
-            : null,
+        options: Options(
+          // AI orchestration can exceed the global 10s timeout.
+          sendTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(seconds: 45),
+          headers: {
+            if (accessToken != null) 'Authorization': 'Bearer $accessToken',
+          },
+        ),
       );
 
       final data = response.data;
@@ -122,10 +123,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     } on DioException catch (e, st) {
       final msg = _friendlyDioError(e);
       debugPrint('[AIAgent] ❌ $msg\n$st');
-      throw AIAgentException(
-        message: msg,
-        statusCode: e.response?.statusCode,
-      );
+      throw AIAgentException(message: msg, statusCode: e.response?.statusCode);
     }
   }
 
@@ -143,12 +141,11 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     if (fenceIndex >= 0) {
       final before = raw.substring(0, fenceIndex).trim();
       if (before.isNotEmpty) return before;
-      final match =
-          RegExp(r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(raw);
+      final match = RegExp(
+        r'"reply_text"\s*:\s*"((?:[^"\\]|\\.)*)"',
+      ).firstMatch(raw);
       if (match != null) {
-        return match.group(1)!
-            .replaceAll(r'\"', '"')
-            .replaceAll(r'\n', '\n');
+        return match.group(1)!.replaceAll(r'\"', '"').replaceAll(r'\n', '\n');
       }
     }
     return raw.trim();
