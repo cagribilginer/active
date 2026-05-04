@@ -7,29 +7,36 @@ _FACTUAL_STARTERS = [
     "how much", "where is", "where's", "is it open", "is this",
 ]
 
+_RECOMMENDATION_KEYWORDS = [
+    "find", "suggest", "where should", "what's good",
+    "looking for", "nearby", "around here", "recommend",
+    "any suggestions", "what should i",
+]
+
 _PERSONAL_SIGNALS = [
     "i feel", "i'm tired", "i'm hungry", "i love",
-    "this is amazing", "i don't know", "any suggestions",
-    "what should i", "recommend", "tell me about",
+    "this is amazing", "i don't know",
+    "tell me about",
 ]
 
 
-def classify_mode(packet: ContextPacket) -> Literal["informational", "companion"]:
-    # Rule 1: AR tap with no text is always informational
-    if packet.input.modality == "ar_tap" and len(packet.input.text.strip()) == 0:
+def classify_mode(packet: ContextPacket) -> Literal["informational", "companion", "monitor"]:
+    # Rule 1: AR tap → always informational
+    if packet.input.modality == "ar_tap":
         return "informational"
 
-    # Rule 2: AR tap with a question is informational
-    if packet.input.modality == "ar_tap" and len(packet.input.text.strip()) > 0:
-        return "informational"
-
-    # Rule 3: Auto-triggered (proactive) messages are companion
+    # Rule 2: Auto-triggered (proactive) → monitor
     if packet.input.modality == "auto":
-        return "companion"
+        return "monitor"
 
-    # Rule 4: Short factual questions are informational
     text = packet.input.text.strip().lower()
     word_count = len(text.split())
+
+    # Rule 3: Recommendation/suggestion keywords → companion
+    if any(kw in text for kw in _RECOMMENDATION_KEYWORDS):
+        return "companion"
+
+    # Rule 4: Short factual questions about a specific place → informational
     if word_count < 15 and any(text.startswith(s) for s in _FACTUAL_STARTERS):
         return "informational"
 
@@ -42,9 +49,9 @@ def classify_mode(packet: ContextPacket) -> Literal["informational", "companion"
     if history_len >= 4 and word_count > 10:
         return "companion"
 
-    # Rule 7: Long message → leans companion
+    # Rule 7: Long message → companion
     if word_count > 25:
         return "companion"
 
-    # Default: informational
-    return "informational"
+    # Default: companion (matches supervisor behavior)
+    return "companion"

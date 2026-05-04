@@ -133,6 +133,7 @@ class FakeBedrockClient:
         system_prompt: str,
         user_message: str,
         model_tier: str = "fast",
+        max_tokens: int = 1024,
     ) -> str:
         import json as _json
         if "modality=ar_tap" in user_message:
@@ -148,6 +149,7 @@ class FakeBedrockClient:
         history: list[dict] | None,
         tool_executor: object,
         model_tier: str = "fast",
+        max_tokens: int = 1024,
     ) -> str:
         await tool_executor(  # type: ignore[operator]
             "evaluate_context_rules",

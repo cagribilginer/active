@@ -60,11 +60,11 @@ def test_ar_tap_with_whitespace_only_is_informational() -> None:
     assert classify_mode(packet) == "informational"
 
 
-# ── Rule 3: Auto modality ─────────────────────────────────────────────────────
+# ── Rule 2: Auto modality ─────────────────────────────────────────────────────
 
-def test_auto_modality_is_companion() -> None:
+def test_auto_modality_is_monitor() -> None:
     packet = make_packet(modality="auto", text="user_idle_5min")
-    assert classify_mode(packet) == "companion"
+    assert classify_mode(packet) == "monitor"
 
 
 # ── Rule 4: Short factual questions ──────────────────────────────────────────
@@ -136,13 +136,12 @@ def test_four_turn_history_short_message_is_informational() -> None:
 
 
 def test_three_turn_history_does_not_trigger_rule_6() -> None:
-    # history < 4 → Rule 6 doesn't fire, falls to default
+    # history < 4 → Rule 6 doesn't fire, falls to default (companion)
     packet = make_packet(
         text="I really enjoyed walking through this street today",
         history=make_history(3),
     )
-    # 9 words, no personal signals, history < 4 → informational
-    assert classify_mode(packet) == "informational"
+    assert classify_mode(packet) == "companion"
 
 
 # ── Rule 7: Long message ──────────────────────────────────────────────────────
@@ -157,16 +156,33 @@ def test_long_message_over_25_words_is_companion() -> None:
     assert classify_mode(packet) == "companion"
 
 
+# ── Rule 3: Recommendation keywords ─────────────────────────────────────────
+
+def test_find_food_nearby_is_companion() -> None:
+    packet = make_packet(text="find me some good food nearby")
+    assert classify_mode(packet) == "companion"
+
+
+def test_suggest_places_is_companion() -> None:
+    packet = make_packet(text="Can you suggest a quiet café?")
+    assert classify_mode(packet) == "companion"
+
+
+def test_where_should_i_go_is_companion() -> None:
+    packet = make_packet(text="Where should I go next?")
+    assert classify_mode(packet) == "companion"
+
+
 # ── Default ───────────────────────────────────────────────────────────────────
 
-def test_short_hello_with_no_history_is_informational() -> None:
+def test_short_hello_defaults_to_companion() -> None:
     packet = make_packet(text="hello")
-    assert classify_mode(packet) == "informational"
+    assert classify_mode(packet) == "companion"
 
 
-def test_empty_text_voice_is_informational() -> None:
+def test_empty_text_voice_defaults_to_companion() -> None:
     packet = make_packet(modality="voice", text="")
-    assert classify_mode(packet) == "informational"
+    assert classify_mode(packet) == "companion"
 
 
 # ── Real dummy packets ────────────────────────────────────────────────────────

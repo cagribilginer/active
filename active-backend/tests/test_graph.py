@@ -197,7 +197,7 @@ async def test_companion_node_injects_memory_into_system_prompt() -> None:
 
     captured_system_prompt: list[str] = []
 
-    async def capture_prompt(system_prompt: str, user_message: str, history, tool_executor, model_tier: str = "fast"):  # type: ignore[no-untyped-def]
+    async def capture_prompt(system_prompt: str, user_message: str, history, tool_executor, model_tier: str = "fast", max_tokens: int = 1024):  # type: ignore[no-untyped-def]
         captured_system_prompt.append(system_prompt)
         return "great reply"
 

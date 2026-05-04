@@ -71,6 +71,7 @@ class BedrockClient:
         system_prompt: str,
         user_message: str,
         model_tier: ModelTier = "fast",
+        max_tokens: int = _MAX_TOKENS,
     ) -> str:
         if not self._client:
             raise AgentError("BedrockClient not initialised — call setup() first")
@@ -79,7 +80,7 @@ class BedrockClient:
                 self._client.messages.create(
                     model=self._model_for(model_tier),
                     system=system_prompt,
-                    max_tokens=_MAX_TOKENS,
+                    max_tokens=max_tokens,
                     messages=[{"role": "user", "content": user_message}],
                 ),
                 timeout=_TIMEOUT_SECONDS,
@@ -101,6 +102,7 @@ class BedrockClient:
         history: list[dict] | None,
         tool_executor: Callable[[str, dict], dict],
         model_tier: ModelTier = "fast",
+        max_tokens: int = _MAX_TOKENS,
     ) -> str:
         if not self._client:
             raise AgentError("BedrockClient not initialised — call setup() first")
@@ -114,7 +116,7 @@ class BedrockClient:
             kwargs: dict = {
                 "model": model_id,
                 "system": system_prompt,
-                "max_tokens": _MAX_TOKENS,
+                "max_tokens": max_tokens,
                 "messages": messages,
             }
             if self._claude_tools:

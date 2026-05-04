@@ -1,3 +1,5 @@
+import asyncio
+
 from app.agent.graph import ActiveState
 from app.agent.prompts import build_context_dict, build_conversation_history, build_system_prompt
 from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins, unwrap_json_reply
@@ -11,14 +13,23 @@ async def companion_node(state: ActiveState) -> dict:
     memory_service = state["memory_service"]
     context_rules_output: dict = state.get("context_rules_output", {})  # type: ignore[assignment]
 
-    # Retrieve semantically relevant memories for this user/query
-    memories: list[str] = []
-    try:
-        memories = await memory_service.retrieve_relevant_memories(
+    # Start memory retrieval immediately (runs concurrently with prompt construction)
+    memory_task = asyncio.create_task(
+        memory_service.retrieve_relevant_memories(
             user_id=packet.user_id,
             query=packet.input.text,
             top_k=3,
         )
+    )
+
+    # Build prompt components while memory fetches
+    history = build_conversation_history(packet)
+    user_message = _build_user_message(packet)
+
+    # Await memory results
+    memories: list[str] = []
+    try:
+        memories = await memory_task
     except Exception as exc:
         log.AGENT.warning(f"[COMPANION] Memory retrieval failed: {exc}")
 
@@ -29,8 +40,6 @@ async def companion_node(state: ActiveState) -> dict:
 
     context = build_context_dict(packet, context_rules_output, memory_context=memory_context)
     system_prompt = build_system_prompt("companion", context)
-    history = build_conversation_history(packet)
-    user_message = _build_user_message(packet)
 
     tool_results: list[dict] = []
 

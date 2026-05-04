@@ -34,6 +34,7 @@ async def monitor_node(state: ActiveState) -> dict:
         user_message=user_message,
         history=history,
         tool_executor=tool_executor,
+        max_tokens=256,
     )
     reply_text = unwrap_json_reply(reply_text)
 
