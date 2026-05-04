@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:active/core/constants/routes.dart';
 import 'package:active/features/auth/presentation/pages/auth_screen.dart';
-import 'package:active/features/navigation/presentation/pages/navigation_page.dart';
 import 'package:active/features/ar_experience/presentation/pages/ar_experience_page.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/voice/presentation/pages/voice_interaction_page.dart';
@@ -17,7 +16,6 @@ class AppRouter {
   static final Map<String, WidgetBuilder> routes = {
     Routes.auth: (context) => const AuthScreen(),
     Routes.home: (context) => const HomePage(),
-    Routes.navigation: (context) => const NavigationPage(),
     Routes.arExperience: (context) => const ArExperiencePage(),
     Routes.companion: (context) => const MainCompanionChatPage(),
     Routes.voiceInteraction: (context) => const VoiceInteractionPage(),
@@ -33,7 +31,7 @@ class AppRouter {
       case Routes.home:
         return _buildPageRoute(const HomePage());
       case Routes.navigation:
-        return _buildPageRoute(const NavigationPage());
+        return _buildPageRoute(const MainCompanionScreen());
       case Routes.arExperience:
         return _buildPageRoute(const ArExperiencePage());
       case Routes.companion:

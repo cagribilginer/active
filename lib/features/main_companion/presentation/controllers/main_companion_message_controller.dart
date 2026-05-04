@@ -5,12 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
 import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
 import 'package:active/features/companion/presentation/controllers/location_provider.dart';
 import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/main_companion/presentation/controllers/suggested_places_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
@@ -66,13 +68,20 @@ class MainCompanionMessageController {
       ),
     ];
 
-    void replacePlaceholder(String value, {required bool isStreaming}) {
+    void replacePlaceholder(
+      String value, {
+      required bool isStreaming,
+      List<MapPinEntity> mapPins = const [],
+    }) {
       final current = ref.read(chatMessagesProvider);
       final idx = current.indexWhere((m) => m.id == placeholderId);
       if (idx < 0) return;
       final updated = List<ChatMessage>.from(current);
-      updated[idx] =
-          updated[idx].copyWith(text: value, isStreaming: isStreaming);
+      updated[idx] = updated[idx].copyWith(
+        text: value,
+        isStreaming: isStreaming,
+        mapPins: mapPins.isNotEmpty ? mapPins : null,
+      );
       ref.read(chatMessagesProvider.notifier).state = updated;
     }
 
@@ -99,10 +108,16 @@ class MainCompanionMessageController {
         weather: weather,
       );
 
-      replacePlaceholder(response.messageText, isStreaming: false);
+      replacePlaceholder(
+        response.messageText,
+        isStreaming: false,
+        mapPins: response.mapPins,
+      );
 
       if (response.mapPins.isNotEmpty) {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
+        ref.read(suggestedPlacesProvider.notifier).state = response.mapPins;
+        ref.read(suggestedPlacesDismissedProvider.notifier).state = false;
       }
 
       if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {

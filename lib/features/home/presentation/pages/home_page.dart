@@ -77,7 +77,7 @@ class HomePage extends StatelessWidget {
             const SizedBox(height: 16),
             ElevatedButton.icon(
               onPressed: () =>
-                  Navigator.pushNamed(context, Routes.navigation),
+                  Navigator.pushNamed(context, Routes.mainCompanion),
               icon: const Icon(Icons.location_on),
               label: const Text('Start Exploration'),
             ),
@@ -95,7 +95,7 @@ class HomePage extends StatelessWidget {
         icon: Icons.map,
         color: AppColors.primary,
         subtitle: 'Explore nearby POIs',
-        onTap: () => Navigator.pushNamed(context, Routes.navigation),
+        onTap: () => Navigator.pushNamed(context, Routes.mainCompanion),
       ),
       _FeatureCard(
         title: 'AR View',
