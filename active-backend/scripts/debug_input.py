@@ -24,15 +24,45 @@ from app.services.geocoding import reverse_geocode
 async def debug_packet(packet_data: dict) -> None:
     packet = ContextPacket.model_validate(packet_data)
 
-    # ── Step 1: Reverse geocode ──────────────────────────────────────────────
+    # ── Step 1: Reverse geocode (verbose) ────────────────────────────────────
     print("\n── Reverse Geocoding ──")
     print(f"  Coords: ({packet.location.latitude}, {packet.location.longitude})")
-    try:
-        location_name = await reverse_geocode(packet.location.latitude, packet.location.longitude)
-    except Exception as e:
-        location_name = f"{packet.location.latitude}, {packet.location.longitude}"
-        print(f"  FAILED: {e}")
-    print(f"  Result: {location_name}")
+
+    # Call raw to see what's actually happening
+    import httpx
+    from app.config import get_settings
+    settings = get_settings()
+    api_key = settings.GOOGLE_PLACES_API_KEY
+    print(f"  API key present: {bool(api_key)} ({api_key[:10]}...)" if api_key else "  API key: MISSING")
+
+    if api_key:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(
+                    "https://maps.googleapis.com/maps/api/geocode/json",
+                    params={
+                        "latlng": f"{packet.location.latitude},{packet.location.longitude}",
+                        "key": api_key,
+                        "result_type": "neighborhood|sublocality|locality",
+                        "language": "en",
+                    },
+                )
+                print(f"  HTTP status: {resp.status_code}")
+                data = resp.json()
+                print(f"  API status: {data.get('status')}")
+                if data.get("error_message"):
+                    print(f"  ERROR: {data['error_message']}")
+                results = data.get("results", [])
+                print(f"  Results count: {len(results)}")
+                if results:
+                    for i, r in enumerate(results[:3]):
+                        print(f"    [{i}] {r.get('formatted_address')} — types: {r.get('types')}")
+        except Exception as e:
+            print(f"  RAW CALL FAILED: {e}")
+
+    # Now call the actual service function
+    location_name = await reverse_geocode(packet.location.latitude, packet.location.longitude)
+    print(f"  Final result: {location_name}")
 
     # ── Step 2: Build system prompt (no LLM call) ────────────────────────────
     print("\n── System Prompt (companion mode) ──")
@@ -52,12 +82,8 @@ async def debug_packet(packet_data: dict) -> None:
     # ── Step 3: Full graph invocation (requires env vars for Bedrock) ────────
     print("\n── Full Graph Invocation ──")
     try:
-        from app.config import get_settings
-        settings = get_settings()
-        if not settings.AWS_ACCESS_KEY_ID:
-            print("  SKIPPED: No AWS credentials configured.")
-            print("  Set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY in .env to run full pipeline.")
-            return
+        # Instance profile or env vars — try to create client either way
+        pass
 
         from app.services.bedrock_client import BedrockClient
         from app.services.memory_service import MemoryService
