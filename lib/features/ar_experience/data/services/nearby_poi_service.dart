@@ -101,34 +101,25 @@ class NearbyPoiService {
   final PlacesService _places;
   final PoiCache _cache;
 
-  /// Places types fanned out in parallel to guarantee each pillar is
-  /// represented in the results.
+  /// Discovery pillar type groups fanned out in parallel.
   ///
-  /// A single unscoped Places Nearby call ranks by prominence, which in
-  /// many areas surfaces offices / hardware stores / logistics firms ahead
-  /// of the cafés, restaurants, bars, and museums the Discovery pillars
-  /// actually care about. Querying each pillar's anchor types directly
-  /// and merging by `placeId` sidesteps that bias.
+  /// The New Places API accepts multiple `includedTypes` per request (unlike
+  /// the legacy API which accepted only one).  Grouping related types into a
+  /// single call reduces the request count from 11 → 3 while still
+  /// guaranteeing each pillar is represented in the results.
   ///
-  /// Food sub-categories (`bakery`, `meal_takeaway`, `meal_delivery`, `food`)
-  /// are queried explicitly so that dense dining areas (e.g. Taksim, Beyoğlu)
-  /// surface the full set of establishments — not just the top-20 restaurants
-  /// returned by the unscoped "restaurant" query.
-  static const List<String> pillarTypes = [
-    // Dining & Cafes
-    'restaurant',
-    'cafe',
-    'bakery',
-    'meal_takeaway',
-    'meal_delivery',
-    'food',
+  /// Types within a group are OR-filtered: a venue matching any of them is
+  /// included.  Results per group are still capped at 20 by the API, so three
+  /// groups of broadly similar venues (dining, nightlife, culture) keep the
+  /// top-20 rankings meaningful within each category.
+  static const List<List<String>> pillarTypeGroups = [
+    // Dining & Cafes — kept together; even at 20 results this covers the most
+    // popular dining venues in walkable areas.
+    ['restaurant', 'cafe', 'bakery', 'meal_takeaway'],
     // Social & Nightlife
-    'bar',
-    'night_club',
+    ['bar', 'night_club'],
     // Cultural Landmarks
-    'museum',
-    'tourist_attraction',
-    'art_gallery',
+    ['museum', 'tourist_attraction', 'art_gallery'],
   ];
 
   /// Search radius in metres — matches the "walkable neighbourhood" scope
@@ -137,12 +128,11 @@ class NearbyPoiService {
   /// [ArSessionService]); the full set is what populates the list UI.
   static const int defaultRadiusMeters = 500;
 
-  /// Upper bound on POIs returned per fetch. With 11 queried types and full
-  /// pagination (up to 60 results per type), the merged set can exceed 200
-  /// unique places in a dense area. This cap keeps the list navigable while
-  /// ensuring all nearby dining options are covered. The AR layer further
+  /// Upper bound on POIs returned per fetch. With 3 pillar groups × 20
+  /// results each, the merged set reaches up to ~60 unique places in a dense
+  /// area (less overlap than the legacy 11-type fan-out). The AR layer further
   /// reduces on-screen anchors via [kMaxActiveBeacons].
-  static const int maxPois = 120;
+  static const int maxPois = 60;
 
   /// Movement threshold in km that triggers a full cache wipe.
   static const double invalidateAfterKm = 1.0;
@@ -156,20 +146,13 @@ class NearbyPoiService {
   /// Flow:
   ///   1. Invalidate the cache if the device has moved >[invalidateAfterKm]
   ///      from the last recorded origin.
-  ///   2. If a fresh set exists within [defaultRadiusMeters]:
-  ///      - For single-page requests ([maxPages] == 1): always serve from
-  ///        cache — avoids unnecessary API calls on every AR session start.
-  ///      - For multi-page requests ([maxPages] > 1): serve from cache only
-  ///        when a full-pagination run already completed
-  ///        ([PoiCache.isFullyPaginated] == true).  Otherwise fall through so
-  ///        pages 2–3 are fetched and the flag is persisted for future calls.
-  ///   3. Otherwise hit Places Nearby Search, persist each result, update the
-  ///      origin (recording whether full pagination was done), and return the
-  ///      top N by distance.
+  ///   2. If a fresh set exists in Hive, serve it directly (cache hit).
+  ///   3. Otherwise fan out one Places Nearby Search call per
+  ///      [pillarTypeGroups] entry in parallel, merge by `placeId`, persist
+  ///      to Hive, and return the top N by distance.
   Future<List<ArPoi>> fetchAround({
     required double lat,
     required double lng,
-    int maxPages = 1,
     bool bypassCache = false,
   }) async {
     await _cache.invalidateIfMovedMoreThan(
@@ -185,45 +168,35 @@ class NearbyPoiService {
         radiusMeters: defaultRadiusMeters,
       );
       if (cached.isNotEmpty) {
-        // Multi-page callers need the full paginated set.  Skip the cache hit
-        // when pagination hasn't been run yet so pages 2–3 are fetched exactly
-        // once and the isFullyPaginated flag is persisted.
-        final needsPagination = maxPages > 1 && !_cache.isFullyPaginated;
-        if (!needsPagination) {
-          debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
-          return cached.take(maxPois).map((c) {
-            final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
-            return ArPoi.fromCache(c, distanceKm: km);
-          }).toList();
-        }
-        debugPrint(
-          '[NearbyPoiService] cache present but not fully paginated — '
-          'fetching pages 2–3',
-        );
+        debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
+        return cached.take(maxPois).map((c) {
+          final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
+          return ArPoi.fromCache(c, distanceKm: km);
+        }).toList();
       }
     }
 
     debugPrint(
       '[NearbyPoiService] cache miss — fanning out Places Nearby Search '
-      '(${pillarTypes.length} types, radius=$defaultRadiusMeters m, '
-      'maxPages=${maxPages.clamp(1, 3)})',
+      '(${pillarTypeGroups.length} groups, radius=$defaultRadiusMeters m)',
     );
 
-    // Fan out one Places Nearby call per pillar type in parallel. We
-    // swallow individual failures so a single bad request (e.g. 429) doesn't
-    // starve the whole batch; the merged result is whatever succeeded.
+    // Fan out one Places Nearby call per pillar group in parallel.
+    // Each group passes multiple `includedTypes` in a single request
+    // (New Places API feature), reducing total calls from 11 → 3.
+    // Individual failures are swallowed so one bad request (e.g. 429)
+    // doesn't starve the whole batch.
     final batches = await Future.wait(
-      pillarTypes.map((t) async {
+      pillarTypeGroups.map((group) async {
         try {
           return await _places.fetchNearby(
             lat: lat,
             lng: lng,
             radiusMeters: defaultRadiusMeters,
-            type: t,
-            maxPages: maxPages,
+            types: group,
           );
         } catch (e) {
-          debugPrint('[NearbyPoiService] Places($t) failed: $e');
+          debugPrint('[NearbyPoiService] Places(${group.join(',')}) failed: $e');
           return const <PlaceModel>[];
         }
       }),

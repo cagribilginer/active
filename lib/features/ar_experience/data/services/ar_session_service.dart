@@ -612,10 +612,8 @@ class ArSessionService {
 
       try {
         final details = await PlaceDetailsService.fetch(
-          query: poi.name,
-          lat: poi.lat,
-          lng: poi.lng,
           placeId: poi.placeId,
+          fallbackName: poi.name,
         );
         if (details == null || details.openingWeekdayText.isEmpty) continue;
 
