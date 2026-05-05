@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shimmer/shimmer.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
@@ -446,61 +445,101 @@ class _InlinePlaceCard extends StatelessWidget {
   }
 }
 
-// ── Thinking shimmer bubble ───────────────────────────────────────────────────
+// ── Thinking bubble (pulsing italic text) ─────────────────────────────────────
 
-class _ThinkingBubble extends StatelessWidget {
+class _ThinkingBubble extends StatefulWidget {
   const _ThinkingBubble({required this.chatMode});
   final bool chatMode;
 
   @override
-  Widget build(BuildContext context) {
-    if (chatMode) {
-      return Shimmer.fromColors(
-        baseColor: const Color(0xFFE8E4DA),
-        highlightColor: NeoColors.white,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          width: 140,
-          decoration: BoxDecoration(
-            color: NeoColors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: NeoColors.black, width: 2),
-          ),
-          child: Text(
-            'Thinking…',
-            style: GoogleFonts.inter(
-              fontSize: 14,
-              fontStyle: FontStyle.italic,
-              color: NeoColors.textSecondary,
-            ),
-          ),
-        ),
-      );
-    }
+  State<_ThinkingBubble> createState() => _ThinkingBubbleState();
+}
 
-    return Shimmer.fromColors(
-      baseColor: Colors.white.withValues(alpha: 0.08),
-      highlightColor: Colors.white.withValues(alpha: 0.22),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.10),
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(4),
-            topRight: Radius.circular(18),
-            bottomLeft: Radius.circular(18),
-            bottomRight: Radius.circular(18),
-          ),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+class _ThinkingBubbleState extends State<_ThinkingBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+    _fade = Tween<double>(begin: 0.40, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fade,
+      child: widget.chatMode ? _chatBubble() : _darkBubble(),
+    );
+  }
+
+  Widget _chatBubble() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: NeoColors.white,
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(4),
+          topRight: Radius.circular(16),
+          bottomLeft: Radius.circular(16),
+          bottomRight: Radius.circular(16),
         ),
-        child: const Text(
-          'Thinking…',
-          style: TextStyle(
-            color: Colors.white70,
-            fontStyle: FontStyle.italic,
-            fontSize: 15,
-            height: 1.4,
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
           ),
+        ],
+      ),
+      child: Text(
+        'Thinking...',
+        style: GoogleFonts.inter(
+          fontSize: 15,
+          fontStyle: FontStyle.italic,
+          fontWeight: FontWeight.w300,
+          color: NeoColors.textSecondary,
+          height: 1.45,
+        ),
+      ),
+    );
+  }
+
+  Widget _darkBubble() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(4),
+          topRight: Radius.circular(18),
+          bottomLeft: Radius.circular(18),
+          bottomRight: Radius.circular(18),
+        ),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+      ),
+      child: const Text(
+        'Thinking',
+        style: TextStyle(
+          color: Colors.white70,
+          fontStyle: FontStyle.italic,
+          fontWeight: FontWeight.w300,
+          fontSize: 15,
+          height: 1.4,
         ),
       ),
     );
