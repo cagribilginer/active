@@ -294,10 +294,16 @@ class _MicButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (chatMode) {
-      return GestureDetector(
-        onTapDown: (_) => onTapDown(),
-        onTapUp: (_) => onTapUp(),
-        onTapCancel: onTapUp,
+      // Listener gives raw pointer events, bypassing the gesture arena. This
+      // guarantees onPointerUp fires even when the finger drifts outside the
+      // button while holding — critical for reliable hold-to-talk release.
+      // HitTestBehavior.opaque ensures the entire bounding box is hit-testable
+      // even during redraws (e.g. when the spinner replaces the icon).
+      return Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => onTapDown(),
+        onPointerUp: (_) => onTapUp(),
+        onPointerCancel: (_) => onTapUp(),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           width: 40,
@@ -324,11 +330,12 @@ class _MicButton extends StatelessWidget {
       );
     }
 
-    // Dark / glassmorphic mode
-    return GestureDetector(
-      onTapDown: (_) => onTapDown(),
-      onTapUp: (_) => onTapUp(),
-      onTapCancel: onTapUp,
+    // Dark / glassmorphic AR-overlay mode.
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) => onTapDown(),
+      onPointerUp: (_) => onTapUp(),
+      onPointerCancel: (_) => onTapUp(),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         width: 38,

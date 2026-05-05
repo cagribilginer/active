@@ -3,8 +3,9 @@ import 'dart:convert';
 
 import 'package:active/core/config/app_env.dart';
 import 'package:active/core/config/voice_config.dart';
+import 'package:active/features/voice/data/audio/voice_recording_audio_session.dart';
 import 'package:active/features/voice/domain/entities/transcript_entity.dart';
-import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
+import 'package:flutter/foundation.dart' show Uint8List, debugPrint, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:record/record.dart';
 
@@ -15,29 +16,26 @@ import 'platform/recorder_web.dart'
 /// Sends recorded microphone audio to the Google Cloud Speech-to-Text v1
 /// REST API and returns a [TranscriptEntity].
 ///
+/// ## Authentication
+/// Uses a plain REST **API key** (`GOOGLE_CLOUD_STT_API_KEY`) read from the
+/// `.env` asset or `--dart-define`. It does **not** use a service-account
+/// JSON file — that is only required by the TTS gRPC client.
+///
 /// ## Platform paths
 ///
 /// ### Web (batch)
-///   1. [startRecording]     — MediaRecorder accumulates `webm/opus` chunks.
-///   2. [stopAndTranscribe]  — stops recorder, POSTs bytes to Google Cloud STT
-///                             with `encoding: WEBM_OPUS`, returns transcript.
+///   1. [startRecording]    — MediaRecorder accumulates `webm/opus` chunks.
+///   2. [stopAndTranscribe] — stops recorder, POSTs bytes to Google Cloud STT
+///                            with `encoding: WEBM_OPUS`, returns transcript.
 ///
 /// ### Native (collect-and-post)
-///   1. [startStreaming]     — AudioRecorder streams PCM16 chunks into an
-///                             in-memory buffer.
-///   2. [stopStreaming]      — mic off, collected PCM is POSTed to Google
-///                             Cloud STT with `encoding: LINEAR16`, and the
-///                             resulting [TranscriptEntity] is emitted on
-///                             [transcriptStream] **synchronously** (the
-///                             stream uses `sync: true`) so the
-///                             [VoiceControllerNotifier] state is updated
-///                             before [stopStreaming] returns.
-///   3. [transcriptStream]  — broadcast stream of final [TranscriptEntity].
-///
-/// ## API key
-/// Read via [resolveGoogleCloudSttApiKey] (`.env` → `GOOGLE_CLOUD_STT_API_KEY`
-/// or `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`).
-/// Throws when the key is absent so callers surface the error in the UI.
+///   1. [startStreaming]    — validates the API key (throws immediately if
+///                            absent), then streams PCM16 chunks into an
+///                            in-memory buffer via the `record` package.
+///   2. [stopStreaming]     — mic off, collected PCM is POSTed to Google
+///                            Cloud STT with `encoding: LINEAR16`, returns
+///                            the [TranscriptEntity] directly (or `null` if
+///                            the buffer was empty).  Throws on HTTP errors.
 class GoogleCloudSttDatasource {
   GoogleCloudSttDatasource({
     http.Client? client,
@@ -92,14 +90,39 @@ class GoogleCloudSttDatasource {
   // ─── Native collect-and-post path ────────────────────────────────────────────
 
   /// Opens the microphone and begins buffering PCM16 audio (native only).
+  ///
+  /// Validates [GOOGLE_CLOUD_STT_API_KEY] **before** opening the mic so that
+  /// a misconfigured key surfaces as an immediate [VoiceStateError] rather
+  /// than a silent failure discovered only when the user finishes speaking.
   Future<void> startStreaming() async {
     final recorder = _recorder;
     if (recorder == null) {
       throw StateError('AudioRecorder is unavailable on this platform.');
     }
 
+    // Fail-fast: check the API key before touching the microphone.
+    // Discovering a missing key at stop-time (inside _callStt) wastes the
+    // user's recording and leaves them stuck in VoiceStateProcessing.
+    final apiKey = resolveGoogleCloudSttApiKey();
+    if (apiKey.isEmpty) {
+      debugPrint(
+        '🚨 CRITICAL STT ERROR: GOOGLE_CLOUD_STT_API_KEY is not set. '
+        'Add it to your .env file or pass --dart-define=GOOGLE_CLOUD_STT_API_KEY=<key>.',
+      );
+      throw Exception(
+        'GOOGLE_CLOUD_STT_API_KEY is not configured. '
+        'Add it to .env or pass it via --dart-define.',
+      );
+    }
+
     final hasPerm = await recorder.hasPermission();
     if (!hasPerm) throw Exception('Microphone permission denied.');
+
+    // Reconfigure the iOS AVAudioSession for capture before opening the mic.
+    // TTS playback leaves the session in a speech-playback preset; without this
+    // call the audio route stays in playback-only mode and the record package
+    // receives no data, leaving _audioBuffer empty after the user speaks.
+    await ensureVoiceRecordingAudioSession();
 
     _audioBuffer.clear();
 
@@ -111,21 +134,28 @@ class GoogleCloudSttDatasource {
       ),
     );
 
+    debugPrint('[STT] startStreaming: mic open — buffering PCM at ${VoiceConfig.nativeSampleRate} Hz');
+
+    var firstChunk = true;
     _audioSub = audioStream.listen(
-      (chunk) => _audioBuffer.addAll(chunk),
+      (chunk) {
+        if (firstChunk) {
+          debugPrint('[STT] first audio chunk received: ${chunk.length} bytes');
+          firstChunk = false;
+        }
+        _audioBuffer.addAll(chunk);
+      },
       onError: (Object e) => _transcriptController.addError(e),
       cancelOnError: false,
     );
   }
 
-  /// Stops mic, POSTs collected PCM to Google Cloud STT, emits result on
-  /// [transcriptStream] (native only).
+  /// Stops the mic, POSTs collected PCM to Google Cloud STT, and returns the
+  /// [TranscriptEntity] (native only).
   ///
-  /// Because the stream controller uses `sync: true`, the [TranscriptEntity]
-  /// is delivered to all listeners **before** this method returns — ensuring
-  /// the [VoiceControllerNotifier] state is updated while the subscription is
-  /// still active.
-  Future<void> stopStreaming() async {
+  /// Returns `null` when no audio was captured (empty buffer).
+  /// Throws on HTTP / API errors so the caller can surface them in the UI.
+  Future<TranscriptEntity?> stopStreaming() async {
     await _audioSub?.cancel();
     _audioSub = null;
 
@@ -134,22 +164,24 @@ class GoogleCloudSttDatasource {
       await recorder.stop();
     }
 
-    if (_audioBuffer.isEmpty) return;
+    if (_audioBuffer.isEmpty) {
+      debugPrint('[STT] stopStreaming: buffer empty — no audio captured');
+      return null;
+    }
 
     final bytes = Uint8List.fromList(_audioBuffer);
     _audioBuffer.clear();
 
-    try {
-      final transcript = await _callStt(
-        audioContent:    base64.encode(bytes),
-        encoding:        'LINEAR16',
-        sampleRateHertz: VoiceConfig.nativeSampleRate,
-      );
-      // sync stream — fires _onTranscript synchronously before we return
-      _transcriptController.add(transcript);
-    } catch (e) {
-      _transcriptController.addError(e);
-    }
+    debugPrint('[STT] stopStreaming: ${bytes.length} bytes buffered — POSTing to Google Cloud STT…');
+
+    final transcript = await _callStt(
+      audioContent:    base64.encode(bytes),
+      encoding:        'LINEAR16',
+      sampleRateHertz: VoiceConfig.nativeSampleRate,
+    ); // throws on HTTP / API error
+
+    debugPrint('[STT] stopStreaming: transcript="${transcript.text}" (confidence=${transcript.confidence.toStringAsFixed(2)})');
+    return transcript;
   }
 
   // ─── Amplitude ───────────────────────────────────────────────────────────────
@@ -185,8 +217,15 @@ class GoogleCloudSttDatasource {
   }) async {
     final apiKey = resolveGoogleCloudSttApiKey();
     if (apiKey.isEmpty) {
+      // This branch is the last-resort guard for the web batch path.
+      // On native the key is validated earlier in startStreaming().
+      debugPrint(
+        '🚨 CRITICAL STT ERROR: GOOGLE_CLOUD_STT_API_KEY is not set. '
+        'Add it to your .env file or pass --dart-define=GOOGLE_CLOUD_STT_API_KEY=<key>.',
+      );
       throw Exception(
-        'GOOGLE_CLOUD_STT_API_KEY is not set. Add it to your .env file.',
+        'GOOGLE_CLOUD_STT_API_KEY is not configured. '
+        'Add it to .env or pass it via --dart-define.',
       );
     }
 

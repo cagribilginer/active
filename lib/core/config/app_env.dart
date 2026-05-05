@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 /// Loads `.env` from Flutter assets (see `pubspec.yaml` and `.env.example`).
@@ -140,7 +140,20 @@ String resolveGoogleCloudSttApiKey() {
   final fromDot = _dot('GOOGLE_CLOUD_STT_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
   const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
-  return fromDefine;
+  if (fromDefine.isNotEmpty) return fromDefine;
+
+  // Key not found — print available dotenv key *names* (never values) so a
+  // name mismatch is immediately visible in the debug console.
+  if (dotenv.isInitialized) {
+    final available = dotenv.env.keys.toList()..sort();
+    debugPrint(
+      '[AppEnv] ⚠️ GOOGLE_CLOUD_STT_API_KEY not found in .env or --dart-define.\n'
+      '[AppEnv]    Available .env keys: ${available.join(', ')}',
+    );
+  } else {
+    debugPrint('[AppEnv] ⚠️ GOOGLE_CLOUD_STT_API_KEY not found — dotenv not yet initialised.');
+  }
+  return '';
 }
 
 /// FastAPI (or any backend) base URL.

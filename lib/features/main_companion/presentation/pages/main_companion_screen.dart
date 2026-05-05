@@ -52,6 +52,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
 
+  // True while the chat page is on top of the Navigator stack. Used to prevent
+  // the main-screen voice listener from scheduling a send that duplicates the
+  // one the chat page's own listener already schedules.
+  bool _isChatPageOpen = false;
+
   // Holds the controller that arrived via onViewCreated before camera
   // permission was granted, so we can initialise it once permission is given.
   ARGeospatialController? _pendingController;
@@ -223,12 +228,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
     // Clear the unread-response badge the instant the user navigates to chat.
     ref.read(hasUnreadResponseProvider.notifier).state = false;
+    _isChatPageOpen = true;
     await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) => MainCompanionChatPage(initialPlace: initialPlace),
       ),
     );
+    _isChatPageOpen = false;
   }
 
   void _onAskAIFromPoiCard() {
@@ -305,8 +312,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   @override
   Widget build(BuildContext context) {
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
+    // Guard: when the chat page is open it handles the transcript itself, so
+    // suppress this listener to prevent a duplicate message being sent.
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
-      if (next is VoiceStateTranscribed) {
+      if (next is VoiceStateTranscribed && !_isChatPageOpen) {
         final transcript = next.transcript.text.trim();
         if (transcript.isEmpty) return;
         _voiceNotifier.reset();
@@ -601,7 +610,12 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
       onTapDown: (_) => setState(() => _pressed = true),
       onTapUp: (_) {
         setState(() => _pressed = false);
-        ref.read(ttsMutedProvider.notifier).state = !muted;
+        final newMuted = !muted;
+        ref.read(ttsMutedProvider.notifier).state = newMuted;
+        // Stop any currently-playing audio immediately when muting.
+        if (newMuted) {
+          ref.read(ttsProvider.notifier).stop().ignore();
+        }
       },
       onTapCancel: () => setState(() => _pressed = false),
       child: AnimatedContainer(

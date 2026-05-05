@@ -30,7 +30,7 @@ class VoiceRepositoryImpl implements VoiceRepository {
       _stt.transcriptStream;
 
   @override
-  Future<void> stopAudioStream() => _stt.stopStreaming();
+  Future<TranscriptEntity?> stopAudioStream() => _stt.stopStreaming();
 
   // Web batch path -----------------------------------------------------------
 
