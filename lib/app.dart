@@ -235,9 +235,10 @@ class _TypingActiveTextState extends State<_TypingActiveText> {
   @override
   Widget build(BuildContext context) {
     final shown = _text.substring(0, _visibleChars);
+    final showCursor = _showCursor && _visibleChars < _text.length;
 
     return Text(
-      '$shown${_showCursor ? '|' : ' '}',
+      '$shown${showCursor ? '|' : ' '}',
       style: const TextStyle(
         fontSize: 32,
         fontWeight: FontWeight.w800,
