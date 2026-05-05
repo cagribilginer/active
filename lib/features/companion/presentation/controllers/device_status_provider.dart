@@ -1,4 +1,5 @@
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
+import 'package:active/features/health/presentation/providers/step_count_provider.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,8 +15,8 @@ export 'package:active/features/companion/domain/entities/device_status_entity.d
 // DeviceStatusNotifier
 // ---------------------------------------------------------------------------
 
-/// Fetches battery level and wall-clock time, combining them into a
-/// [DeviceStatusData] snapshot that feeds [PhysicalModel].
+/// Fetches battery level, wall-clock time, and today's step count, combining
+/// them into a [DeviceStatusData] snapshot that feeds [PhysicalModel].
 ///
 /// ## Battery
 /// Uses [battery_plus] which is platform-safe on iOS, Android and web.
@@ -25,6 +26,11 @@ export 'package:active/features/companion/domain/entities/device_status_entity.d
 /// ## Time-of-day
 /// Sampled at fetch time using the device's local timezone.  The string
 /// format "HH:MM" (e.g. "09:03") matches what the FastAPI backend expects.
+///
+/// ## Step count
+/// Read from the already-resolved [stepCountProvider] cache (no extra
+/// HealthKit call). Falls back to `0` if permission was denied or the
+/// provider hasn't resolved yet.
 ///
 /// ## Usage
 /// ```dart
@@ -40,28 +46,36 @@ export 'package:active/features/companion/domain/entities/device_status_entity.d
 /// await ref.read(deviceStatusNotifierProvider.notifier).fetch();
 /// ```
 class DeviceStatusNotifier extends StateNotifier<AsyncValue<DeviceStatusData>> {
-  DeviceStatusNotifier({Battery? battery})
+  DeviceStatusNotifier(this._ref, {Battery? battery})
       : _battery = battery ?? Battery(),
         super(const AsyncValue.loading()) {
     fetch();
   }
 
+  final Ref _ref;
   final Battery _battery;
 
   // -------------------------------------------------------------------------
   // Public API
   // -------------------------------------------------------------------------
 
-  /// Samples battery and wall-clock time, then emits a [DeviceStatusData].
+  /// Samples battery, wall-clock time, and today's step count, then emits
+  /// a [DeviceStatusData].
   Future<void> fetch() async {
     state = const AsyncValue.loading();
     try {
       final batteryLevel = await _readBatteryLevel();
       final timeOfDay = _currentTimeOfDay();
+      final stepCountAsync = _ref.read(stepCountProvider);
+      debugPrint('=== DEBUG: DeviceStatusNotifier.fetch ===');
+      debugPrint('Provider state: $stepCountAsync');
+      debugPrint('valueOrNull: ${stepCountAsync.valueOrNull}');
+      final stepCount = stepCountAsync.valueOrNull ?? 0;
 
       final data = DeviceStatusData(
         batteryLevel: batteryLevel,
         timeOfDay: timeOfDay,
+        stepCount: stepCount,
       );
 
       state = AsyncValue.data(data);
@@ -104,5 +118,5 @@ class DeviceStatusNotifier extends StateNotifier<AsyncValue<DeviceStatusData>> {
 
 final deviceStatusNotifierProvider =
     StateNotifierProvider<DeviceStatusNotifier, AsyncValue<DeviceStatusData>>(
-  (ref) => DeviceStatusNotifier(),
+  (ref) => DeviceStatusNotifier(ref),
 );

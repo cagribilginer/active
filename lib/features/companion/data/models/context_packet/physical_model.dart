@@ -10,9 +10,8 @@ part 'physical_model.g.dart';
 class PhysicalModel with _$PhysicalModel {
   @JsonSerializable(explicitToJson: true)
   const factory PhysicalModel({
-    /// Pedometer step count since last reset.
-    /// CRITICAL: defaults to 0 to bypass backend validation when
-    /// pedometer data is unavailable.
+    /// Today's cumulative step count from HealthKit / Health Connect.
+    /// Falls back to 0 when health permission is denied or unavailable.
     @JsonKey(name: 'step_count') @Default(0) int stepCount,
 
     /// Local time of day in HH:MM format (24-hour clock).

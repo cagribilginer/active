@@ -6,6 +6,7 @@ class DeviceStatusData {
   const DeviceStatusData({
     required this.batteryLevel,
     required this.timeOfDay,
+    required this.stepCount,
   });
 
   /// Battery charge as a fraction 0.0 (empty) → 1.0 (full).
@@ -18,9 +19,15 @@ class DeviceStatusData {
   /// Maps directly to [PhysicalModel.timeOfDay].
   final String timeOfDay;
 
+  /// Today's cumulative step count from HealthKit / Health Connect.
+  ///
+  /// Maps directly to [PhysicalModel.stepCount].
+  final int stepCount;
+
   @override
   String toString() =>
       'DeviceStatusData('
       'battery: ${(batteryLevel * 100).toStringAsFixed(0)}%, '
-      'time: $timeOfDay)';
+      'time: $timeOfDay, '
+      'steps: $stepCount)';
 }

@@ -80,6 +80,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       location: location,
 
       physical: PhysicalModel(
+        stepCount: status.stepCount,
         timeOfDay: status.timeOfDay,
         batteryLevel: status.batteryLevel,
         weather: weather ?? _fallbackWeather,
