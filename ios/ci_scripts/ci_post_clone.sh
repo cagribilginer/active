@@ -8,8 +8,11 @@ if [ ! -d "$FLUTTER_ROOT" ]; then
 fi
 export PATH="$PATH:$FLUTTER_ROOT/bin"
 
+flutter precache --ios
+
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 flutter pub get
 
-cd "$CI_PRIMARY_REPOSITORY_PATH/ios"
+# 4. iOS klasörüne git ve Pod'ları kur
+cd ios
 pod install
