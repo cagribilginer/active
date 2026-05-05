@@ -56,7 +56,7 @@ class _ActiveAppState extends ConsumerState<ActiveApp> {
 
     return MaterialApp(
       navigatorKey: appNavigatorKey,
-      title: 'A.C.T.I.V.E',
+      title: 'A.C.T.I.V.E.',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
