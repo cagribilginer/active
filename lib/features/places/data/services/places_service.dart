@@ -22,6 +22,9 @@ class PlacesService {
 
   /// Field mask sent via `X-Goog-FieldMask` header.  Only listed fields are
   /// returned and billed, keeping each call as cheap as possible.
+  /// Includes `regularOpeningHours` for full weekly schedule so opening status
+  /// tags ("Open", "Closed", "Opening Soon", "Closing Soon") can be rendered
+  /// immediately without requiring separate Details API calls per place.
   static const _fieldMask =
       'places.id,'
       'places.displayName,'
@@ -29,6 +32,7 @@ class PlacesService {
       'places.rating,'
       'places.userRatingCount,'
       'places.currentOpeningHours.openNow,'
+      'places.regularOpeningHours,'
       'places.priceLevel,'
       'places.types';
 

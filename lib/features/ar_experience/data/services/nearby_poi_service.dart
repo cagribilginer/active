@@ -54,9 +54,9 @@ class ArPoi {
     types: m.types,
     priceLevel: m.priceLevel,
     distanceKm: m.distanceKm,
-    // Nearby Search API does not return weekday_text — left empty here;
-    // it is populated from CachedPoi when the record goes through the cache.
-    openingWeekdayText: const [],
+    // Opening hours now come from Nearby Search (regularOpeningHours.weekdayDescriptions)
+    // instead of being populated later via Details enrichment.
+    openingWeekdayText: m.openingWeekdayText,
   );
 
   factory ArPoi.fromCache(CachedPoi c, {double? distanceKm}) => ArPoi(
@@ -129,10 +129,10 @@ class NearbyPoiService {
   static const int defaultRadiusMeters = 500;
 
   /// Upper bound on POIs returned per fetch. With 3 pillar groups × 20
-  /// results each, the merged set reaches up to ~60 unique places in a dense
-  /// area (less overlap than the legacy 11-type fan-out). The AR layer further
-  /// reduces on-screen anchors via [kMaxActiveBeacons].
-  static const int maxPois = 60;
+  /// results each (= 60 max), we cap at 50 to show all requested places
+  /// while staying well below the Nearby Search hard limit per group.
+  /// The AR layer further reduces on-screen anchors via [kMaxActiveBeacons].
+  static const int maxPois = 50;
 
   /// Movement threshold in km that triggers a full cache wipe.
   static const double invalidateAfterKm = 1.0;
@@ -239,6 +239,7 @@ class NearbyPoiService {
           openNow: p.openNow,
           types: p.types,
           priceLevel: p.priceLevel,
+          openingWeekdayText: p.openingWeekdayText,
           cachedAt: now,
         ),
       ),

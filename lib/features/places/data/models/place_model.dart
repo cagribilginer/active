@@ -12,6 +12,7 @@ class PlaceModel {
     this.types = const [],
     this.priceLevel,
     this.distanceKm,
+    this.openingWeekdayText = const [],
   });
 
   final String placeId;
@@ -21,7 +22,7 @@ class PlaceModel {
   final double? rating;
   final int? userRatingsTotal;
 
-  /// `true` / `false` when the API supplied `opening_hours.open_now`;
+  /// `true` / `false` when the API supplied `currentOpeningHours.openNow`;
   /// `null` when the venue has no hours data (common for newly-listed places).
   final bool? openNow;
 
@@ -33,6 +34,12 @@ class PlaceModel {
 
   /// Distance from the user's location, populated after fetching.
   final double? distanceKm;
+
+  /// Weekly opening-hours strings returned by the Places API
+  /// `regularOpeningHours.weekdayDescriptions`, e.g.
+  /// ["Monday: 9:00 AM – 10:00 PM", …]. Used to render "Closing Soon",
+  /// "Opening Soon" status tags without requiring a second API call per place.
+  final List<String> openingWeekdayText;
 
   PlaceCategory get category => PlaceCategory.fromTypes(types);
 
@@ -47,6 +54,7 @@ class PlaceModel {
     types: types,
     priceLevel: priceLevel,
     distanceKm: km,
+    openingWeekdayText: openingWeekdayText,
   );
 
   /// Parses a place entry from the **Google Places (New) API** response.
@@ -59,20 +67,22 @@ class PlaceModel {
   ///   • `currentOpeningHours.openNow`  (legacy: `opening_hours.open_now`)
   ///   • `priceLevel` as string enum    (legacy: integer 0–4)
   factory PlaceModel.fromJson(Map<String, dynamic> json) {
-    final location     = json['location']             as Map<String, dynamic>?;
-    final displayName  = json['displayName']          as Map<String, dynamic>?;
-    final openingHours = json['currentOpeningHours']  as Map<String, dynamic>?;
+    final location        = json['location']             as Map<String, dynamic>?;
+    final displayName     = json['displayName']          as Map<String, dynamic>?;
+    final openingHours    = json['currentOpeningHours']  as Map<String, dynamic>?;
+    final regularHours    = json['regularOpeningHours']  as Map<String, dynamic>?;
 
     return PlaceModel(
-      placeId:          json['id'] as String? ?? '',
-      name:             displayName?['text'] as String? ?? 'Unknown',
-      lat:              (location?['latitude']  as num?)?.toDouble() ?? 0.0,
-      lng:              (location?['longitude'] as num?)?.toDouble() ?? 0.0,
-      rating:           (json['rating'] as num?)?.toDouble(),
-      userRatingsTotal: (json['userRatingCount'] as num?)?.toInt(),
-      openNow:          openingHours?['openNow'] as bool?,
-      types:            (json['types'] as List<dynamic>?)?.cast<String>() ?? const [],
-      priceLevel:       _parsePriceLevel(json['priceLevel'] as String?),
+      placeId:             json['id'] as String? ?? '',
+      name:                displayName?['text'] as String? ?? 'Unknown',
+      lat:                 (location?['latitude']  as num?)?.toDouble() ?? 0.0,
+      lng:                 (location?['longitude'] as num?)?.toDouble() ?? 0.0,
+      rating:              (json['rating'] as num?)?.toDouble(),
+      userRatingsTotal:    (json['userRatingCount'] as num?)?.toInt(),
+      openNow:             openingHours?['openNow'] as bool?,
+      types:               (json['types'] as List<dynamic>?)?.cast<String>() ?? const [],
+      priceLevel:          _parsePriceLevel(json['priceLevel'] as String?),
+      openingWeekdayText:  (regularHours?['weekdayDescriptions'] as List<dynamic>?)?.cast<String>() ?? const [],
     );
   }
 

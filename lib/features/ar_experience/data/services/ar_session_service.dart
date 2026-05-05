@@ -25,7 +25,6 @@ import 'package:active/core/constants/ar_constants.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_geospatial_controller.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
-import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/places/domain/place_category.dart';
@@ -564,11 +563,6 @@ class ArSessionService {
       }
       _emitDiscoveredPois();
       debugPrint('[AR] GPS-first discovery: ${pois.length} POIs');
-
-      // Background-enrich the closest POIs with weekday opening hours so the
-      // Nearby Places list shows exact hours without requiring a tap first.
-      // Only fetches for records that don't already have hours in Hive.
-      unawaited(_enrichNearbyHours(pois));
     } catch (e) {
       debugPrint('[AR] _discoverPois (non-fatal): $e');
       // _discoveryStarted stays true — rely on the proximity refresh to retry
@@ -577,79 +571,6 @@ class ArSessionService {
   }
 
 
-  /// Enriches the closest [_kEnrichBatchSize] POIs with weekday opening hours
-  /// from the Place Details API, writing each result back into Hive and the
-  /// in-memory map so the Nearby Places list updates incrementally.
-  ///
-  /// Skips POIs that already have hours cached (from a previous session or tap).
-  /// Runs fire-and-forget after GPS-first discovery.
-  ///
-  /// Batch size is intentionally kept small (10) to limit Place Details API
-  /// spend on session start.  Only POIs within [_kEnrichMaxDistanceKm] are
-  /// enriched — farther venues are unlikely to be tapped first and their
-  /// details can be fetched lazily on demand.
-  static const int _kEnrichBatchSize = 10;
-
-  /// Maximum distance in km beyond which POIs are skipped during background
-  /// enrichment.  Keeps Details spend proportional to what the user is likely
-  /// to interact with.
-  static const double _kEnrichMaxDistanceKm = 0.3;
-
-  Future<void> _enrichNearbyHours(List<ArPoi> pois) async {
-    if (!getIt.isRegistered<NearbyPoiService>()) return;
-    final nearbyService = getIt<NearbyPoiService>();
-
-    // Sort by distance; skip POIs that already have hours or are too far away.
-    final toEnrich = [...pois]
-      ..sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
-
-    var enriched = 0;
-    for (final poi in toEnrich) {
-      if (enriched >= _kEnrichBatchSize) break;
-      if (poi.openingWeekdayText.isNotEmpty) continue;
-      // Skip distant POIs — their Details can be fetched lazily on tap.
-      if ((poi.distanceKm ?? double.infinity) > _kEnrichMaxDistanceKm) continue;
-
-      try {
-        final details = await PlaceDetailsService.fetch(
-          placeId: poi.placeId,
-          fallbackName: poi.name,
-        );
-        if (details == null || details.openingWeekdayText.isEmpty) continue;
-
-        await nearbyService.enrichCacheWithHours(
-          placeId: poi.placeId,
-          weekdayText: details.openingWeekdayText,
-          openNow: details.isOpen,
-        );
-
-        // Patch the in-memory entry so the list refreshes without another
-        // Places fetch, then emit immediately so each row updates as it arrives.
-        final existing = _allDiscoveredPois[poi.placeId];
-        if (existing != null) {
-          _allDiscoveredPois[poi.placeId] = ArPoi(
-            placeId: existing.placeId,
-            name: existing.name,
-            lat: existing.lat,
-            lng: existing.lng,
-            rating: existing.rating,
-            userRatingsTotal: existing.userRatingsTotal,
-            openNow: details.isOpen ?? existing.openNow,
-            types: existing.types,
-            priceLevel: existing.priceLevel,
-            distanceKm: existing.distanceKm,
-            openingWeekdayText: details.openingWeekdayText,
-          );
-          _emitDiscoveredPois();
-        }
-
-        enriched++;
-        debugPrint('[AR] enriched hours: ${poi.name}');
-      } catch (e) {
-        debugPrint('[AR] _enrichNearbyHours ${poi.placeId} (non-fatal): $e');
-      }
-    }
-  }
 
   /// Called by the tap handler after Place Details enrichment completes, so
   /// the Nearby Places list reflects the newly-cached hours without a reload.
