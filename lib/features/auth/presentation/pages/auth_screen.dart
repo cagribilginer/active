@@ -391,8 +391,8 @@ class _MapPin extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const double sz = 52;
-    const double innerDot = 16;
-    const double innerTop = 12;
+    const double innerDot = 14;
+    const double innerTop = 13;
 
     return SizedBox(
       width: sz,
