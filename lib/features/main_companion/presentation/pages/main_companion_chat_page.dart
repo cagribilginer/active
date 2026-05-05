@@ -206,10 +206,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
                   onTap: () {
                     final newMuted = !muted;
                     ref.read(ttsMutedProvider.notifier).state = newMuted;
-                    // Stop any currently-playing audio immediately when muting.
-                    if (newMuted) {
-                      ref.read(ttsProvider.notifier).stop().ignore();
-                    }
+                    ref.read(ttsProvider.notifier).toggleMute(newMuted).ignore();
                   },
                 ),
               ],

@@ -128,11 +128,14 @@ class TtsNotifier extends StateNotifier<TtsControllerState> {
     }
   }
 
-  /// Mutes or unmutes AI speech via [AudioPlayer] volume (does not cancel API calls).
-  Future<void> toggleMute() async {
-    final muted = !state.isMuted;
-    state = state.copyWith(isMuted: muted);
-    await _repository.setPlaybackVolume(muted ? 0.0 : 1.0);
+  /// Sets volume to 0 when [isMuted] is true, or restores it to 1.0 when false.
+  ///
+  /// Playback and background synthesis are intentionally unaffected — the
+  /// [AudioPlayer] keeps running at zero volume (TV-style mute). Calling this
+  /// while [TtsStateSpeaking] is active leaves the state as [TtsStateSpeaking].
+  Future<void> toggleMute(bool isMuted) async {
+    state = state.copyWith(isMuted: isMuted);
+    await _repository.setPlaybackVolume(isMuted ? 0.0 : 1.0);
   }
 }
 

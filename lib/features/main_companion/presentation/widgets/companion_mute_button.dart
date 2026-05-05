@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
 /// Frosted circular mute control for AI companion TTS ([ttsProvider]).
@@ -15,7 +16,7 @@ class CompanionMuteButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final muted = ref.watch(ttsProvider.select((s) => s.isMuted));
+    final muted = ref.watch(ttsMutedProvider);
 
     return Tooltip(
       message: muted ? 'Unmute AI voice' : 'Mute AI voice',
@@ -44,7 +45,9 @@ class CompanionMuteButton extends ConsumerWidget {
                 color: Colors.white.withValues(alpha: 0.12),
                 child: InkWell(
                   onTap: () {
-                    ref.read(ttsProvider.notifier).toggleMute();
+                    final newMuted = !muted;
+                    ref.read(ttsMutedProvider.notifier).state = newMuted;
+                    ref.read(ttsProvider.notifier).toggleMute(newMuted).ignore();
                   },
                   customBorder: const CircleBorder(),
                   child: Center(

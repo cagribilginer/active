@@ -783,10 +783,7 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
         setState(() => _pressed = false);
         final newMuted = !muted;
         ref.read(ttsMutedProvider.notifier).state = newMuted;
-        // Stop any currently-playing audio immediately when muting.
-        if (newMuted) {
-          ref.read(ttsProvider.notifier).stop().ignore();
-        }
+        ref.read(ttsProvider.notifier).toggleMute(newMuted).ignore();
       },
       onTapCancel: () => setState(() => _pressed = false),
       child: AnimatedContainer(
