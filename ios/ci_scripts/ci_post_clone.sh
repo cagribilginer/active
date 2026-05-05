@@ -1,8 +1,18 @@
 #!/bin/sh
-cd $CI_PRIMARY_REPOSITORY_PATH
-git clone https://github.com/flutter/flutter.git -b stable $HOME/flutter
-export PATH="$PATH:$HOME/flutter/bin"
 
+set -e
+
+FLUTTER_ROOT=$HOME/flutter
+
+if [ ! -d "$FLUTTER_ROOT" ]; then
+    git clone https://github.com/flutter/flutter.git -b stable $FLUTTER_ROOT
+fi
+
+export PATH="$PATH:$FLUTTER_ROOT/bin"
+
+flutter doctor
+
+cd ..
 flutter pub get
 cd ios
 pod install
