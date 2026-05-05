@@ -3,16 +3,13 @@
 set -e
 
 FLUTTER_ROOT=$HOME/flutter
-
 if [ ! -d "$FLUTTER_ROOT" ]; then
     git clone https://github.com/flutter/flutter.git -b stable $FLUTTER_ROOT
 fi
-
 export PATH="$PATH:$FLUTTER_ROOT/bin"
 
-flutter doctor
-
-cd ..
+cd "$CI_PRIMARY_REPOSITORY_PATH"
 flutter pub get
-cd ios
+
+cd "$CI_PRIMARY_REPOSITORY_PATH/ios"
 pod install
