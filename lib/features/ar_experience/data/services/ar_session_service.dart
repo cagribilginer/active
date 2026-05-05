@@ -559,44 +559,16 @@ class ArSessionService {
         lng: _deviceLng!,
       );
 
-      // Emit only the closest N immediately for fast first paint; the
-      // background expansion will merge in the remaining POIs and re-emit.
-      const int kInitialEmitCount = 20;
-      final sortedInitial = [...pois]
-        ..sort(
-          (a, b) => (a.distanceKm ?? double.infinity).compareTo(
-            b.distanceKm ?? double.infinity,
-          ),
-        );
-      final initial = sortedInitial.take(kInitialEmitCount);
-      for (final poi in initial) {
+      for (final poi in pois) {
         _allDiscoveredPois[poi.placeId] = poi;
       }
       _emitDiscoveredPois();
-      debugPrint(
-        '[AR] GPS-first discovery: emitted '
-        '${_allDiscoveredPois.length} / ${pois.length} POIs (phase 1)',
-      );
-
-      // Phase 2: background expansion — if the initial pass didn't saturate the
-      // max-POI cap, re-fetch with pagination enabled and merge in any newly
-      // discovered Place IDs.
-      if (_allDiscoveredPois.length < NearbyPoiService.maxPois) {
-        final existingIds = _allDiscoveredPois.keys.toSet();
-        unawaited(
-          _expandDiscoveredPoisInBackground(
-            nearbyService: nearbyService,
-            lat: _deviceLat!,
-            lng: _deviceLng!,
-            existingIds: existingIds,
-          ),
-        );
-      }
+      debugPrint('[AR] GPS-first discovery: ${pois.length} POIs');
 
       // Background-enrich the closest POIs with weekday opening hours so the
       // Nearby Places list shows exact hours without requiring a tap first.
       // Only fetches for records that don't already have hours in Hive.
-      unawaited(_enrichNearbyHours(initial.toList()));
+      unawaited(_enrichNearbyHours(pois));
     } catch (e) {
       debugPrint('[AR] _discoverPois (non-fatal): $e');
       // _discoveryStarted stays true — rely on the proximity refresh to retry
@@ -604,44 +576,6 @@ class ArSessionService {
     }
   }
 
-  Future<void> _expandDiscoveredPoisInBackground({
-    required NearbyPoiService nearbyService,
-    required double lat,
-    required double lng,
-    required Set<String> existingIds,
-  }) async {
-    try {
-      final expanded = await nearbyService.fetchAround(
-        lat: lat,
-        lng: lng,
-        maxPages: 3,
-        // Force a network pass even if the cache already contains fresh
-        // results from phase 1 — this is how we pick up the paginated pages.
-        bypassCache: true,
-      );
-
-      var added = 0;
-      final newlyAdded = <ArPoi>[];
-      for (final poi in expanded) {
-        if (existingIds.contains(poi.placeId)) continue;
-        existingIds.add(poi.placeId);
-        _allDiscoveredPois[poi.placeId] = poi;
-        newlyAdded.add(poi);
-        added++;
-      }
-
-      if (added > 0) {
-        debugPrint('[AR] discovery expansion: +$added POIs (pagination)');
-        _emitDiscoveredPois();
-        // Opportunistically enrich newly-added POIs as they arrive.
-        unawaited(_enrichNearbyHours(newlyAdded));
-      } else {
-        debugPrint('[AR] discovery expansion: no new POIs');
-      }
-    } catch (e) {
-      debugPrint('[AR] discovery expansion (non-fatal): $e');
-    }
-  }
 
   /// Enriches the closest [_kEnrichBatchSize] POIs with weekday opening hours
   /// from the Place Details API, writing each result back into Hive and the
@@ -649,13 +583,23 @@ class ArSessionService {
   ///
   /// Skips POIs that already have hours cached (from a previous session or tap).
   /// Runs fire-and-forget after GPS-first discovery.
-  static const int _kEnrichBatchSize = 30;
+  ///
+  /// Batch size is intentionally kept small (10) to limit Place Details API
+  /// spend on session start.  Only POIs within [_kEnrichMaxDistanceKm] are
+  /// enriched — farther venues are unlikely to be tapped first and their
+  /// details can be fetched lazily on demand.
+  static const int _kEnrichBatchSize = 10;
+
+  /// Maximum distance in km beyond which POIs are skipped during background
+  /// enrichment.  Keeps Details spend proportional to what the user is likely
+  /// to interact with.
+  static const double _kEnrichMaxDistanceKm = 0.3;
 
   Future<void> _enrichNearbyHours(List<ArPoi> pois) async {
     if (!getIt.isRegistered<NearbyPoiService>()) return;
     final nearbyService = getIt<NearbyPoiService>();
 
-    // Sort by distance and take the closest N that lack weekday hours.
+    // Sort by distance; skip POIs that already have hours or are too far away.
     final toEnrich = [...pois]
       ..sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
 
@@ -663,6 +607,8 @@ class ArSessionService {
     for (final poi in toEnrich) {
       if (enriched >= _kEnrichBatchSize) break;
       if (poi.openingWeekdayText.isNotEmpty) continue;
+      // Skip distant POIs — their Details can be fetched lazily on tap.
+      if ((poi.distanceKm ?? double.infinity) > _kEnrichMaxDistanceKm) continue;
 
       try {
         final details = await PlaceDetailsService.fetch(

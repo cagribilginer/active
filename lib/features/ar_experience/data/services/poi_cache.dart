@@ -139,10 +139,25 @@ class PoiCache {
     await _pois.putAll(map);
   }
 
-  Future<void> updateOrigin(double lat, double lng) async {
+  /// Returns `true` when the last fetch run was a full-pagination pass
+  /// (maxPages=3), meaning the cache already contains the largest possible
+  /// result set and additional pagination requests are unnecessary.
+  bool get isFullyPaginated =>
+      _meta.get(_metaKey)?.isFullyPaginated ?? false;
+
+  Future<void> updateOrigin(
+    double lat,
+    double lng, {
+    bool isFullyPaginated = false,
+  }) async {
     await _meta.put(
       _metaKey,
-      PoiCacheMeta(originLat: lat, originLng: lng, recordedAt: DateTime.now()),
+      PoiCacheMeta(
+        originLat: lat,
+        originLng: lng,
+        recordedAt: DateTime.now(),
+        isFullyPaginated: isFullyPaginated,
+      ),
     );
   }
 

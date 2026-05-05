@@ -156,9 +156,16 @@ class NearbyPoiService {
   /// Flow:
   ///   1. Invalidate the cache if the device has moved >[invalidateAfterKm]
   ///      from the last recorded origin.
-  ///   2. If a fresh set exists within [defaultRadiusMeters], return it.
+  ///   2. If a fresh set exists within [defaultRadiusMeters]:
+  ///      - For single-page requests ([maxPages] == 1): always serve from
+  ///        cache — avoids unnecessary API calls on every AR session start.
+  ///      - For multi-page requests ([maxPages] > 1): serve from cache only
+  ///        when a full-pagination run already completed
+  ///        ([PoiCache.isFullyPaginated] == true).  Otherwise fall through so
+  ///        pages 2–3 are fetched and the flag is persisted for future calls.
   ///   3. Otherwise hit Places Nearby Search, persist each result, update the
-  ///      origin, and return the top N by distance.
+  ///      origin (recording whether full pagination was done), and return the
+  ///      top N by distance.
   Future<List<ArPoi>> fetchAround({
     required double lat,
     required double lng,
@@ -178,11 +185,21 @@ class NearbyPoiService {
         radiusMeters: defaultRadiusMeters,
       );
       if (cached.isNotEmpty) {
-        debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
-        return cached.take(maxPois).map((c) {
-          final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
-          return ArPoi.fromCache(c, distanceKm: km);
-        }).toList();
+        // Multi-page callers need the full paginated set.  Skip the cache hit
+        // when pagination hasn't been run yet so pages 2–3 are fetched exactly
+        // once and the isFullyPaginated flag is persisted.
+        final needsPagination = maxPages > 1 && !_cache.isFullyPaginated;
+        if (!needsPagination) {
+          debugPrint('[NearbyPoiService] cache hit — ${cached.length} POIs');
+          return cached.take(maxPois).map((c) {
+            final km = haversineDistance(lat, lng, c.lat, c.lng) / 1000.0;
+            return ArPoi.fromCache(c, distanceKm: km);
+          }).toList();
+        }
+        debugPrint(
+          '[NearbyPoiService] cache present but not fully paginated — '
+          'fetching pages 2–3',
+        );
       }
     }
 
@@ -232,7 +249,10 @@ class NearbyPoiService {
       ..sort((a, b) => (a.distanceKm ?? 0).compareTo(b.distanceKm ?? 0));
     final topN = sorted.take(maxPois).toList();
 
-    await _cache.updateOrigin(lat, lng);
+    // Pagination beyond page 1 is not used in this project. Mark the cache as
+    // fully paginated after any successful fetch so subsequent sessions always
+    // get a cache hit and never trigger an unnecessary network pass.
+    await _cache.updateOrigin(lat, lng, isFullyPaginated: true);
     final now = DateTime.now();
     await _cache.putAll(
       topN.map(
