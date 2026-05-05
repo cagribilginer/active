@@ -23,7 +23,6 @@ import 'package:active/features/navigation/presentation/controllers/active_route
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
-import 'package:active/features/main_companion/presentation/widgets/suggested_places_strip.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
@@ -439,16 +438,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 bottom: 86,
                 child: SafeArea(top: false, child: Center(child: ArMiniMap())),
               ),
-
-            const Positioned(
-              left: 0,
-              right: 0,
-              bottom: 86,
-              child: SafeArea(
-                top: false,
-                child: SuggestedPlacesStrip(),
-              ),
-            ),
 
             Positioned(
               left: 0,

@@ -15,9 +15,11 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'package:sensors_plus/sensors_plus.dart';
 
 import 'package:active/core/config/app_env.dart';
+import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/companion/presentation/controllers/location_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 /// 1x1 fully transparent PNG used as the fallback image for tiles that
 /// fail to load, so the navy mini-map background shows through cleanly.
@@ -383,120 +385,116 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
           ),
           const SizedBox(height: 8),
         ],
-        SizedBox(
+        Container(
           width: widget.size,
           height: widget.size,
-          child: ClipOval(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xFF0A1626),
-                border: Border.all(color: Colors.white70, width: 2),
-                shape: BoxShape.circle,
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x66000000),
-                    blurRadius: 12,
-                    offset: Offset(0, 4),
-                  ),
-                ],
+          decoration: BoxDecoration(
+            color: const Color(0xFF0A1626),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: NeoColors.black, width: 2),
+            boxShadow: const [
+              BoxShadow(
+                color: NeoColors.black,
+                offset: Offset(4, 4),
+                blurRadius: 0,
               ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Map rotates beneath the fixed upward arrow.
-                  Transform.rotate(
-                    angle: -headingRad,
-                    child: IgnorePointer(
-                      child: FlutterMap(
-                        mapController: _mapController,
-                        options: MapOptions(
-                          initialCenter: center,
-                          initialZoom: _zoom,
-                          interactionOptions: const InteractionOptions(
-                            flags: InteractiveFlag.none,
-                          ),
-                          backgroundColor: const Color(0xFF0A1626),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Map rotates beneath the fixed upward arrow.
+                Transform.rotate(
+                  angle: -headingRad,
+                  child: IgnorePointer(
+                    child: FlutterMap(
+                      mapController: _mapController,
+                      options: MapOptions(
+                        initialCenter: center,
+                        initialZoom: _zoom,
+                        interactionOptions: const InteractionOptions(
+                          flags: InteractiveFlag.none,
                         ),
-                        children: [
-                          TileLayer(
-                            urlTemplate: _stadiaApiKey.isEmpty
-                                ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-                                : 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={api_key}',
-                            additionalOptions: {'api_key': _stadiaApiKey},
-                            retinaMode: RetinaMode.isHighDensity(context),
-                            maxNativeZoom: 20,
-                            userAgentPackageName: 'com.active.app',
-                            tileProvider: CachedTileProvider(
-                              store: _tileCacheStore,
-                              maxStale: const Duration(days: 14),
-                              dio: _tileDio,
-                            ),
-                            minZoom: 1,
-                            maxZoom: 19,
-                            errorImage: MemoryImage(_kTransparentPng),
-                            tileBuilder: _buildTile,
-                            evictErrorTileStrategy:
-                                EvictErrorTileStrategy.notVisibleRespectMargin,
-                            errorTileCallback: _onTileError,
-                          ),
-                          if (travelledPoints != null ||
-                              remainingPoints != null)
-                            PolylineLayer(
-                              polylines: [
-                                if (travelledPoints != null &&
-                                    travelledPoints.length >= 2)
-                                  Polyline(
-                                    points: travelledPoints,
-                                    strokeWidth: 4.0,
-                                    color: Colors.grey.withValues(alpha: 0.5),
-                                  ),
-                                if (remainingPoints != null &&
-                                    remainingPoints.length >= 2)
-                                  Polyline(
-                                    points: remainingPoints,
-                                    strokeWidth: 4.0,
-                                    color: const Color(0xFF4FC3F7),
-                                  ),
-                              ],
-                            ),
-                          if (remainingPoints != null &&
-                              remainingPoints.length >= 2)
-                            MarkerLayer(
-                              markers: _buildDirectionChevrons(remainingPoints),
-                            ),
-                          if (hasFix)
-                            CircleLayer(
-                              circles: [
-                                CircleMarker(
-                                  point: center,
-                                  radius: 5,
-                                  color: Colors.white,
-                                  borderColor: const Color(0xFF1E88E5),
-                                  borderStrokeWidth: 1.5,
-                                  useRadiusInMeter: false,
-                                ),
-                              ],
-                            ),
-                        ],
+                        backgroundColor: const Color(0xFF0A1626),
                       ),
+                      children: [
+                        TileLayer(
+                          urlTemplate: _stadiaApiKey.isEmpty
+                              ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+                              : 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={api_key}',
+                          additionalOptions: {'api_key': _stadiaApiKey},
+                          retinaMode: RetinaMode.isHighDensity(context),
+                          maxNativeZoom: 20,
+                          userAgentPackageName: 'com.active.app',
+                          tileProvider: CachedTileProvider(
+                            store: _tileCacheStore,
+                            maxStale: const Duration(days: 14),
+                            dio: _tileDio,
+                          ),
+                          minZoom: 1,
+                          maxZoom: 19,
+                          errorImage: MemoryImage(_kTransparentPng),
+                          tileBuilder: _buildTile,
+                          evictErrorTileStrategy:
+                              EvictErrorTileStrategy.notVisibleRespectMargin,
+                          errorTileCallback: _onTileError,
+                        ),
+                        if (travelledPoints != null || remainingPoints != null)
+                          PolylineLayer(
+                            polylines: [
+                              if (travelledPoints != null &&
+                                  travelledPoints.length >= 2)
+                                Polyline(
+                                  points: travelledPoints,
+                                  strokeWidth: 4.0,
+                                  color: Colors.grey.withValues(alpha: 0.5),
+                                ),
+                              if (remainingPoints != null &&
+                                  remainingPoints.length >= 2)
+                                Polyline(
+                                  points: remainingPoints,
+                                  strokeWidth: 4.0,
+                                  color: const Color(0xFF4FC3F7),
+                                ),
+                            ],
+                          ),
+                        if (remainingPoints != null &&
+                            remainingPoints.length >= 2)
+                          MarkerLayer(
+                            markers: _buildDirectionChevrons(remainingPoints),
+                          ),
+                        if (hasFix)
+                          CircleLayer(
+                            circles: [
+                              CircleMarker(
+                                point: center,
+                                radius: 5,
+                                color: Colors.white,
+                                borderColor: const Color(0xFF1E88E5),
+                                borderStrokeWidth: 1.5,
+                                useRadiusInMeter: false,
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
                   ),
+                ),
 
-                  // Radar grid (concentric rings + crosshair), does not rotate.
-                  IgnorePointer(
-                    child: CustomPaint(painter: _RadarGridPainter()),
-                  ),
+                // Radar grid (concentric rings + crosshair), does not rotate.
+                IgnorePointer(child: CustomPaint(painter: _RadarGridPainter())),
 
-                  // Fixed upward-pointing user arrow at the centre.
-                  const Center(
-                    child: SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: CustomPaint(painter: _UserArrowPainter()),
-                    ),
+                // Fixed upward-pointing user arrow at the centre.
+                const Center(
+                  child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CustomPaint(painter: _UserArrowPainter()),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -529,7 +527,7 @@ class _RouteSplit {
   final List<LatLng> remaining;
 }
 
-/// Compact pill shown above the mini-map while a route is active. Displays
+/// Compact bar shown above the mini-map while a route is active. Displays
 /// distance + walking duration and hosts the X that clears the route
 /// (which in turn hides the mini-map via the route-gated mount point).
 class _RouteEtaOverlay extends StatelessWidget {
@@ -556,53 +554,119 @@ class _RouteEtaOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
+    return Container(
+      padding: const EdgeInsets.only(left: 10, right: 8, top: 8, bottom: 8),
       decoration: BoxDecoration(
-        color: const Color(0xEE0A1626),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white24, width: 1),
+        color: NeoColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x66000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
+            color: NeoColors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
           ),
         ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.only(left: 12, right: 4, top: 4, bottom: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: NeoColors.limeYellow,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: const Icon(
               Icons.directions_walk_rounded,
-              size: 16,
-              color: Color(0xFF4FC3F7),
+              size: 13,
+              color: NeoColors.black,
             ),
-            const SizedBox(width: 6),
-            Text(
-              '$_distanceLabel · $_durationLabel',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
+          ),
+          const SizedBox(width: 9),
+          Text(
+            _distanceLabel,
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: NeoColors.black,
+              height: 1,
             ),
-            const SizedBox(width: 4),
-            InkWell(
-              onTap: onCancel,
-              borderRadius: BorderRadius.circular(20),
-              child: const Padding(
-                padding: EdgeInsets.all(4),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 16,
-                  color: Colors.white70,
-                ),
-              ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Container(
+              width: 1.5,
+              height: 11,
+              color: NeoColors.black.withValues(alpha: 0.3),
             ),
-          ],
+          ),
+          Text(
+            _durationLabel,
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: NeoColors.textSecondary,
+              height: 1,
+            ),
+          ),
+          const SizedBox(width: 10),
+          _NeoCloseButton(onTap: onCancel),
+        ],
+      ),
+    );
+  }
+}
+
+class _NeoCloseButton extends StatefulWidget {
+  const _NeoCloseButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  State<_NeoCloseButton> createState() => _NeoCloseButtonState();
+}
+
+class _NeoCloseButtonState extends State<_NeoCloseButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: NeoColors.black, width: 1.5),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1, 1),
+                    blurRadius: 0,
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(2.5, 2.5),
+                    blurRadius: 0,
+                  ),
+                ],
         ),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: const Icon(Icons.close_rounded, size: 13, color: NeoColors.black),
       ),
     );
   }

@@ -2,10 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:get_it/get_it.dart';
+
 import 'package:active/core/theme/neo_theme.dart';
+import 'package:active/features/ar_experience/data/models/cached_poi.dart';
+import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
+import 'package:active/features/ar_experience/data/services/poi_cache.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/navigation/domain/map_pin_extensions.dart';
+import 'package:active/features/navigation/presentation/controllers/start_route_action.dart';
+import 'package:active/features/places/domain/place_category.dart';
 
 /// Scrollable chat bubble list — newest message at the bottom.
 ///
@@ -374,12 +382,12 @@ class _AiBubble extends StatelessWidget {
 
 // ── Inline place result card inside AI bubble ─────────────────────────────────
 
-class _InlinePlaceCard extends StatelessWidget {
+class _InlinePlaceCard extends ConsumerWidget {
   const _InlinePlaceCard({required this.pin});
   final MapPinEntity pin;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Container(
       margin: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
@@ -394,52 +402,390 @@ class _InlinePlaceCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Name row
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.place_rounded,
-                  size: 15,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: Row(
+          children: [
+            const Icon(Icons.place_rounded, size: 15, color: NeoColors.black),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                pin.label,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
                   color: NeoColors.black,
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    pin.label,
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: NeoColors.black,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // Footer
-          Container(
-            decoration: const BoxDecoration(
-              color: NeoColors.black,
-              borderRadius: BorderRadius.only(
-                bottomLeft: Radius.circular(8),
-                bottomRight: Radius.circular(8),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            const SizedBox(width: 6),
+            // Info button — opens details sheet
+            GestureDetector(
+              onTap: () => _showDetails(context, ref),
+              behavior: HitTestBehavior.opaque,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Icon(
+                  Icons.info_outline_rounded,
+                  size: 16,
+                  color: NeoColors.black,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            // Navigate button
+            _InlineNavigateButton(
+              enabled: pin.hasCoordinates,
+              onTap: () => _onNavigate(context, ref),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showDetails(BuildContext context, WidgetRef ref) {
+    // Look up directly from the Hive POI cache — always populated by
+    // NearbyPoiService regardless of whether nearbyPlacesProvider has loaded.
+    CachedPoi? cached;
+    try {
+      cached = GetIt.instance<PoiCache>().get(pin.placeId);
+    } catch (_) {
+      cached = null;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _PlaceDetailsSheet(pin: pin, cached: cached),
+    );
+  }
+
+  void _onNavigate(BuildContext context, WidgetRef ref) {
+    final arPoi = pin.toArPoi();
+    if (arPoi != null) {
+      startRouteToPoi(ref, arPoi);
+      // Close the chat page to reveal the AR view + mini map.
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Location not available for this place'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+}
+
+// ── Inline navigate button with press animation ───────────────────────────────
+
+class _InlineNavigateButton extends StatefulWidget {
+  const _InlineNavigateButton({required this.enabled, required this.onTap});
+
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_InlineNavigateButton> createState() => _InlineNavigateButtonState();
+}
+
+class _InlineNavigateButtonState extends State<_InlineNavigateButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: widget.enabled
+          ? (_) {
+              setState(() => _pressed = false);
+              widget.onTap();
+            }
+          : null,
+      onTapCancel: widget.enabled
+          ? () => setState(() => _pressed = false)
+          : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: NeoColors.black,
+          borderRadius: BorderRadius.circular(7),
+          boxShadow: [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: _pressed ? const Offset(1, 1) : const Offset(2, 2),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(1, 1, 0)
+            : Matrix4.identity(),
+        child: const Icon(
+          Icons.navigation_rounded,
+          size: 14,
+          color: NeoColors.limeYellow,
+        ),
+      ),
+    );
+  }
+}
+
+// ── Place details bottom sheet ────────────────────────────────────────────────
+
+class _PlaceDetailsSheet extends ConsumerWidget {
+  const _PlaceDetailsSheet({required this.pin, this.cached});
+
+  final MapPinEntity pin;
+  final CachedPoi? cached;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final category = PlaceCategory.fromTypes(cached?.types ?? []);
+
+    final ratingLabel = cached?.rating == null
+        ? '—'
+        : '${cached!.rating!.toStringAsFixed(1)}'
+              '${cached!.userRatingsTotal == null ? '' : ' (${cached!.userRatingsTotal})'}';
+
+    final statusLabel = cached?.openNow == null
+        ? '—'
+        : (cached!.openNow! ? 'Open now' : 'Closed');
+
+    final statusColor = cached?.openNow == null
+        ? NeoColors.textHint
+        : (cached!.openNow! ? NeoColors.success : NeoColors.error);
+
+    final priceLabel = cached?.priceLevel == null
+        ? null
+        : (cached!.priceLevel! <= 0
+              ? 'Free'
+              : '\$' * cached!.priceLevel!.clamp(1, 4));
+
+    // Use the same source as nearby_places_sheet: distanceKm stored on ArPoi
+    // by NearbyPoiService at fetch time — no recalculation needed.
+    String distanceLabel = '—';
+    try {
+      final distKm = GetIt.instance<ArSessionService>()
+          .activePoiById(pin.placeId)
+          ?.distanceKm;
+      if (distKm != null) {
+        distanceLabel = distKm < 1
+            ? '${(distKm * 1000).round()} m'
+            : '${distKm.toStringAsFixed(1)} km';
+      }
+    } catch (_) {}
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: NeoColors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        border: Border(
+          top: BorderSide(
+            color: NeoColors.black,
+            width: NeoDimensions.borderWidth,
+          ),
+          left: BorderSide(
+            color: NeoColors.black,
+            width: NeoDimensions.borderWidth,
+          ),
+          right: BorderSide(
+            color: NeoColors.black,
+            width: NeoDimensions.borderWidth,
+          ),
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        12,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 28,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Drag handle
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // Name + category icon
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: category.color.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(category.icon, color: category.color, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  pin.label,
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: NeoColors.black,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(color: Color(0xFFE5E5E5), height: 1),
+          const SizedBox(height: 12),
+          _PlaceDetailRow(label: 'Rating', value: ratingLabel),
+          _PlaceDetailRow(
+            label: 'Status',
+            value: statusLabel,
+            valueColor: statusColor,
+          ),
+          _PlaceDetailRow(label: 'Distance', value: distanceLabel),
+          _PlaceDetailRow(label: 'Category', value: category.shortLabel),
+          if (priceLabel != null)
+            _PlaceDetailRow(label: 'Price', value: priceLabel),
+          const SizedBox(height: 16),
+          _SheetNavigateButton(
+            enabled: pin.hasCoordinates,
+            onTap: () {
+              final arPoi = pin.toArPoi();
+              if (arPoi != null) {
+                Navigator.of(context).pop();
+                startRouteToPoi(ref, arPoi);
+                Navigator.of(context).popUntil((r) => r.isFirst);
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlaceDetailRow extends StatelessWidget {
+  const _PlaceDetailRow({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 80,
             child: Text(
-              pin.placeId,
-              style: GoogleFonts.inter(fontSize: 11, color: Colors.white70),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: NeoColors.textSecondary,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: valueColor ?? NeoColors.black,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SheetNavigateButton extends StatefulWidget {
+  const _SheetNavigateButton({required this.onTap, this.enabled = true});
+
+  final VoidCallback onTap;
+  final bool enabled;
+
+  @override
+  State<_SheetNavigateButton> createState() => _SheetNavigateButtonState();
+}
+
+class _SheetNavigateButtonState extends State<_SheetNavigateButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: widget.enabled
+          ? (_) {
+              setState(() => _pressed = false);
+              widget.onTap();
+            }
+          : null,
+      onTapCancel: widget.enabled
+          ? () => setState(() => _pressed = false)
+          : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 13),
+        decoration: BoxDecoration(
+          color: widget.enabled ? NeoColors.limeYellow : NeoColors.textHint,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: NeoColors.black,
+            width: NeoDimensions.borderWidth,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: _pressed ? const Offset(1.5, 1.5) : const Offset(3, 3),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.navigation_rounded,
+              size: 16,
+              color: NeoColors.black,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Navigate',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: NeoColors.black,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -467,9 +813,10 @@ class _ThinkingBubbleState extends State<_ThinkingBubble>
       vsync: this,
       duration: const Duration(milliseconds: 900),
     )..repeat(reverse: true);
-    _fade = Tween<double>(begin: 0.40, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-    );
+    _fade = Tween<double>(
+      begin: 0.40,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
   }
 
   @override
@@ -593,3 +940,4 @@ class _BlinkingCursorState extends State<_BlinkingCursor>
     );
   }
 }
+
