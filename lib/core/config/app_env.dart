@@ -80,18 +80,28 @@ String _legacyRoutesKey() {
 
 /// Supabase project URL read from `.env` or `--dart-define=SUPABASE_URL=...`.
 String resolveSupabaseUrl() {
+  const supabaseUrlPlaceholder = 'SUPABASE_URL_PLACEHOLDER';
   final fromDot = _dot('SUPABASE_URL');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('SUPABASE_URL');
-  return fromDefine;
+  const fromDefine = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: supabaseUrlPlaceholder,
+  );
+  if (fromDefine != supabaseUrlPlaceholder) return fromDefine;
+  return '';
 }
 
 /// Supabase anonymous key read from `.env` or `--dart-define=SUPABASE_ANON_KEY=...`.
 String resolveSupabaseAnonKey() {
+  const supabaseAnonKeyPlaceholder = 'SUPABASE_ANON_PLACEHOLDER';
   final fromDot = _dot('SUPABASE_ANON_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('SUPABASE_ANON_KEY');
-  return fromDefine;
+  const fromDefine = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+    defaultValue: supabaseAnonKeyPlaceholder,
+  );
+  if (fromDefine != supabaseAnonKeyPlaceholder) return fromDefine;
+  return '';
 }
 
 /// Web Maps JavaScript API: `.env` `WEB_MAPS_API_KEY`, else `--dart-define=WEB_MAPS_API_KEY=...`.
@@ -127,20 +137,29 @@ String resolveArGeospatialApiKey() {
 /// `--dart-define=TTS_GEMINI_API_KEY=...`. Returns empty when unset —
 /// [GeminiTtsDatasource] treats that as "TTS disabled".
 String resolveTtsGeminiApiKey() {
+  const ttsKeyPlaceholder = 'TTS_KEY_PLACEHOLDER';
   final specific = _dot('TTS_GEMINI_API_KEY');
   if (specific.isNotEmpty) return specific;
-  const specificDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
-  return specificDefine;
+  const specificDefine = String.fromEnvironment(
+    'TTS_GEMINI_API_KEY',
+    defaultValue: ttsKeyPlaceholder,
+  );
+  if (specificDefine != ttsKeyPlaceholder) return specificDefine;
+  return '';
 }
 
 /// Google Cloud Speech-to-Text API key.
 /// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
 /// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.
 String resolveGoogleCloudSttApiKey() {
+  const sttKeyPlaceholder = 'STT_KEY_PLACEHOLDER';
   final fromDot = _dot('GOOGLE_CLOUD_STT_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
-  if (fromDefine.isNotEmpty) return fromDefine;
+  const fromDefine = String.fromEnvironment(
+    'GOOGLE_CLOUD_STT_API_KEY',
+    defaultValue: sttKeyPlaceholder,
+  );
+  if (fromDefine != sttKeyPlaceholder) return fromDefine;
 
   // Key not found — print available dotenv key *names* (never values) so a
   // name mismatch is immediately visible in the debug console.
@@ -164,10 +183,14 @@ String resolveGoogleCloudSttApiKey() {
 /// Returns an empty string when the key is absent — callers must guard
 /// against an empty URL before making network requests.
 String resolveBaseUrl() {
+  const baseUrlPlaceholder = 'BASE_URL_PLACEHOLDER';
   final fromDot = _dot('BASE_URL');
   if (fromDot.isNotEmpty) return _normalizeBaseUrl(fromDot);
-  const fromDefine = String.fromEnvironment('BASE_URL');
-  if (fromDefine.isNotEmpty) return _normalizeBaseUrl(fromDefine);
+  const fromDefine = String.fromEnvironment(
+    'BASE_URL',
+    defaultValue: baseUrlPlaceholder,
+  );
+  if (fromDefine != baseUrlPlaceholder) return _normalizeBaseUrl(fromDefine);
   return '';
 }
 
@@ -198,8 +221,13 @@ String resolveBackendApiKey() {
 /// Read from `.env` `STADIA_MAPS_API_KEY` or
 /// `--dart-define=STADIA_MAPS_API_KEY=...`.
 String resolveStadiaMapsApiKey() {
+  const stadiaKeyPlaceholder = 'STADIA_KEY_PLACEHOLDER';
   final fromDot = _dot('STADIA_MAPS_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('STADIA_MAPS_API_KEY');
-  return fromDefine;
+  const fromDefine = String.fromEnvironment(
+    'STADIA_MAPS_API_KEY',
+    defaultValue: stadiaKeyPlaceholder,
+  );
+  if (fromDefine != stadiaKeyPlaceholder) return fromDefine;
+  return '';
 }

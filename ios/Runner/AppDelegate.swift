@@ -9,6 +9,8 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    let arGeospatialApiKeyPlaceholder = "AR_GEOSPATIAL_PLACEHOLDER"
+
     // Configure the shared AVAudioSession once, before any plugin (ARKit or
     // Speech) claims exclusive access.
     //
@@ -42,8 +44,9 @@ import UIKit
     }
 
     // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
-    if let arKey = IOSDotEnv.arGeospatialApiKey {
-      print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arKey.count)) — GARSession will use com.ku.activeapp restriction")
+    let arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? arGeospatialApiKeyPlaceholder
+    if arGeospatialApiKey != arGeospatialApiKeyPlaceholder {
+      print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arGeospatialApiKey.count)) — GARSession will use com.ku.activeapp restriction")
     } else {
       print("[AppDelegate] ❌ AR_GEOSPATIAL_API_KEY missing from bundled .env — GARSession will fail")
     }
