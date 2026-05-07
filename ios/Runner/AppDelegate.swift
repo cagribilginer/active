@@ -9,7 +9,11 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    let arGeospatialApiKeyPlaceholder = "AR_GEOSPATIAL_PLACEHOLDER"
+    // CI replaces this constant; the sentinel below stays untouched (sed
+    // pattern can't match across the `" + "` separator) so we can detect when
+    // injection didn't happen and fall back to bundled `.env`.
+    let arGeospatialInjected = "AR_GEOSPATIAL_PLACEHOLDER"
+    let arGeospatialSentinel = "AR_GEOSPATIAL" + "_PLACEHOLDER"
 
     // Configure the shared AVAudioSession once, before any plugin (ARKit or
     // Speech) claims exclusive access.
@@ -44,11 +48,16 @@ import UIKit
     }
 
     // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
-    let arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? arGeospatialApiKeyPlaceholder
-    if arGeospatialApiKey != arGeospatialApiKeyPlaceholder {
+    let arGeospatialApiKey: String
+    if arGeospatialInjected != arGeospatialSentinel && !arGeospatialInjected.isEmpty {
+      arGeospatialApiKey = arGeospatialInjected
+    } else {
+      arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? ""
+    }
+    if !arGeospatialApiKey.isEmpty {
       print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arGeospatialApiKey.count)) — GARSession will use com.ku.activeapp restriction")
     } else {
-      print("[AppDelegate] ❌ AR_GEOSPATIAL_API_KEY missing from bundled .env — GARSession will fail")
+      print("[AppDelegate] ❌ AR_GEOSPATIAL_API_KEY missing (no CI injection or bundled .env) — GARSession will fail")
     }
 
     GeneratedPluginRegistrant.register(with: self)

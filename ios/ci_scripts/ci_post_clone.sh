@@ -48,7 +48,12 @@ if [ -f "$APP_ENV_PATH" ]; then
     sed -i '' "s|PLACES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|ROUTES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
 
-    echo "[CI] ✅ Dart app_env placeholders updated."
+    # Native iOS (GARSession) tarafı .env asset bundlanmadığı için Swift
+    # kaynağına direkt enjekte ediyoruz.
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/ARPlatformView.swift
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/AppDelegate.swift
+
+    echo "[CI] ✅ Dart app_env + Swift AR placeholders updated."
 
     # Hızlı doğrulama: hiçbir placeholder kalmadığından emin olalım.
     if grep -nE "SUPABASE_URL_PLACEHOLDER|SUPABASE_ANON_PLACEHOLDER|BASE_URL_PLACEHOLDER|STT_KEY_PLACEHOLDER|TTS_KEY_PLACEHOLDER|STADIA_KEY_PLACEHOLDER|AR_GEOSPATIAL_PLACEHOLDER|PLACES_KEY_PLACEHOLDER|ROUTES_KEY_PLACEHOLDER" "$APP_ENV_PATH"; then

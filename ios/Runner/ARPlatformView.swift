@@ -203,8 +203,19 @@ class ARPlatformView: NSObject,
   }
 
   private func setupGARSession() {
-    guard let apiKey = IOSDotEnv.arGeospatialApiKey else {
-      print("[ARPlatformView] ❌ AR_GEOSPATIAL_API_KEY missing from bundled .env — GARSession not started")
+    // CI (Xcode Cloud) replaces `AR_GEOSPATIAL_PLACEHOLDER` with the real key
+    // via `ios/ci_scripts/ci_post_clone.sh`. The sentinel below is concatenated
+    // at build time so sed doesn't accidentally rewrite this comparison string.
+    let injectedValue = "AR_GEOSPATIAL_PLACEHOLDER"
+    let placeholderSentinel = "AR_GEOSPATIAL" + "_PLACEHOLDER"
+
+    let apiKey: String
+    if injectedValue != placeholderSentinel && !injectedValue.isEmpty {
+      apiKey = injectedValue
+    } else if let dotEnvKey = IOSDotEnv.arGeospatialApiKey {
+      apiKey = dotEnvKey
+    } else {
+      print("[ARPlatformView] ❌ AR_GEOSPATIAL_API_KEY missing (no CI injection or bundled .env) — GARSession not started")
       return
     }
 
