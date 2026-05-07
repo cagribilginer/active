@@ -42,7 +42,7 @@ class NeoTextField extends StatefulWidget {
 class _NeoTextFieldState extends State<NeoTextField> {
   late final FocusNode _focusNode;
   bool _focused = false;
-  bool _obscure = true;
+  late bool _obscure;
   bool _ownsFocusNode = false;
 
   @override
@@ -56,6 +56,14 @@ class _NeoTextFieldState extends State<NeoTextField> {
       _ownsFocusNode = true;
     }
     _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(NeoTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.obscureText != widget.obscureText) {
+      _obscure = widget.obscureText;
+    }
   }
 
   void _onFocusChange() {

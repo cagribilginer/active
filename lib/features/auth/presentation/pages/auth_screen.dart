@@ -687,12 +687,20 @@ class _AuthField extends StatefulWidget {
 }
 
 class _AuthFieldState extends State<_AuthField> {
-  bool _obscure = true;
+  late bool _obscure;
 
   @override
   void initState() {
     super.initState();
     _obscure = widget.obscureText;
+  }
+
+  @override
+  void didUpdateWidget(_AuthField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.obscureText != widget.obscureText) {
+      _obscure = widget.obscureText;
+    }
   }
 
   @override
