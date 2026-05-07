@@ -296,7 +296,7 @@ async def test_supervisor_routes_safety_query_to_safety() -> None:
 
 
 @pytest.mark.asyncio
-async def test_safety_node_blocks_search_tool() -> None:
+async def test_safety_node_allows_expected_tools() -> None:
     from app.agent.nodes.safety import safety_node, _SAFETY_TOOLS
 
     llm = MagicMock()
@@ -305,7 +305,7 @@ async def test_safety_node_blocks_search_tool() -> None:
     state: dict = {
         "packet": _packet("voice", "Is it safe here?"),
         "llm": llm,
-        "tools": {"evaluate_context_rules": MagicMock(), "search_nearby_places": MagicMock(), "get_user_profile": MagicMock()},
+        "tools": {"evaluate_context_rules": MagicMock(), "search_nearby_places": MagicMock(), "get_user_profile": MagicMock(), "get_route_summary": MagicMock(), "update_user_profile": MagicMock()},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "safety_agent": _fake_safety_agent(),
         "context_rules_output": {},
@@ -320,9 +320,11 @@ async def test_safety_node_blocks_search_tool() -> None:
     result = await safety_node(state)  # type: ignore[arg-type]
 
     assert result["reply_text"] == "This area is generally safe."
-    assert "search_nearby_places" not in _SAFETY_TOOLS
     assert "evaluate_context_rules" in _SAFETY_TOOLS
     assert "get_user_profile" in _SAFETY_TOOLS
+    assert "get_route_summary" in _SAFETY_TOOLS
+    assert "search_nearby_places" in _SAFETY_TOOLS
+    assert "update_user_profile" not in _SAFETY_TOOLS
 
 
 @pytest.mark.asyncio

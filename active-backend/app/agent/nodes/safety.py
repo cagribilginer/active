@@ -3,7 +3,7 @@ from app.agent.prompts import build_context_dict, build_conversation_history, bu
 from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins, unwrap_json_reply
 from app.utils import logging as log
 
-_SAFETY_TOOLS = {"evaluate_context_rules", "get_user_profile"}
+_SAFETY_TOOLS = {"evaluate_context_rules", "get_user_profile", "get_route_summary", "search_nearby_places"}
 
 
 async def safety_node(state: ActiveState) -> dict:
@@ -61,9 +61,12 @@ async def safety_node(state: ActiveState) -> dict:
     tts_text = clean_for_tts(reply_text)
     map_pins = extract_map_pins(reply_text, tool_results)
 
+    route_data = _extract_route_data(tool_results)
+
     log.AGENT.info(
         f"[SAFETY] Completed — alert={safety_assessment.get('alert', False)} "
-        f"score={safety_assessment.get('safety_score', 'n/a')}"
+        f"score={safety_assessment.get('safety_score', 'n/a')} "
+        f"route_data={'yes' if route_data else 'no'}"
     )
     return {
         "reply_text": reply_text,
@@ -71,6 +74,7 @@ async def safety_node(state: ActiveState) -> dict:
         "map_pins": map_pins,
         "tool_results": tool_results,
         "system_prompt": system_prompt,
+        "route_data": route_data,
     }
 
 
@@ -85,3 +89,22 @@ def _format_safety_assessment(assessment: dict) -> str:
         f"Location safety score: {score}/100 (severity: {severity})\n"
         f"Assessment: {message}"
     )
+
+
+def _extract_route_data(tool_results: list[dict]) -> dict | None:
+    """Find a get_route_summary result in tool_results and reshape for RouteData."""
+    for entry in tool_results:
+        if entry.get("tool") != "get_route_summary":
+            continue
+        result = entry.get("result", {})
+        if "error" in result or result.get("primary_route") is None:
+            continue
+        return {
+            "primary_route": result["primary_route"],
+            "alternatives": result.get("alternatives", []),
+            "origin": tuple(result["origin"]),
+            "destination": tuple(result["destination"]),
+            "destination_name": "",
+            "travel_mode": result.get("travel_mode", "walk"),
+        }
+    return None

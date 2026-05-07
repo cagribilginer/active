@@ -12,6 +12,8 @@ _SAFETY_KEYWORDS = [
     "sketchy", "dodgy", "shady", "walk alone", "walking alone",
     "is it safe", "risk", "risky", "night walk", "unsafe",
     "mugged", "theft", "pickpocket",
+    "safest route", "safest way", "safe route", "safe way to walk",
+    "safe to walk to", "walk safely", "safe path",
 ]
 
 _RECOMMENDATION_KEYWORDS = [
