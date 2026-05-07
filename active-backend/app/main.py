@@ -31,6 +31,7 @@ from app.services.redis_client import RedisClient
 from app.services.supabase_client import SupabaseClient
 from app.tools.context_rules import ContextRulesTool
 from app.tools.places import PlacesTool, SearchNearbyPlacesTool
+from app.tools.routes import GetRouteSummaryTool
 from app.tools.user_profile import UpdateUserProfileTool, UserProfileTool
 from app.utils import logging as log
 from app.utils.errors import register_exception_handlers
@@ -51,36 +52,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.supabase = supabase
     log.API.info("Supabase client initialised")
 
-    # ── Tools ──────────────────────────────────────────────────────────────────
-    context_rules_tool = ContextRulesTool()
-    places_tool = PlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
-    search_nearby_tool = SearchNearbyPlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
-    user_profile_tool = UserProfileTool(supabase)
-    update_profile_tool = UpdateUserProfileTool(supabase)
-
-    tools = {
-        context_rules_tool.name: context_rules_tool,
-        places_tool.name: places_tool,
-        search_nearby_tool.name: search_nearby_tool,
-        user_profile_tool.name: user_profile_tool,
-        update_profile_tool.name: update_profile_tool,
-    }
-    app.state.tools = tools
-
     # ── Bedrock (Claude Haiku + Sonnet) ───────────────────────────────────────
     llm = BedrockClient(
         region=settings.AWS_REGION,
         sonnet_model_id=settings.BEDROCK_AGENT_MODEL_SONNET,
         haiku_model_id=settings.BEDROCK_AGENT_MODEL_HAIKU,
     )
-    tool_declarations = [t.to_tool_schema() for t in tools.values()]
-    llm.setup(tool_declarations)
     app.state.llm = llm
     log.API.info(f"Bedrock client initialised (region={settings.AWS_REGION})")
-
-    # ── Agent Runner (kept for backwards-compatible tooling) ──────────────────
-    agent_runner = AgentRunner(llm, tools)
-    app.state.agent_runner = agent_runner
 
     # ── Safety Agent ─────────────────────────────────────────────────────────
     from app.services.safety.bedrock_reasoner import BedrockSafetyReasoner
@@ -90,6 +69,31 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     safety_agent = SafetyAgent(safety_reasoner=safety_reasoner)
     app.state.safety_agent = safety_agent
     log.API.info("SafetyAgent initialised")
+
+    # ── Tools ──────────────────────────────────────────────────────────────────
+    context_rules_tool = ContextRulesTool()
+    places_tool = PlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
+    search_nearby_tool = SearchNearbyPlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
+    user_profile_tool = UserProfileTool(supabase)
+    update_profile_tool = UpdateUserProfileTool(supabase)
+    routes_tool = GetRouteSummaryTool(redis, settings.GOOGLE_ROUTES_API_KEY, safety_agent)
+
+    tools = {
+        context_rules_tool.name: context_rules_tool,
+        places_tool.name: places_tool,
+        search_nearby_tool.name: search_nearby_tool,
+        user_profile_tool.name: user_profile_tool,
+        update_profile_tool.name: update_profile_tool,
+        routes_tool.name: routes_tool,
+    }
+    app.state.tools = tools
+
+    tool_declarations = [t.to_tool_schema() for t in tools.values()]
+    llm.setup(tool_declarations)
+
+    # ── Agent Runner (kept for backwards-compatible tooling) ──────────────────
+    agent_runner = AgentRunner(llm, tools)
+    app.state.agent_runner = agent_runner
 
     # ── Memory Service (Qdrant + Titan embeddings) ────────────────────────────
     memory_service = MemoryService(
