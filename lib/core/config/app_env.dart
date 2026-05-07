@@ -78,29 +78,44 @@ String _legacyRoutesKey() {
   return fromDefine;
 }
 
-/// Supabase project URL read from `.env` or `--dart-define=SUPABASE_URL=...`.
+/// Supabase project URL.
+///
+/// Resolution order:
+/// 1. `injectedValue` — replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`
+///    (`sed s|SUPABASE_URL_PLACEHOLDER|$SUPABASE_URL|g`).
+/// 2. `.env` `SUPABASE_URL` (local dev).
+/// 3. `--dart-define=SUPABASE_URL=...` (manual dev override).
 String resolveSupabaseUrl() {
-  const supabaseUrlPlaceholder = 'SUPABASE_URL_PLACEHOLDER';
+  const injectedValue = 'SUPABASE_URL_PLACEHOLDER';
+  // Adjacent string literals are concatenated at compile time, so this
+  // sentinel equals `'SUPABASE_URL_PLACEHOLDER'` at runtime — but the CI
+  // `sed` pattern won't match the source because of the `' '` separator.
+  const placeholderSentinel =
+      'SUPABASE_URL'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('SUPABASE_URL');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment(
-    'SUPABASE_URL',
-    defaultValue: supabaseUrlPlaceholder,
-  );
-  if (fromDefine != supabaseUrlPlaceholder) return fromDefine;
+  const fromDefine = String.fromEnvironment('SUPABASE_URL');
+  if (fromDefine.isNotEmpty) return fromDefine;
   return '';
 }
 
-/// Supabase anonymous key read from `.env` or `--dart-define=SUPABASE_ANON_KEY=...`.
+/// Supabase anonymous key. Same resolution order as [resolveSupabaseUrl].
 String resolveSupabaseAnonKey() {
-  const supabaseAnonKeyPlaceholder = 'SUPABASE_ANON_PLACEHOLDER';
+  const injectedValue = 'SUPABASE_ANON_PLACEHOLDER';
+  const placeholderSentinel =
+      'SUPABASE_ANON'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('SUPABASE_ANON_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment(
-    'SUPABASE_ANON_KEY',
-    defaultValue: supabaseAnonKeyPlaceholder,
-  );
-  if (fromDefine != supabaseAnonKeyPlaceholder) return fromDefine;
+  const fromDefine = String.fromEnvironment('SUPABASE_ANON_KEY');
+  if (fromDefine.isNotEmpty) return fromDefine;
   return '';
 }
 
@@ -137,14 +152,17 @@ String resolveArGeospatialApiKey() {
 /// `--dart-define=TTS_GEMINI_API_KEY=...`. Returns empty when unset —
 /// [GeminiTtsDatasource] treats that as "TTS disabled".
 String resolveTtsGeminiApiKey() {
-  const ttsKeyPlaceholder = 'TTS_KEY_PLACEHOLDER';
+  const injectedValue = 'TTS_KEY_PLACEHOLDER';
+  const placeholderSentinel =
+      'TTS_KEY'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final specific = _dot('TTS_GEMINI_API_KEY');
   if (specific.isNotEmpty) return specific;
-  const specificDefine = String.fromEnvironment(
-    'TTS_GEMINI_API_KEY',
-    defaultValue: ttsKeyPlaceholder,
-  );
-  if (specificDefine != ttsKeyPlaceholder) return specificDefine;
+  const specificDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
+  if (specificDefine.isNotEmpty) return specificDefine;
   return '';
 }
 
@@ -152,14 +170,17 @@ String resolveTtsGeminiApiKey() {
 /// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
 /// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.
 String resolveGoogleCloudSttApiKey() {
-  const sttKeyPlaceholder = 'STT_KEY_PLACEHOLDER';
+  const injectedValue = 'STT_KEY_PLACEHOLDER';
+  const placeholderSentinel =
+      'STT_KEY'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('GOOGLE_CLOUD_STT_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment(
-    'GOOGLE_CLOUD_STT_API_KEY',
-    defaultValue: sttKeyPlaceholder,
-  );
-  if (fromDefine != sttKeyPlaceholder) return fromDefine;
+  const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_STT_API_KEY');
+  if (fromDefine.isNotEmpty) return fromDefine;
 
   // Key not found — print available dotenv key *names* (never values) so a
   // name mismatch is immediately visible in the debug console.
@@ -170,7 +191,9 @@ String resolveGoogleCloudSttApiKey() {
       '[AppEnv]    Available .env keys: ${available.join(', ')}',
     );
   } else {
-    debugPrint('[AppEnv] ⚠️ GOOGLE_CLOUD_STT_API_KEY not found — dotenv not yet initialised.');
+    debugPrint(
+      '[AppEnv] ⚠️ GOOGLE_CLOUD_STT_API_KEY not found — dotenv not yet initialised.',
+    );
   }
   return '';
 }
@@ -183,14 +206,17 @@ String resolveGoogleCloudSttApiKey() {
 /// Returns an empty string when the key is absent — callers must guard
 /// against an empty URL before making network requests.
 String resolveBaseUrl() {
-  const baseUrlPlaceholder = 'BASE_URL_PLACEHOLDER';
+  const injectedValue = 'BASE_URL_PLACEHOLDER';
+  const placeholderSentinel =
+      'BASE_URL'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return _normalizeBaseUrl(injectedValue);
+  }
   final fromDot = _dot('BASE_URL');
   if (fromDot.isNotEmpty) return _normalizeBaseUrl(fromDot);
-  const fromDefine = String.fromEnvironment(
-    'BASE_URL',
-    defaultValue: baseUrlPlaceholder,
-  );
-  if (fromDefine != baseUrlPlaceholder) return _normalizeBaseUrl(fromDefine);
+  const fromDefine = String.fromEnvironment('BASE_URL');
+  if (fromDefine.isNotEmpty) return _normalizeBaseUrl(fromDefine);
   return '';
 }
 
@@ -221,13 +247,16 @@ String resolveBackendApiKey() {
 /// Read from `.env` `STADIA_MAPS_API_KEY` or
 /// `--dart-define=STADIA_MAPS_API_KEY=...`.
 String resolveStadiaMapsApiKey() {
-  const stadiaKeyPlaceholder = 'STADIA_KEY_PLACEHOLDER';
+  const injectedValue = 'STADIA_KEY_PLACEHOLDER';
+  const placeholderSentinel =
+      'STADIA_KEY'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('STADIA_MAPS_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment(
-    'STADIA_MAPS_API_KEY',
-    defaultValue: stadiaKeyPlaceholder,
-  );
-  if (fromDefine != stadiaKeyPlaceholder) return fromDefine;
+  const fromDefine = String.fromEnvironment('STADIA_MAPS_API_KEY');
+  if (fromDefine.isNotEmpty) return fromDefine;
   return '';
 }
