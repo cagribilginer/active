@@ -37,7 +37,12 @@ async def safety_node(state: ActiveState) -> dict:
 
     base_message = _build_user_message(packet)
     assessment_summary = _format_safety_assessment(safety_assessment)
-    user_message = f"{base_message}\n\n[SAFETY ASSESSMENT FROM SYSTEM]\n{assessment_summary}"
+    location_hint = (
+        f"\n\n[USER CURRENT COORDINATES]\n"
+        f"origin_latitude: {packet.location.latitude}\n"
+        f"origin_longitude: {packet.location.longitude}"
+    )
+    user_message = f"{base_message}\n\n[SAFETY ASSESSMENT FROM SYSTEM]\n{assessment_summary}{location_hint}"
 
     tool_results: list[dict] = []
 
