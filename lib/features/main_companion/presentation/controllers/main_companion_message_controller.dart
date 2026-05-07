@@ -13,6 +13,7 @@ import 'package:active/features/companion/presentation/controllers/weather_provi
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
+import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
 /// Single entry point for sending a chat turn through the ACTIVE backend.
@@ -107,6 +108,8 @@ class MainCompanionMessageController {
           .read(weatherNotifierProvider.notifier)
           .fetchWeather(location.latitude, location.longitude);
 
+      final profile = ref.read(profileProvider);
+
       debugPrint(
         '[Controller] 📡 Calling repository.processInteraction with placeId=$placeId',
       );
@@ -116,6 +119,7 @@ class MainCompanionMessageController {
         modality: modality,
         location: location,
         status: status,
+        profile: profile,
         weather: weather,
         placeId: placeId,
       );

@@ -317,48 +317,28 @@ class Behavior {
   const Behavior({
     required this.likes,
     required this.dislikes,
-    required this.explorationTolerance,
   });
 
   factory Behavior.empty() {
-    return const Behavior(
-      likes: '',
-      dislikes: '',
-      explorationTolerance: ExplorationTolerance.mixed,
-    );
+    return const Behavior(likes: '', dislikes: '');
   }
 
   final String likes;
   final String dislikes;
-  final ExplorationTolerance explorationTolerance;
 
-  Behavior copyWith({
-    String? likes,
-    String? dislikes,
-    ExplorationTolerance? explorationTolerance,
-  }) {
+  Behavior copyWith({String? likes, String? dislikes}) {
     return Behavior(
       likes: likes ?? this.likes,
       dislikes: dislikes ?? this.dislikes,
-      explorationTolerance: explorationTolerance ?? this.explorationTolerance,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'likes': likes,
-        'dislikes': dislikes,
-        'explorationTolerance': explorationTolerance.name,
-      };
+  Map<String, dynamic> toJson() => {'likes': likes, 'dislikes': dislikes};
 
   factory Behavior.fromJson(Map<String, dynamic> json) {
     return Behavior(
       likes: json['likes']?.toString() ?? '',
       dislikes: json['dislikes']?.toString() ?? '',
-      explorationTolerance: _enumFromName(
-        ExplorationTolerance.values,
-        json['explorationTolerance']?.toString(),
-        ExplorationTolerance.mixed,
-      ),
     );
   }
 }

@@ -6,6 +6,7 @@ import 'package:active/features/companion/domain/entities/companion_response_ent
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/features/profile/domain/models/user_profile.dart';
 import 'package:active/core/session/session_service.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -35,8 +36,43 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
   );
 
   // ---------------------------------------------------------------------------
-  // AIAgentRepository
+  // Preferences builder
   // ---------------------------------------------------------------------------
+
+  /// Converts the saved [UserProfile] into the preferences sub-object that the
+  /// backend expects.  All values are read dynamically from state — no
+  /// hard-coded defaults.
+  static Map<String, dynamic> _buildPreferencesPayload(UserProfile profile) {
+    final persona = profile.travelPersona;
+    final prefs = profile.preferences;
+    final beh = profile.behavior;
+
+    final travelPace = switch (persona.pace) {
+      TravelPace.slow => 'Slow',
+      TravelPace.balanced => 'Balanced',
+      TravelPace.fast => 'Fast',
+    };
+
+    final safetySensitivity = switch (prefs.safetySensitivity) {
+      SafetySensitivity.low => 'Low',
+      SafetySensitivity.medium => 'Moderate',
+      SafetySensitivity.high => 'High',
+    };
+
+    return {
+      'interests': persona.interests.map((i) => i.label).toList(),
+      'travel_pace': travelPace,
+      'health_conditions':
+          prefs.healthConditions.isEmpty ? null : prefs.healthConditions,
+      'dietary_needs':
+          prefs.dietPreferences.isEmpty ? null : prefs.dietPreferences,
+      'safety_sensitivity': safetySensitivity,
+      'behavioral_settings': {
+        'likes': beh.likes,
+        'dislikes': beh.dislikes,
+      },
+    };
+  }
 
   @override
   Future<CompanionResponseEntity> processInteraction({
@@ -44,6 +80,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     required String modality,
     required LocationModel location,
     required DeviceStatusData status,
+    required UserProfile profile,
     WeatherModel? weather,
     String? placeId,
   }) async {
@@ -89,15 +126,16 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       // MOCK: empty history — real history will come from a conversation store.
       history: const [],
 
-      // MOCK: hardcoded preferences — replace with per-user profile data.
+      // Placeholder — overridden below with the full dynamic preferences map.
       preferences: const PreferencesModel(
-        interests: ['history', 'food', 'culture'],
+        interests: [],
         avoidances: [],
-        pace: 'moderate',
+        pace: '',
       ),
     );
 
-    final payload = packet.toJson();
+    final payload = packet.toJson()
+      ..['preferences'] = _buildPreferencesPayload(profile);
 
     final prettyJson = const JsonEncoder.withIndent('  ').convert(payload);
     debugPrint('');
