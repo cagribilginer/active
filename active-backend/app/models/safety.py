@@ -8,7 +8,7 @@ RouteType = Literal["urban", "suburban", "rural", "highway", "mixed"]
 
 
 class SafetyAssessment(BaseModel):
-    """Output produced by the MonitorAgent safety evaluator for a given route."""
+    """Output produced by the SafetyAgent safety evaluator for a given route."""
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -34,7 +34,7 @@ class SafetyAssessment(BaseModel):
 
 
 class RouteEvaluation(BaseModel):
-    """Input submitted to the MonitorAgent safety evaluator describing a candidate route."""
+    """Input submitted to the SafetyAgent safety evaluator describing a candidate route."""
 
     model_config = ConfigDict(
         json_schema_extra={

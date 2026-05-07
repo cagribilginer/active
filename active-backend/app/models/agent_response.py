@@ -12,7 +12,7 @@ class MapPin(BaseModel):
 
 class AgentResponse(BaseModel):
     request_id: str
-    mode: Literal["informational", "companion"]
+    mode: Literal["informational", "companion", "monitor", "safety"]
     reply_text: str
     tts_text: str
     map_pins: list[MapPin] = []

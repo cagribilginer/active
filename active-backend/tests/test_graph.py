@@ -45,6 +45,7 @@ def test_graph_has_nodes() -> None:
     assert "companion" in node_names
     assert "info" in node_names
     assert "monitor" in node_names
+    assert "safety" in node_names
 
 
 @pytest.mark.asyncio
@@ -55,6 +56,7 @@ async def test_supervisor_routes_ar_tap_to_informational() -> None:
         "llm": llm,
         "tools": {},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
+        "safety_agent": _fake_safety_agent(),
         "mode": "",
         "memory_context": "",
         "system_prompt": "",
@@ -75,6 +77,7 @@ async def test_supervisor_routes_voice_recommendation_to_companion() -> None:
         "llm": llm,
         "tools": {},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
+        "safety_agent": _fake_safety_agent(),
         "mode": "",
         "memory_context": "",
         "system_prompt": "",
@@ -95,6 +98,7 @@ async def test_supervisor_routes_auto_to_monitor() -> None:
         "llm": llm,
         "tools": {},
         "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
+        "safety_agent": _fake_safety_agent(),
         "mode": "",
         "memory_context": "",
         "system_prompt": "",
@@ -119,6 +123,7 @@ async def test_supervisor_defaults_to_companion_on_invalid_json() -> None:
         "llm": llm,
         "tools": {},
         "memory_service": memory_service,
+        "safety_agent": _fake_safety_agent(),
         "mode": "",
         "memory_context": "",
         "system_prompt": "",
@@ -129,6 +134,12 @@ async def test_supervisor_defaults_to_companion_on_invalid_json() -> None:
         "context_rules_output": {},
     })
     assert state["mode"] == "companion"
+
+
+def _fake_safety_agent() -> MagicMock:
+    agent = MagicMock()
+    agent.check_current_location_safety = AsyncMock(return_value={"alert": False})
+    return agent
 
 
 def _full_state(modality: str, text: str = "", place_id: str = "") -> dict:
@@ -142,6 +153,7 @@ def _full_state(modality: str, text: str = "", place_id: str = "") -> dict:
         "llm": llm,
         "tools": {},
         "memory_service": memory_service,
+        "safety_agent": _fake_safety_agent(),
         "mode": "",
         "memory_context": "",
         "system_prompt": "",
@@ -259,3 +271,96 @@ async def test_monitor_node_blocks_search_tool() -> None:
     assert result["reply_text"] == "proactive message"
     # search_nearby_places must not be in monitor's allowed set
     assert "search_nearby_places" not in _MONITOR_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_supervisor_routes_safety_query_to_safety() -> None:
+    llm = _mock_llm({"mode": "safety"})
+    state = await active_graph.ainvoke({
+        "packet": _packet("voice", "Is it safe to walk here at night?"),
+        "llm": llm,
+        "tools": {},
+        "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
+        "safety_agent": _fake_safety_agent(),
+        "mode": "",
+        "memory_context": "",
+        "system_prompt": "",
+        "tool_results": [],
+        "reply_text": "",
+        "tts_text": "",
+        "map_pins": [],
+        "context_rules_output": {},
+    })
+    assert state["mode"] == "safety"
+
+
+@pytest.mark.asyncio
+async def test_safety_node_blocks_search_tool() -> None:
+    from app.agent.nodes.safety import safety_node, _SAFETY_TOOLS
+
+    llm = MagicMock()
+    llm.generate_with_tool_loop = AsyncMock(return_value="This area is generally safe.")
+
+    state: dict = {
+        "packet": _packet("voice", "Is it safe here?"),
+        "llm": llm,
+        "tools": {"evaluate_context_rules": MagicMock(), "search_nearby_places": MagicMock(), "get_user_profile": MagicMock()},
+        "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
+        "safety_agent": _fake_safety_agent(),
+        "context_rules_output": {},
+        "mode": "safety",
+        "memory_context": "",
+        "system_prompt": "",
+        "tool_results": [],
+        "reply_text": "",
+        "tts_text": "",
+        "map_pins": [],
+    }
+    result = await safety_node(state)  # type: ignore[arg-type]
+
+    assert result["reply_text"] == "This area is generally safe."
+    assert "search_nearby_places" not in _SAFETY_TOOLS
+    assert "evaluate_context_rules" in _SAFETY_TOOLS
+    assert "get_user_profile" in _SAFETY_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_safety_node_calls_safety_agent() -> None:
+    from app.agent.nodes.safety import safety_node
+
+    safety_agent = MagicMock()
+    safety_agent.check_current_location_safety = AsyncMock(return_value={
+        "alert": True,
+        "severity": "medium",
+        "safety_score": 40,
+        "message": "Dimly lit area with sparse pedestrians.",
+    })
+
+    llm = MagicMock()
+    llm.generate_with_tool_loop = AsyncMock(return_value="I'd suggest being cautious here.")
+
+    state: dict = {
+        "packet": _packet("voice", "Is this area dangerous?"),
+        "llm": llm,
+        "tools": {},
+        "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
+        "safety_agent": safety_agent,
+        "context_rules_output": {},
+        "mode": "safety",
+        "memory_context": "",
+        "system_prompt": "",
+        "tool_results": [],
+        "reply_text": "",
+        "tts_text": "",
+        "map_pins": [],
+    }
+    result = await safety_node(state)  # type: ignore[arg-type]
+
+    safety_agent.check_current_location_safety.assert_called_once()
+    assert result["reply_text"] == "I'd suggest being cautious here."
+    # Verify the safety assessment was injected into the user message
+    call_kwargs = llm.generate_with_tool_loop.call_args
+    user_msg = call_kwargs.kwargs.get("user_message") or call_kwargs[1].get("user_message", "") if len(call_kwargs) > 1 else ""
+    if not user_msg:
+        user_msg = call_kwargs.kwargs.get("user_message", "")
+    assert "SAFETY ASSESSMENT" in user_msg

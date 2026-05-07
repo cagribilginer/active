@@ -114,6 +114,7 @@ async def process_request(
             "llm": request.app.state.llm,
             "tools": request.app.state.tools,
             "memory_service": request.app.state.memory_service,
+            "safety_agent": request.app.state.safety_agent,
             "context_rules_output": context_rules_output,
             "location_name": location_name,
             "mode": "",

@@ -116,6 +116,20 @@ class FakeMemoryService:
         pass
 
 
+class FakeSafetyAgent:
+    """No-op SafetyAgent for tests — always returns safe."""
+
+    async def check_current_location_safety(self, location: tuple, context: dict) -> dict:
+        return {"alert": False}
+
+    async def evaluate_route_safety(self, routes: list[dict]) -> dict:
+        return {
+            "primary_route": routes[0] if routes else {},
+            "primary_assessment": {"safety_score": 75, "confidence": 80, "reasoning": "Test.", "risk_factors": [], "positive_factors": []},
+            "alternatives": [],
+        }
+
+
 class FakeBedrockClient:
     """
     Simulates a Claude (via Bedrock) supervisor + tool loop without hitting the real API.
@@ -216,6 +230,7 @@ def client(
         app.state.llm = mock_llm_client
         app.state.tools = tools
         app.state.memory_service = mock_memory_service
+        app.state.safety_agent = FakeSafetyAgent()
         app.state.limiter = limiter
         yield
 

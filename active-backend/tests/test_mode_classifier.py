@@ -67,6 +67,38 @@ def test_auto_modality_is_monitor() -> None:
     assert classify_mode(packet) == "monitor"
 
 
+# ── Rule 3: Safety keywords ──────────────────────────────────────────────────
+
+def test_is_it_safe_here_at_night_is_safety() -> None:
+    packet = make_packet(text="Is it safe to walk here at night?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_dangerous_area_is_safety() -> None:
+    packet = make_packet(text="This area looks dangerous")
+    assert classify_mode(packet) == "safety"
+
+
+def test_crime_keyword_is_safety() -> None:
+    packet = make_packet(text="Is there much crime around here?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_sketchy_street_is_safety() -> None:
+    packet = make_packet(text="This street feels sketchy")
+    assert classify_mode(packet) == "safety"
+
+
+def test_walking_alone_is_safety() -> None:
+    packet = make_packet(text="I'm walking alone, should I be worried?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_pickpocket_is_safety() -> None:
+    packet = make_packet(text="Are there pickpockets in this area?")
+    assert classify_mode(packet) == "safety"
+
+
 # ── Rule 4: Short factual questions ──────────────────────────────────────────
 
 def test_what_is_blue_mosque_is_informational() -> None:

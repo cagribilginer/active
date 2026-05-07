@@ -82,14 +82,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     agent_runner = AgentRunner(llm, tools)
     app.state.agent_runner = agent_runner
 
-    # ── Safety Monitor Agent ──────────────────────────────────────────────────
+    # ── Safety Agent ─────────────────────────────────────────────────────────
     from app.services.safety.bedrock_reasoner import BedrockSafetyReasoner
-    from app.services.safety.monitor_agent import MonitorAgent
+    from app.services.safety.safety_agent import SafetyAgent
 
     safety_reasoner = BedrockSafetyReasoner(bedrock_client=llm)
-    monitor_agent = MonitorAgent(safety_reasoner=safety_reasoner)
-    app.state.monitor_agent = monitor_agent
-    log.API.info("MonitorAgent (safety) initialised")
+    safety_agent = SafetyAgent(safety_reasoner=safety_reasoner)
+    app.state.safety_agent = safety_agent
+    log.API.info("SafetyAgent initialised")
 
     # ── Memory Service (Qdrant + Titan embeddings) ────────────────────────────
     memory_service = MemoryService(

@@ -18,7 +18,7 @@ class EvaluateRoutesRequest(BaseModel):
 
 @router.post("/check-location")
 async def check_location(body: CheckLocationRequest, request: Request) -> dict:
-    monitor = request.app.state.monitor_agent
+    monitor = request.app.state.safety_agent
     try:
         return await monitor.check_current_location_safety(
             location=body.location,
@@ -40,7 +40,7 @@ async def evaluate_routes(body: EvaluateRoutesRequest, request: Request) -> dict
     if not body.routes:
         return JSONResponse(status_code=422, content={"error": "routes list must not be empty"})
 
-    monitor = request.app.state.monitor_agent
+    monitor = request.app.state.safety_agent
     try:
         return await monitor.evaluate_route_safety(body.routes)
     except (ValueError, KeyError) as exc:
