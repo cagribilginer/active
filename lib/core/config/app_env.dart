@@ -202,6 +202,12 @@ String resolveTtsGeminiApiKey() {
   return '';
 }
 
+/// Returns the on-disk iOS path where Xcode Cloud writes the
+/// `GCP_SERVICE_ACCOUNT_JSON` payload for TTS credential loading.
+String resolveTtsServiceAccountPath() {
+  return 'assets/keys/gcp_credentials.json';
+}
+
 /// Google Cloud Speech-to-Text API key.
 /// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
 /// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.

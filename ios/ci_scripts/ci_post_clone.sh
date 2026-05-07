@@ -25,6 +25,15 @@ echo "[CI] STADIA_MAPS_API_KEY set?  : ${STADIA_MAPS_API_KEY:+yes}"
 echo "[CI] SUPABASE_ANON_KEY set?    : ${SUPABASE_ANON_KEY:+yes}"
 echo "[CI] SUPABASE_URL set?         : ${SUPABASE_URL:+yes}"
 
+echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
+if [ -n "$GCP_SERVICE_ACCOUNT_JSON" ]; then
+    mkdir -p assets/keys
+    echo "$GCP_SERVICE_ACCOUNT_JSON" > assets/keys/gcp_credentials.json
+    echo "[CI] ✅ gcp_credentials.json created at assets/keys/."
+else
+    echo "[CI] ⚠️ GCP_SERVICE_ACCOUNT_JSON is empty!"
+fi
+
 # ... scriptin üst kısmı aynı ...
 
 echo "[CI] --- Step 3: Injecting API Keys & URLs ---"
