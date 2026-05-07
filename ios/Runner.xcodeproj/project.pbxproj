@@ -20,6 +20,7 @@
 		C1A2B3C4D5E6F70800000004 /* ARPlatformViewFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F70800000003 /* ARPlatformViewFactory.swift */; };
 		E1F2D3C4B5A69788796A5041 /* IOSDotEnv.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1F2D3C4B5A69788796A5040 /* IOSDotEnv.swift */; };
 		F1A2B3C4D5E6F70900000002 /* MaterialIcons-Regular.otf in Resources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70900000001 /* MaterialIcons-Regular.otf */; };
+		FA4A0A8103CC84C52CFC6243 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = CD7890F285C77DADC2E166BD /* GoogleService-Info.plist */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -72,6 +73,7 @@
 		C13F80952F99627200E6FCE3 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F70800000001 /* ARPlatformView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ARPlatformView.swift; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F70800000003 /* ARPlatformViewFactory.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ARPlatformViewFactory.swift; sourceTree = "<group>"; };
+		CD7890F285C77DADC2E166BD /* GoogleService-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "Runner/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		D6BFDF71CEC7DFC91F58BA46 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		E1F2D3C4B5A69788796A5040 /* IOSDotEnv.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = IOSDotEnv.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F70900000001 /* MaterialIcons-Regular.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fonts/MaterialIcons-Regular.otf"; sourceTree = "<group>"; };
@@ -140,6 +142,7 @@
 				331C8082294A63A400263BE5 /* RunnerTests */,
 				83474ECF6E223014A81D32BE /* Pods */,
 				A6F01767FB20A84B68831A26 /* Frameworks */,
+				CD7890F285C77DADC2E166BD /* GoogleService-Info.plist */,
 			);
 			sourceTree = "<group>";
 		};
@@ -283,6 +286,7 @@
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 				F1A2B3C4D5E6F70900000002 /* MaterialIcons-Regular.otf in Resources */,
+				FA4A0A8103CC84C52CFC6243 /* GoogleService-Info.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

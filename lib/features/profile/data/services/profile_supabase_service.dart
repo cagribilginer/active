@@ -54,6 +54,19 @@ class ProfileSupabaseService {
     return client.auth.signUp(email: email, password: password);
   }
 
+  Future<AuthResponse> signInWithGoogle({
+    required String idToken,
+    String? accessToken,
+  }) {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+    return client.auth.signInWithIdToken(
+      provider: OAuthProvider.google,
+      idToken: idToken,
+      accessToken: accessToken,
+    );
+  }
+
   Future<void> signOut() async {
     final client = _client;
     if (client == null) {

@@ -90,5 +90,23 @@
 	</array>
 	<key>io.flutter.embedded_views_preview</key>
 	<true/>
+	<key>GIDClientID</key>
+	<string>607939689748-logn22o6simk1p0o0aqi6eu3rio5llra.apps.googleusercontent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<!-- Google Sign-In reverse client ID URL scheme.
+		     Replace the string below with the REVERSED_CLIENT_ID value from
+		     your GoogleService-Info.plist once you enable Google Sign-In in
+		     Firebase Console → Authentication → Sign-in method → Google.
+		     The value looks like: com.googleusercontent.apps.607939689748-xxxxxx -->
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.607939689748-logn22o6simk1p0o0aqi6eu3rio5llra</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

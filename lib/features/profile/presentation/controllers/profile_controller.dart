@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -153,6 +154,48 @@ class ProfileController extends StateNotifier<ProfileState> {
         email: email,
         password: password,
       );
+    } catch (error) {
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: _friendlyErrorMessage(error),
+      );
+      rethrow;
+    } finally {
+      state = state.copyWith(isAuthenticating: false);
+    }
+  }
+
+  /// Signs in via Google OAuth and creates a Supabase session using the
+  /// Google ID token.  On success, [_observeAuthState] automatically loads
+  /// the user profile and the app gate routes to the companion screen.
+  Future<void> signInWithGoogle() async {
+    state = state.copyWith(isAuthenticating: true, clearError: true);
+
+    try {
+      final googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
+
+      // Sign out first so the account-picker always appears.
+      await googleSignIn.signOut();
+
+      final googleUser = await googleSignIn.signIn();
+      if (googleUser == null) {
+        // User dismissed the picker — treat as a silent cancellation.
+        state = state.copyWith(isAuthenticating: false);
+        return;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null) {
+        throw Exception('Google Sign-In did not return an ID token.');
+      }
+
+      await supabaseService.signInWithGoogle(
+        idToken: idToken,
+        accessToken: googleAuth.accessToken,
+      );
+      // Supabase session is now live; _observeAuthState will pick it up
+      // and load the profile automatically.
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,

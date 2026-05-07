@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "607939689748",
+    "project_id": "active-5a9bd",
+    "storage_bucket": "active-5a9bd.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:607939689748:android:227da4a35257a0c8359601",
+        "android_client_info": {
+          "package_name": "com.ku.activeapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC8UYdHfJnwWl-0iFviyYlNLFLIq8AnlAU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
