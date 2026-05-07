@@ -40,12 +40,9 @@ class NavigateResponse(BaseModel):
 async def navigate(body: NavigateRequest, request: Request) -> NavigateResponse | JSONResponse:
     start_ms = time.monotonic()
 
-    settings = request.app.state
-    redis = settings.redis
-    safety_agent = settings.safety_agent
-
-    from app.config import get_settings
-    api_key = get_settings().GOOGLE_ROUTES_API_KEY
+    redis = request.app.state.redis
+    safety_agent = request.app.state.safety_agent
+    api_key: str = getattr(request.app.state, "routes_api_key", "")
 
     if not api_key:
         return JSONResponse(

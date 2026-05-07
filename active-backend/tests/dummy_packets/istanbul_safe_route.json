@@ -1,0 +1,48 @@
+{
+  "user_id": "usr_mert_42",
+  "session_id": "sess_istanbul_20260412_night",
+  "request_id": "req_a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "timestamp": "2026-04-12T22:15:00Z",
+
+  "input": {
+    "modality": "voice",
+    "text": "What's the safest way to walk to the Grand Bazaar from here?",
+    "language": "en"
+  },
+
+  "location": {
+    "latitude": 41.0086,
+    "longitude": 28.9802,
+    "accuracy_meters": 4.2,
+    "heading": 270.0,
+    "speed_mps": 0.8
+  },
+
+  "physical": {
+    "step_count": 12400,
+    "time_of_day": "22:15",
+    "weather": {
+      "condition": "clear",
+      "temperature_c": 14.0,
+      "humidity_pct": 65
+    },
+    "battery_level": 0.32
+  },
+
+  "history": [
+    {
+      "role": "user",
+      "text": "Is it safe to walk around here at night?"
+    },
+    {
+      "role": "assistant",
+      "text": "This area around Sultanahmet is generally well-lit and has regular police patrols, especially near the major landmarks. I'd suggest sticking to the main streets rather than the smaller side alleys."
+    }
+  ],
+
+  "preferences": {
+    "interests": ["history", "architecture", "street_food"],
+    "avoidances": ["crowded_places"],
+    "pace": "moderate"
+  }
+}

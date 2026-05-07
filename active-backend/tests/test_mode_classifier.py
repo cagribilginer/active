@@ -231,3 +231,38 @@ def test_voice_tired_packet_is_companion() -> None:
         data = json.load(f)
     packet = ContextPacket.model_validate(data)
     assert classify_mode(packet) == "companion"
+
+
+# ── Route safety keywords ────────────────────────────────────────────────────
+
+
+def test_safest_way_to_walk_is_safety() -> None:
+    packet = make_packet(text="What's the safest way to walk to the Grand Bazaar?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_safe_route_to_hotel_is_safety() -> None:
+    packet = make_packet(text="Is there a safe route to my hotel?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_safest_route_at_night_is_safety() -> None:
+    packet = make_packet(text="What is the safest route back at night?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_walk_safely_is_safety() -> None:
+    packet = make_packet(text="How can I walk safely to the metro?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_safe_path_is_safety() -> None:
+    packet = make_packet(text="Is there a safe path to Taksim Square?")
+    assert classify_mode(packet) == "safety"
+
+
+def test_safe_route_packet_is_safety() -> None:
+    with open(PACKETS_DIR / "istanbul_safe_route.json") as f:
+        data = json.load(f)
+    packet = ContextPacket.model_validate(data)
+    assert classify_mode(packet) == "safety"

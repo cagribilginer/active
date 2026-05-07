@@ -88,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         routes_tool.name: routes_tool,
     }
     app.state.tools = tools
+    app.state.routes_api_key = settings.GOOGLE_ROUTES_API_KEY
 
     tool_declarations = [t.to_tool_schema() for t in tools.values()]
     llm.setup(tool_declarations)
