@@ -91,7 +91,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     try {
       await ctrl.signInWithGoogle();
       // On success the Supabase session fires, AppGate routes automatically.
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Google Auth Error: $e');
+      // Error message is surfaced via the profileStateProvider listener.
+    }
+  }
+
+  Future<void> _signInWithApple(ProfileController ctrl) async {
+    try {
+      await ctrl.signInWithApple();
+      // On success the Supabase session fires, AppGate routes automatically.
+    } catch (e) {
+      debugPrint('Apple Auth Error: $e');
       // Error message is surfaced via the profileStateProvider listener.
     }
   }
@@ -305,7 +316,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                       child: _SocialButton(
                         label: 'Apple',
                         icon: Icons.apple_rounded,
-                        onTap: () {},
+                        isLoading: profileState.isAuthenticating,
+                        onTap: profileState.isAuthenticating
+                            ? () {}
+                            : () => _signInWithApple(ctrl),
                       ),
                     ),
                   ],

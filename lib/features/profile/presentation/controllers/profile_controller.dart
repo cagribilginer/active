@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:active/features/profile/data/services/profile_supabase_service.dart';
@@ -196,6 +197,50 @@ class ProfileController extends StateNotifier<ProfileState> {
       );
       // Supabase session is now live; _observeAuthState will pick it up
       // and load the profile automatically.
+    } catch (error) {
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: _friendlyErrorMessage(error),
+      );
+      rethrow;
+    } finally {
+      state = state.copyWith(isAuthenticating: false);
+    }
+  }
+
+  /// Signs in via Apple and creates a Supabase session using the Apple ID token.
+  /// On success, [_observeAuthState] automatically loads the profile and the
+  /// app gate routes to the companion screen.
+  Future<void> signInWithApple() async {
+    state = state.copyWith(isAuthenticating: true, clearError: true);
+
+    try {
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [
+          AppleIDAuthorizationScopes.email,
+          AppleIDAuthorizationScopes.fullName,
+        ],
+      );
+
+      final idToken = credential.identityToken;
+      if (idToken == null) {
+        throw Exception('Apple Sign-In did not return an identity token.');
+      }
+
+      await supabaseService.signInWithApple(idToken: idToken);
+      // Supabase session is now live; _observeAuthState will pick it up
+      // and load the profile automatically.
+    } on SignInWithAppleAuthorizationException catch (e) {
+      if (e.code == AuthorizationErrorCode.canceled) {
+        // User dismissed the sheet — treat as a silent cancellation.
+        state = state.copyWith(isAuthenticating: false);
+        return;
+      }
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: _friendlyErrorMessage(e),
+      );
+      rethrow;
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,

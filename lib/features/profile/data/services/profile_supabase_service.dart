@@ -67,6 +67,15 @@ class ProfileSupabaseService {
     );
   }
 
+  Future<AuthResponse> signInWithApple({required String idToken}) {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+    return client.auth.signInWithIdToken(
+      provider: OAuthProvider.apple,
+      idToken: idToken,
+    );
+  }
+
   Future<void> signOut() async {
     final client = _client;
     if (client == null) {
