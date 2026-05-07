@@ -94,9 +94,9 @@ dependency_overrides:
 flutter:
   uses-material-design: true
 
-  assets:
-    - .env
-    - assets/keys/
+  # assets:
+  #   - .env
+  #   - assets/keys/
 
 flutter_launcher_icons:
   android: true
