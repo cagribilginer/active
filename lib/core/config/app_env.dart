@@ -19,10 +19,23 @@ String _dot(String name) {
 /// Routes API key used by [DevRoutingService], matched to the same Google key
 /// you use for the native map SDK on each platform.
 ///
+/// CI build (Xcode Cloud) injects `$AR_GEOSPATIAL_API_KEY` into
+/// `ROUTES_KEY_PLACEHOLDER` directly, since that single Google Cloud key has
+/// Routes API + Places (New) + ARCore Geospatial enabled. Local dev still
+/// falls back to platform-specific Maps keys / `--dart-define`.
+///
 /// - Web: `WEB_MAPS_API_KEY` (or `--dart-define=WEB_MAPS_API_KEY=...`)
 /// - Android: `GOOGLE_MAPS_ANDROID_API_KEY` (legacy: `ROUTES_API_KEY`)
 /// - iOS: `GOOGLE_MAPS_IOS_API_KEY` (legacy: `ROUTES_API_KEY`)
 String resolveRoutesApiKey() {
+  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
+  const placeholderSentinel =
+      'ROUTES_KEY'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
+
   if (kIsWeb) {
     final fromDot = _dot('WEB_MAPS_API_KEY');
     if (fromDot.isNotEmpty) return fromDot;
@@ -60,18 +73,31 @@ String resolveRoutesApiKey() {
 /// Note: Nearby Search is an HTTP web service call, so if you use platform map
 /// keys here, they must also be authorized for Places Web Service usage.
 String resolvePlacesApiKey() {
+  const injectedValue = 'PLACES_KEY_PLACEHOLDER';
+  const placeholderSentinel =
+      'PLACES_KEY'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('PLACES_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
   const fromDefine = String.fromEnvironment('PLACES_API_KEY');
   if (fromDefine.isNotEmpty) return fromDefine;
-  final fromArDot = _dot('AR_GEOSPATIAL_API_KEY');
-  if (fromArDot.isNotEmpty) return fromArDot;
-  const fromArDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
-  if (fromArDefine.isNotEmpty) return fromArDefine;
+  // Fallback to the AR Geospatial key (also supports CI injection now).
+  final arKey = resolveArGeospatialApiKey();
+  if (arKey.isNotEmpty) return arKey;
   return resolveRoutesApiKey();
 }
 
 String _legacyRoutesKey() {
+  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
+  const placeholderSentinel =
+      'ROUTES_KEY'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('ROUTES_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
   const fromDefine = String.fromEnvironment('ROUTES_API_KEY');
@@ -135,8 +161,18 @@ String resolveGoogleMapsIosApiKey() {
   return fromDefine;
 }
 
-/// ARCore Geospatial / GARSession API key (`AR_GEOSPATIAL_API_KEY` in `.env`).
+/// ARCore Geospatial / GARSession API key.
+///
+/// CI replaces `AR_GEOSPATIAL_PLACEHOLDER` with `$AR_GEOSPATIAL_API_KEY`;
+/// local dev falls back to `.env` / `--dart-define=AR_GEOSPATIAL_API_KEY=...`.
 String resolveArGeospatialApiKey() {
+  const injectedValue = 'AR_GEOSPATIAL_PLACEHOLDER';
+  const placeholderSentinel =
+      'AR_GEOSPATIAL'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
   final fromDot = _dot('AR_GEOSPATIAL_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
   const fromDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');

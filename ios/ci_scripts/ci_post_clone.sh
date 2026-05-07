@@ -40,8 +40,22 @@ if [ -f "$APP_ENV_PATH" ]; then
     sed -i '' "s|STT_KEY_PLACEHOLDER|$GOOGLE_CLOUD_STT_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|TTS_KEY_PLACEHOLDER|$GOOGLE_TTS_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|STADIA_KEY_PLACEHOLDER|$STADIA_MAPS_API_KEY|g" "$APP_ENV_PATH"
-    
+
+    # AR_GEOSPATIAL_API_KEY tek bir Google Cloud key'i; üzerinde
+    # ARCore Geospatial + Routes API + Places (New) etkinleştirildiği için
+    # aynı değer hem AR hem Places hem Routes placeholder'larına enjekte edilir.
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
+    sed -i '' "s|PLACES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
+    sed -i '' "s|ROUTES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
+
     echo "[CI] ✅ Dart app_env placeholders updated."
+
+    # Hızlı doğrulama: hiçbir placeholder kalmadığından emin olalım.
+    if grep -nE "SUPABASE_URL_PLACEHOLDER|SUPABASE_ANON_PLACEHOLDER|BASE_URL_PLACEHOLDER|STT_KEY_PLACEHOLDER|TTS_KEY_PLACEHOLDER|STADIA_KEY_PLACEHOLDER|AR_GEOSPATIAL_PLACEHOLDER|PLACES_KEY_PLACEHOLDER|ROUTES_KEY_PLACEHOLDER" "$APP_ENV_PATH"; then
+        echo "[CI] ⚠️ Above placeholders are STILL present (likely missing env vars in Xcode Cloud)."
+    else
+        echo "[CI] ✅ No placeholders remain in $APP_ENV_PATH."
+    fi
 else
     echo "[CI] ❌ app_env.dart NOT FOUND at $APP_ENV_PATH"
     exit 1 # Dosya yoksa build fail etsin ki hatayı görelim
