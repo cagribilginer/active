@@ -23,6 +23,7 @@ _VERSION = _compute_version()
 from app.agent.runner import AgentRunner
 from app.api.dependencies import limiter
 from app.api.v1.monitor_routes import router as monitor_router
+from app.api.v1.navigate import router as navigate_router
 from app.api.v1.routes import router
 from app.config import get_settings
 from app.services.bedrock_client import BedrockClient
@@ -173,3 +174,4 @@ async def healthz() -> dict:
 
 app.include_router(router, prefix="/v1")
 app.include_router(monitor_router, prefix="/v1")
+app.include_router(navigate_router, prefix="/v1")
