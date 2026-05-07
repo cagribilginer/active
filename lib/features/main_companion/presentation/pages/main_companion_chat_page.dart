@@ -11,6 +11,10 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/main_companion/presentation/utils/poi_suggestion_generator.dart';
 import 'package:active/features/main_companion/presentation/widgets/chat_message_list.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/main_companion/presentation/widgets/safe_route_card.dart';
+import 'package:active/features/navigation/data/models/safe_navigate_response.dart';
+import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
+import 'package:active/features/navigation/presentation/controllers/safe_route_data_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
@@ -143,6 +147,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
           const Expanded(
             child: _ChatBackground(child: ChatMessageList(chatMode: true)),
           ),
+          _SafeRoutePanel(),
           if (_suggestionsVisible && _suggestions.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -216,6 +221,68 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Shows safety-scored route cards when the AI response includes route_data.
+/// Primary route is always shown; alternatives are listed below.
+/// Tapping an alternative switches the active polyline on the minimap.
+/// The dismiss button clears [safeRouteDataProvider].
+class _SafeRoutePanel extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final routeData = ref.watch(safeRouteDataProvider);
+    if (routeData == null) return const SizedBox.shrink();
+
+    final allSegments = [routeData.primaryRoute, ...routeData.alternatives];
+    final selected = ref.watch(activeRouteProvider);
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: NeoColors.cream,
+        border: Border(top: BorderSide(color: NeoColors.black, width: 2)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+            child: Row(
+              children: [
+                const Icon(Icons.shield_outlined, size: 16, color: NeoColors.black),
+                const SizedBox(width: 6),
+                Text(
+                  'Safe Routes',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: NeoColors.black,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => ref.read(safeRouteDataProvider.notifier).state = null,
+                  child: const Icon(Icons.close_rounded, size: 18, color: NeoColors.black),
+                ),
+              ],
+            ),
+          ),
+          for (final segment in allSegments)
+            SafeRouteCard(
+              route: segment.toRouteResult(),
+              assessment: segment.toSafetyAssessment(),
+              isSelected: selected?.encodedPolyline == segment.encodedPolyline,
+              onSelect: () {
+                final result = segment.toRouteResult();
+                if (result.polylinePoints.isNotEmpty) {
+                  ref.read(activeRouteProvider.notifier).set(result);
+                }
+              },
+            ),
+          const SizedBox(height: 8),
+        ],
       ),
     );
   }

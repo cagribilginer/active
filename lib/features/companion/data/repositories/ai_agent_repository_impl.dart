@@ -1,12 +1,13 @@
 import 'dart:convert';
 
+import 'package:active/core/session/session_service.dart';
 import 'package:active/features/companion/data/models/context_packet/context_packet.dart';
 import 'package:active/features/companion/data/models/process_response/process_response.dart';
 import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
-import 'package:active/core/session/session_service.dart';
+import 'package:active/features/navigation/data/models/safe_navigate_response.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -132,7 +133,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
         'pins=${parsed.mapPins.length} time=${parsed.processingTimeMs}ms',
       );
 
-      return _toEntity(parsed, startedAt);
+      return _toEntity(parsed, startedAt, rawJson: data);
     } on DioException catch (e, st) {
       final msg = _friendlyDioError(e);
       debugPrint('[AIAgent] ❌ $msg\n$st');
@@ -166,8 +167,17 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
 
   CompanionResponseEntity _toEntity(
     ProcessResponseModel model,
-    DateTime startedAt,
-  ) {
+    DateTime startedAt, {
+    Map<String, dynamic>? rawJson,
+  }) {
+    SafeNavigateResponse? routeData;
+    try {
+      final raw = rawJson?['route_data'];
+      if (raw is Map<String, dynamic>) {
+        routeData = SafeNavigateResponse.fromJson(raw);
+      }
+    } catch (_) {}
+
     return CompanionResponseEntity(
       id: model.requestId,
       messageText: _cleanReplyText(model.replyText),
@@ -185,6 +195,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
           .toList(growable: false),
       responseTime: Duration(milliseconds: model.processingTimeMs),
       timestamp: DateTime.tryParse(model.timestamp) ?? DateTime.now().toUtc(),
+      routeData: routeData,
     );
   }
 

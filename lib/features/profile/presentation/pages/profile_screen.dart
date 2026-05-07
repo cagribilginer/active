@@ -483,20 +483,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        NeoPreferenceCard<SafetySensitivity>(
-          iconData: Icons.shield_outlined,
-          iconBgColor: const Color(0xFF74C0FC),
-          title: 'Safety Sensitivity',
-          value: profile.preferences.safetySensitivity,
-          items: SafetySensitivity.values,
-          labelFor: (v) => switch (v) {
-            SafetySensitivity.low => 'Low',
-            SafetySensitivity.medium => 'Moderate',
-            SafetySensitivity.high => 'High',
-          },
+        _SafeRoutingToggleCard(
+          value: profile.preferences.safetyRouting,
           onChanged: (v) => _update(
             (p) => p.copyWith(
-              preferences: p.preferences.copyWith(safetySensitivity: v),
+              preferences: p.preferences.copyWith(safetyRouting: v),
             ),
           ),
         ),
@@ -987,6 +978,75 @@ class _NeoToggleRow extends StatelessWidget {
         const SizedBox(width: 16),
         _NeoToggle(value: value, onChanged: onChanged),
       ],
+    );
+  }
+}
+
+/// Safety routing toggle card — matches NeoPreferenceCard visual style.
+class _SafeRoutingToggleCard extends StatelessWidget {
+  const _SafeRoutingToggleCard({
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: [NeoShadows.hard],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFF74C0FC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: const Icon(
+              Icons.shield_outlined,
+              size: 18,
+              color: NeoColors.black,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Safe Route Navigation',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: NeoColors.black,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Routes scored for safety through AI when navigating',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: NeoColors.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          _NeoToggle(value: value, onChanged: onChanged),
+        ],
+      ),
     );
   }
 }

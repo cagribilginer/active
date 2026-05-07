@@ -5,8 +5,11 @@ import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
 import 'package:active/features/companion/presentation/controllers/location_provider.dart';
+import 'package:active/features/navigation/data/models/route_result.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/navigation/data/services/safe_routing_service.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
+import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 
 /// Shared "start navigation" action used by UI surfaces that want to kick off
 /// a walking route to a POI (e.g. the Go button in the Nearby Places sheet).
@@ -38,12 +41,25 @@ Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
       return;
     }
 
-    final result = await getIt<RoutingService>().getRoute(
-      originLat: origin.latitude,
-      originLng: origin.longitude,
-      destLat: poi.lat,
-      destLng: poi.lng,
-    );
+    // Capture safety preference before any await — ref becomes invalid after pop.
+    final useSafeRouting = ref.read(safetyRoutingProvider);
+
+    Future<RouteResult> fetchRoute(double oLat, double oLng) =>
+        useSafeRouting
+            ? getIt<SafeRoutingService>().getRoute(
+                originLat: oLat,
+                originLng: oLng,
+                destLat: poi.lat,
+                destLng: poi.lng,
+              )
+            : getIt<RoutingService>().getRoute(
+                originLat: oLat,
+                originLng: oLng,
+                destLat: poi.lat,
+                destLng: poi.lng,
+              );
+
+    final result = await fetchRoute(origin.latitude, origin.longitude);
     // Only publish when polyline geometry is present — prevents 'first-go-no-map'.
     if (result.polylinePoints.isEmpty) {
       statusCtl.state = RouteRequestStatus.failed;
@@ -62,14 +78,9 @@ Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
     }
     arService.setActiveRoute(
       polylineLatLngs: flatPoints,
-      onRerouteRequested: (double originLat, double originLng) async {
+      onRerouteRequested: (double rerouteLat, double rerouteLng) async {
         try {
-          final rerouted = await getIt<RoutingService>().getRoute(
-            originLat: originLat,
-            originLng: originLng,
-            destLat: poi.lat,
-            destLng: poi.lng,
-          );
+          final rerouted = await fetchRoute(rerouteLat, rerouteLng);
           if (rerouted.polylinePoints.isEmpty) return;
           routeNotifier.set(rerouted);
           // Update the registered polyline so the next check uses the new path.

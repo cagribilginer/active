@@ -25,6 +25,7 @@ import 'package:active/features/places/data/services/places_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:active/features/navigation/data/services/monitor_agent_service.dart';
 import 'package:active/features/navigation/data/services/routing_service.dart';
+import 'package:active/features/navigation/data/services/safe_routing_service.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_geospatial_support_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/check_vps_availability_usecase.dart';
 import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart';
@@ -62,6 +63,9 @@ Future<void> setupServiceLocator() async {
 
   _setupRoutingService();
   debugPrint('✅ [DI] RoutingService registered');
+
+  _setupSafeRoutingService();
+  debugPrint('✅ [DI] SafeRoutingService registered');
 
   _setupMonitorAgentService();
   debugPrint('✅ [DI] MonitorAgentService registered');
@@ -253,6 +257,14 @@ void _setupRoutingService() {
   // Default: dev direct-call — key from `.env` (per-platform) / `--dart-define=...`
   getIt.registerSingleton<RoutingService>(
     DevRoutingService(apiKey: resolveRoutesApiKey()),
+  );
+}
+
+/// Register [SafeRoutingService] — calls backend /v1/navigate for safety-scored routes.
+/// Depends on the shared [Dio] instance; call AFTER [_setupDio].
+void _setupSafeRoutingService() {
+  getIt.registerLazySingleton<SafeRoutingService>(
+    () => SafeRoutingService(dio: getIt<Dio>()),
   );
 }
 
