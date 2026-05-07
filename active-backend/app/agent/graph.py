@@ -27,6 +27,7 @@ class ActiveState(TypedDict):
     reply_text: str
     tts_text: str
     map_pins: list[MapPin]
+    route_data: dict | None  # populated by safety_node when route tool is called
 
 
 # ── Node stubs (replaced in nodes/ sub-package) ───────────────────────────────

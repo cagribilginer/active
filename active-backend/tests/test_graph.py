@@ -162,6 +162,7 @@ def _full_state(modality: str, text: str = "", place_id: str = "") -> dict:
         "tts_text": "",
         "map_pins": [],
         "context_rules_output": {},
+        "route_data": None,
     }
 
 

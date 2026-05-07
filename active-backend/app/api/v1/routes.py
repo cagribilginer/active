@@ -124,6 +124,7 @@ async def process_request(
             "reply_text": "",
             "tts_text": "",
             "map_pins": [],
+            "route_data": None,
         })
 
         mode = final_state["mode"]
@@ -131,16 +132,21 @@ async def process_request(
         tts_text = final_state["tts_text"]
         map_pins = final_state["map_pins"]
         tool_results = final_state["tool_results"]
+        route_data_raw = final_state.get("route_data")
 
         # ── Assemble response ─────────────────────────────────────────────────
         import datetime
+        from app.models.agent_response import RouteData
+
         processing_time_ms = int((time.monotonic() - start_ms) * 1000)
+        route_data = RouteData(**route_data_raw) if route_data_raw else None
         response = AgentResponse(
             request_id=packet.request_id,
             mode=mode,  # type: ignore[arg-type]
             reply_text=reply_text,
             tts_text=tts_text,
             map_pins=map_pins,
+            route_data=route_data,
             processing_time_ms=processing_time_ms,
             timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         )
