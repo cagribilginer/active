@@ -11,6 +11,7 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/main_companion/presentation/utils/poi_suggestion_generator.dart';
 import 'package:active/features/main_companion/presentation/widgets/chat_message_list.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
 class MainCompanionChatPage extends ConsumerStatefulWidget {
@@ -115,6 +116,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
   Widget build(BuildContext context) {
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
       if (next is VoiceStateTranscribed) {
+        debugPrint('[CHAT] VoiceStateTranscribed received — text="${next.transcript.text}"');
         _inputController.text = next.transcript.text;
         _inputController.selection = TextSelection.fromPosition(
           TextPosition(offset: _inputController.text.length),
@@ -122,7 +124,9 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
         _voiceNotifier.reset();
         _autoSendTimer?.cancel();
         _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          if (mounted) _handleSend(_inputController.text.trim());
+          final text = _inputController.text.trim();
+          debugPrint('[CHAT] auto-send timer fired — sending "$text"');
+          if (mounted) _handleSend(text);
         });
       }
     });
@@ -199,8 +203,14 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
                 // Mute toggle
                 _NeoMuteButton(
                   muted: muted,
-                  onTap: () =>
-                      ref.read(ttsMutedProvider.notifier).state = !muted,
+                  onTap: () {
+                    final newMuted = !muted;
+                    ref.read(ttsMutedProvider.notifier).state = newMuted;
+                    // Stop any currently-playing audio immediately when muting.
+                    if (newMuted) {
+                      ref.read(ttsProvider.notifier).stop().ignore();
+                    }
+                  },
                 ),
               ],
             ),

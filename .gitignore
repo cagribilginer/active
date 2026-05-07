@@ -135,3 +135,4 @@ assets/keys/gcp_credentials.json
 # --------------------------------------------------------------
 /graphify-out/
 .graphify_*
+ios/Runner.xcodeproj/project.pbxproj

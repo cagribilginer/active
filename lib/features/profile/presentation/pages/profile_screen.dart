@@ -57,7 +57,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     final profile = ref.read(profileStateProvider).profile;
-    _likesCtrl    = TextEditingController(text: profile.behavior.likes);
+    _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
   }
 
@@ -90,8 +90,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Profile saved!',
-            style: GoogleFonts.inter(color: Colors.white)),
+        content: Text(
+          'Profile saved!',
+          style: GoogleFonts.inter(color: Colors.white),
+        ),
         backgroundColor: NeoColors.black,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -110,8 +112,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (next.errorMessage != null &&
           next.errorMessage != prev?.errorMessage &&
           mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(next.errorMessage!)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(next.errorMessage!)));
       }
     });
 
@@ -155,8 +158,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         NeoButton(
                           label: 'Save Profile Changes',
                           isLoading: profileState.isAuthenticating,
-                          onPressed:
-                              profileState.isAuthenticating ? null : _save,
+                          onPressed: profileState.isAuthenticating
+                              ? null
+                              : _save,
                           icon: Container(
                             width: 32,
                             height: 32,
@@ -164,8 +168,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               color: NeoColors.black,
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: const Icon(Icons.check_rounded,
-                                color: NeoColors.limeYellow, size: 18),
+                            child: const Icon(
+                              Icons.check_rounded,
+                              color: NeoColors.limeYellow,
+                              size: 18,
+                            ),
                           ),
                         ),
                       ],
@@ -191,8 +198,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           GestureDetector(
             onTap: () => Navigator.of(context).pop(),
             child: Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(10),
@@ -202,8 +208,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.arrow_back_rounded,
-                      size: 16, color: NeoColors.black),
+                  const Icon(
+                    Icons.arrow_back_rounded,
+                    size: 16,
+                    color: NeoColors.black,
+                  ),
                   const SizedBox(width: 4),
                   Text(
                     'Back',
@@ -237,17 +246,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               onTap: state.isAuthenticating
                   ? null
                   : () async {
-                      await ref
-                          .read(profileControllerProvider)
-                          .signOut();
+                      await ref.read(profileControllerProvider).signOut();
                       ref.read(isGuestProvider.notifier).state = false;
                       if (!mounted) return;
-                      Navigator.of(context)
-                          .popUntil((route) => route.isFirst);
+                      Navigator.of(context).popUntil((route) => route.isFirst);
                     },
               child: Container(
                 padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 9),
+                  horizontal: 14,
+                  vertical: 9,
+                ),
                 decoration: BoxDecoration(
                   color: NeoColors.limeYellow,
                   borderRadius: BorderRadius.circular(10),
@@ -274,7 +282,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget _buildTravelPersona(UserProfile profile) {
     final interests = profile.travelPersona.interests;
     const allInterests = TravelInterest.values;
-    final available = allInterests.where((i) => !interests.contains(i)).toList();
+    final available = allInterests
+        .where((i) => !interests.contains(i))
+        .toList();
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -287,7 +297,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const NeoSectionLabel(label: 'Travel Persona', icon: Icons.arrow_forward),
+          const NeoSectionLabel(
+            label: 'Travel Persona',
+            icon: Icons.arrow_forward,
+          ),
           const SizedBox(height: 14),
 
           // Interests
@@ -312,10 +325,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   onRemove: () {
                     final updated = List<TravelInterest>.from(interests)
                       ..remove(e.value);
-                    _update((p) => p.copyWith(
-                          travelPersona:
-                              p.travelPersona.copyWith(interests: updated),
-                        ));
+                    _update(
+                      (p) => p.copyWith(
+                        travelPersona: p.travelPersona.copyWith(
+                          interests: updated,
+                        ),
+                      ),
+                    );
                   },
                 );
               }),
@@ -340,9 +356,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           const SizedBox(height: 10),
           NeoPaceSelector(
             value: profile.travelPersona.pace,
-            onChanged: (pace) => _update((p) => p.copyWith(
-                  travelPersona: p.travelPersona.copyWith(pace: pace),
-                )),
+            onChanged: (pace) => _update(
+              (p) => p.copyWith(
+                travelPersona: p.travelPersona.copyWith(pace: pace),
+              ),
+            ),
           ),
         ],
       ),
@@ -371,39 +389,50 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 Text(
                   'Add an interest',
                   style: GoogleFonts.spaceGrotesk(
-                      fontSize: 17, fontWeight: FontWeight.w700),
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: available.asMap().entries.map((e) {
-                    final color = kChipColors[
-                        (current.length + e.key) % kChipColors.length];
+                    final color =
+                        kChipColors[(current.length + e.key) %
+                            kChipColors.length];
                     return GestureDetector(
                       onTap: () {
                         final updated = [...current, e.value];
-                        _update((p) => p.copyWith(
-                              travelPersona: p.travelPersona
-                                  .copyWith(interests: updated),
-                            ));
+                        _update(
+                          (p) => p.copyWith(
+                            travelPersona: p.travelPersona.copyWith(
+                              interests: updated,
+                            ),
+                          ),
+                        );
                         Navigator.of(context).pop();
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
                         decoration: BoxDecoration(
                           color: color,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                              color: NeoColors.black, width: 1.5),
+                            color: NeoColors.black,
+                            width: 1.5,
+                          ),
                         ),
                         child: Text(
                           e.value.label,
                           style: GoogleFonts.spaceGrotesk(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: NeoColors.black),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: NeoColors.black,
+                          ),
                         ),
                       ),
                     );
@@ -424,7 +453,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const NeoSectionLabel(
-            label: 'Preferences & Health', icon: Icons.swap_vert),
+          label: 'Preferences & Health',
+          icon: Icons.swap_vert,
+        ),
         const SizedBox(height: 12),
         NeoPreferenceStringCard(
           iconData: Icons.favorite_outline_rounded,
@@ -432,9 +463,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           title: 'Health Conditions',
           value: profile.preferences.healthConditions,
           options: _kHealthOptions,
-          onChanged: (v) => _update((p) => p.copyWith(
-                preferences: p.preferences.copyWith(healthConditions: v),
-              )),
+          onChanged: (v) => _update(
+            (p) => p.copyWith(
+              preferences: p.preferences.copyWith(healthConditions: v),
+            ),
+          ),
         ),
         const SizedBox(height: 12),
         NeoPreferenceStringCard(
@@ -443,9 +476,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           title: 'Dietary Needs',
           value: profile.preferences.dietPreferences,
           options: _kDietOptions,
-          onChanged: (v) => _update((p) => p.copyWith(
-                preferences: p.preferences.copyWith(dietPreferences: v),
-              )),
+          onChanged: (v) => _update(
+            (p) => p.copyWith(
+              preferences: p.preferences.copyWith(dietPreferences: v),
+            ),
+          ),
         ),
         const SizedBox(height: 12),
         NeoPreferenceCard<SafetySensitivity>(
@@ -455,13 +490,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           value: profile.preferences.safetySensitivity,
           items: SafetySensitivity.values,
           labelFor: (v) => switch (v) {
-            SafetySensitivity.low    => 'Low',
+            SafetySensitivity.low => 'Low',
             SafetySensitivity.medium => 'Moderate',
-            SafetySensitivity.high   => 'High',
+            SafetySensitivity.high => 'High',
           },
-          onChanged: (v) => _update((p) => p.copyWith(
-                preferences: p.preferences.copyWith(safetySensitivity: v),
-              )),
+          onChanged: (v) => _update(
+            (p) => p.copyWith(
+              preferences: p.preferences.copyWith(safetySensitivity: v),
+            ),
+          ),
         ),
       ],
     );
@@ -482,8 +519,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const NeoSectionLabel(
-              label: 'Preferred Interaction Style',
-              icon: Icons.mic_none_rounded),
+            label: 'Preferred Interaction Style',
+            icon: Icons.mic_none_rounded,
+          ),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -492,11 +530,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   iconData: Icons.mic_rounded,
                   title: 'Voice-First',
                   subtitle: 'Speak naturally, get instant answers',
-                  active: profile.interaction.style == InteractionStyle.voiceFirst,
-                  onTap: () => _update((p) => p.copyWith(
-                        interaction: p.interaction.copyWith(
-                            style: InteractionStyle.voiceFirst),
-                      )),
+                  active:
+                      profile.interaction.style == InteractionStyle.voiceFirst,
+                  onTap: () => _update(
+                    (p) => p.copyWith(
+                      interaction: p.interaction.copyWith(
+                        style: InteractionStyle.voiceFirst,
+                      ),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -506,10 +548,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   title: 'Chat Mode',
                   subtitle: 'Classic text-based conversations',
                   active: profile.interaction.style == InteractionStyle.visual,
-                  onTap: () => _update((p) => p.copyWith(
-                        interaction: p.interaction
-                            .copyWith(style: InteractionStyle.visual),
-                      )),
+                  onTap: () => _update(
+                    (p) => p.copyWith(
+                      interaction: p.interaction.copyWith(
+                        style: InteractionStyle.visual,
+                      ),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -519,10 +564,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   title: 'Minimal',
                   subtitle: 'Quick cards & smart suggestions only',
                   active: profile.interaction.style == InteractionStyle.minimal,
-                  onTap: () => _update((p) => p.copyWith(
-                        interaction: p.interaction
-                            .copyWith(style: InteractionStyle.minimal),
-                      )),
+                  onTap: () => _update(
+                    (p) => p.copyWith(
+                      interaction: p.interaction.copyWith(
+                        style: InteractionStyle.minimal,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -545,7 +593,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Widget _buildBehavioralSettings(UserProfile profile) {
     final isAdventurous =
-        profile.behavior.explorationTolerance == ExplorationTolerance.adventurous;
+        profile.behavior.explorationTolerance ==
+        ExplorationTolerance.adventurous;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -562,8 +611,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           const SizedBox(height: 14),
 
           // LIKES
-          const _BehaviorLabel(
-              icon: Icons.thumb_up_outlined, label: 'LIKES'),
+          const _BehaviorLabel(icon: Icons.thumb_up_outlined, label: 'LIKES'),
           const SizedBox(height: 6),
           _NeoTextArea(
             controller: _likesCtrl,
@@ -573,7 +621,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
           // DISLIKES
           const _BehaviorLabel(
-              icon: Icons.thumb_down_outlined, label: 'DISLIKES'),
+            icon: Icons.thumb_down_outlined,
+            label: 'DISLIKES',
+          ),
           const SizedBox(height: 6),
           _NeoTextArea(
             controller: _dislikesCtrl,
@@ -587,16 +637,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           // Toggles
           _NeoToggleRow(
             title: 'High Exploration Tolerance',
-            subtitle:
-                'Allow A.C.T.I.V.E. to suggest off-the-beaten-path spots',
+            subtitle: 'Allow A.C.T.I.V.E. to suggest off-the-beaten-path spots',
             value: isAdventurous,
-            onChanged: (v) => _update((p) => p.copyWith(
-                  behavior: p.behavior.copyWith(
-                    explorationTolerance: v
-                        ? ExplorationTolerance.adventurous
-                        : ExplorationTolerance.mixed,
-                  ),
-                )),
+            onChanged: (v) => _update(
+              (p) => p.copyWith(
+                behavior: p.behavior.copyWith(
+                  explorationTolerance: v
+                      ? ExplorationTolerance.adventurous
+                      : ExplorationTolerance.mixed,
+                ),
+              ),
+            ),
           ),
           const SizedBox(height: 12),
           _NeoToggleRow(
@@ -671,12 +722,14 @@ class _ProfileHeaderCard extends StatelessWidget {
                     backgroundColor: const Color(0xFFF0F0F0),
                     backgroundImage: avatarImage,
                     child: avatarImage == null
-                        ? Text(initial,
+                        ? Text(
+                            initial,
                             style: GoogleFonts.spaceGrotesk(
                               fontSize: 24,
                               fontWeight: FontWeight.w800,
                               color: NeoColors.black,
-                            ))
+                            ),
+                          )
                         : null,
                   ),
                   Positioned(
@@ -691,8 +744,11 @@ class _ProfileHeaderCard extends StatelessWidget {
                           color: NeoColors.limeYellow,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.edit_rounded,
-                            size: 12, color: NeoColors.black),
+                        child: const Icon(
+                          Icons.edit_rounded,
+                          size: 12,
+                          color: NeoColors.black,
+                        ),
                       ),
                     ),
                   ),
@@ -724,7 +780,9 @@ class _ProfileHeaderCard extends StatelessWidget {
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: NeoColors.black,
                         borderRadius: BorderRadius.circular(20),
@@ -732,8 +790,11 @@ class _ProfileHeaderCard extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.verified_rounded,
-                              size: 11, color: NeoColors.limeYellow),
+                          const Icon(
+                            Icons.verified_rounded,
+                            size: 11,
+                            color: NeoColors.limeYellow,
+                          ),
                           const SizedBox(width: 4),
                           Text(
                             'EXPLORER TIER',
@@ -807,11 +868,7 @@ class _StatBox extends StatelessWidget {
 class _VerticalDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 36,
-      color: const Color(0xFFEEEEEE),
-    );
+    return Container(width: 1, height: 36, color: const Color(0xFFEEEEEE));
   }
 }
 
@@ -859,11 +916,15 @@ class _NeoTextArea extends StatelessWidget {
       decoration: InputDecoration(
         hintText: hint,
         hintStyle: GoogleFonts.inter(
-            fontSize: 13, color: const Color(0xFFBBBBBB)),
+          fontSize: 13,
+          color: const Color(0xFFBBBBBB),
+        ),
         filled: true,
         fillColor: NeoColors.cream,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: const BorderSide(color: NeoColors.black, width: 1.5),
@@ -941,9 +1002,9 @@ class _NeoToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const width  = 52.0;
+    const width = 52.0;
     const height = 30.0;
-    const thumb  = 22.0;
+    const thumb = 22.0;
 
     return GestureDetector(
       onTap: () => onChanged(!value),

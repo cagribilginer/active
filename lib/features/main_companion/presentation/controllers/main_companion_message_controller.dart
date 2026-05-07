@@ -12,7 +12,6 @@ import 'package:active/features/companion/presentation/controllers/location_prov
 import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
-import 'package:active/features/main_companion/presentation/controllers/suggested_places_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
@@ -130,8 +129,6 @@ class MainCompanionMessageController {
 
       if (response.mapPins.isNotEmpty) {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
-        ref.read(suggestedPlacesProvider.notifier).state = response.mapPins;
-        ref.read(suggestedPlacesDismissedProvider.notifier).state = false;
       }
 
       if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {

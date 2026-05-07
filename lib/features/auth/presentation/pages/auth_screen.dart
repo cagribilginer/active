@@ -386,14 +386,13 @@ class _LogoRow extends StatelessWidget {
   }
 }
 
-/// Black [Icons.location_on_rounded] with a lime-yellow circle containing
-/// a bold black "A" positioned inside the pin head.
+/// Map-pin with lime fill and an upper inner black circle.
 class _MapPin extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    const double sz = 50;
-    const double cirSz = 20;
-    const double cirTop = 10;
+    const double sz = 52;
+    const double innerDot = 14;
+    const double innerTop = 13;
 
     return SizedBox(
       width: sz,
@@ -401,29 +400,20 @@ class _MapPin extends StatelessWidget {
       child: Stack(
         alignment: Alignment.topCenter,
         children: [
+          const Icon(Icons.location_on, size: sz, color: NeoColors.limeYellow),
           const Icon(
-            Icons.location_on_rounded,
+            Icons.location_on_outlined,
             size: sz,
             color: NeoColors.black,
           ),
           Positioned(
-            top: cirTop,
+            top: innerTop,
             child: Container(
-              width: cirSz,
-              height: cirSz,
+              width: innerDot,
+              height: innerDot,
               decoration: const BoxDecoration(
-                color: NeoColors.limeYellow,
+                color: NeoColors.black,
                 shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                'A',
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  color: NeoColors.black,
-                  height: 1,
-                ),
               ),
             ),
           ),

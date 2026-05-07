@@ -72,10 +72,17 @@ class PoiCacheMeta {
   final double originLng;
   final DateTime recordedAt;
 
+  /// `true` once a full-pagination run (maxPages=3) has been completed for
+  /// this origin.  Used by [NearbyPoiService] to avoid redundant pagination
+  /// fetches on every AR session start — previously gated by `bypassCache:
+  /// true` which fired 33 API calls unconditionally.
+  final bool isFullyPaginated;
+
   const PoiCacheMeta({
     required this.originLat,
     required this.originLng,
     required this.recordedAt,
+    this.isFullyPaginated = false,
   });
 }
 
@@ -153,18 +160,24 @@ class PoiCacheMetaAdapter extends TypeAdapter<PoiCacheMeta> {
       originLng: (fields[1] as num?)?.toDouble() ?? 0.0,
       recordedAt:
           fields[2] as DateTime? ?? DateTime.fromMillisecondsSinceEpoch(0),
+      // Field 3 added in v3.1 — defaults to false so old records are treated
+      // as not yet paginated and will perform one pagination run then persist
+      // the flag.
+      isFullyPaginated: fields[3] as bool? ?? false,
     );
   }
 
   @override
   void write(BinaryWriter writer, PoiCacheMeta obj) {
     writer
-      ..writeByte(3)
+      ..writeByte(4)
       ..writeByte(0)
       ..write(obj.originLat)
       ..writeByte(1)
       ..write(obj.originLng)
       ..writeByte(2)
-      ..write(obj.recordedAt);
+      ..write(obj.recordedAt)
+      ..writeByte(3)
+      ..write(obj.isFullyPaginated);
   }
 }

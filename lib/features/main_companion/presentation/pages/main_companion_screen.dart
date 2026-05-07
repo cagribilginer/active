@@ -23,12 +23,13 @@ import 'package:active/features/navigation/presentation/controllers/active_route
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
-import 'package:active/features/main_companion/presentation/widgets/suggested_places_strip.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 import 'package:active/core/theme/neo_theme.dart';
-import 'package:active/features/profile/presentation/widgets/profile_icon_button.dart';
+import 'package:active/features/profile/presentation/providers/profile_providers.dart';
+import 'package:active/core/constants/routes.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class MainCompanionScreen extends ConsumerStatefulWidget {
@@ -51,6 +52,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Timer? _autoSendTimer;
   StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
+
+  // True while the chat page is on top of the Navigator stack. Used to prevent
+  // the main-screen voice listener from scheduling a send that duplicates the
+  // one the chat page's own listener already schedules.
+  bool _isChatPageOpen = false;
 
   // Holds the controller that arrived via onViewCreated before camera
   // permission was granted, so we can initialise it once permission is given.
@@ -223,12 +229,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
     // Clear the unread-response badge the instant the user navigates to chat.
     ref.read(hasUnreadResponseProvider.notifier).state = false;
+    _isChatPageOpen = true;
     await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) => MainCompanionChatPage(initialPlace: initialPlace),
       ),
     );
+    _isChatPageOpen = false;
   }
 
   void _onAskAIFromPoiCard() {
@@ -305,8 +313,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   @override
   Widget build(BuildContext context) {
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
+    // Guard: when the chat page is open it handles the transcript itself, so
+    // suppress this listener to prevent a duplicate message being sent.
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
-      if (next is VoiceStateTranscribed) {
+      if (next is VoiceStateTranscribed && !_isChatPageOpen) {
         final transcript = next.transcript.text.trim();
         if (transcript.isEmpty) return;
         _voiceNotifier.reset();
@@ -396,9 +406,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    ProfileIconButton(size: 38),
+                    _NeoProfileIconButton(size: 38),
                     SizedBox(height: 12),
-                    _MuteIconButton(),
+                    _MuteIconButton(size: 38),
                   ],
                 ),
               ),
@@ -430,16 +440,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 bottom: 86,
                 child: SafeArea(top: false, child: Center(child: ArMiniMap())),
               ),
-
-            const Positioned(
-              left: 0,
-              right: 0,
-              bottom: 86,
-              child: SafeArea(
-                top: false,
-                child: SuggestedPlacesStrip(),
-              ),
-            ),
 
             Positioned(
               left: 0,
@@ -579,12 +579,192 @@ class _NeoIconButtonState extends State<_NeoIconButton> {
   }
 }
 
+class _NeoProfileIconButton extends ConsumerStatefulWidget {
+  const _NeoProfileIconButton({required this.size});
+
+  final double size;
+
+  @override
+  ConsumerState<_NeoProfileIconButton> createState() =>
+      _NeoProfileIconButtonState();
+}
+
+class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final sessionAsync = ref.watch(authStateProvider);
+    final isGuest = ref.watch(isGuestProvider);
+    final profile = ref.watch(profileProvider);
+
+    void onProfileTap() {
+      if (isGuest) {
+        ref.read(isGuestProvider.notifier).state = false;
+        return;
+      }
+      Navigator.pushNamed(context, Routes.userProfile);
+    }
+
+    return sessionAsync.when(
+      data: (session) {
+        final isLoggedIn = session != null;
+        final initials = _initialsFromSession(session);
+        final imageUrl = profile.profileImageUrl?.trim() ?? '';
+        final hasImage = imageUrl.isNotEmpty;
+
+        Widget avatarContent;
+        if (!isLoggedIn) {
+          avatarContent = Icon(
+            isGuest ? Icons.person_off_outlined : Icons.person_outline_rounded,
+            size: widget.size * 0.5,
+            color: NeoColors.black,
+          );
+        } else if (hasImage) {
+          avatarContent = ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.network(
+              imageUrl,
+              fit: BoxFit.cover,
+              width: widget.size - 6,
+              height: widget.size - 6,
+              errorBuilder: (_, __, ___) => _buildInitialsBox(initials),
+            ),
+          );
+        } else {
+          avatarContent = _buildInitialsBox(initials);
+        }
+
+        return GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) {
+            setState(() => _pressed = false);
+            onProfileTap();
+          },
+          onTapCancel: () => setState(() => _pressed = false),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 80),
+            width: widget.size,
+            height: widget.size,
+            decoration: _neoButtonDecoration(pressed: _pressed),
+            transform: _pressed
+                ? Matrix4.translationValues(1.5, 1.5, 0)
+                : Matrix4.identity(),
+            child: Center(child: avatarContent),
+          ),
+        );
+      },
+      loading: () => AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: widget.size,
+        height: widget.size,
+        decoration: _neoButtonDecoration(pressed: _pressed),
+        child: Center(
+          child: SizedBox(
+            width: widget.size * 0.5,
+            height: widget.size * 0.5,
+            child: const CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+      error: (_, __) => GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) {
+          setState(() => _pressed = false);
+          onProfileTap();
+        },
+        onTapCancel: () => setState(() => _pressed = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 80),
+          width: widget.size,
+          height: widget.size,
+          decoration: _neoButtonDecoration(pressed: _pressed),
+          transform: _pressed
+              ? Matrix4.translationValues(1.5, 1.5, 0)
+              : Matrix4.identity(),
+          child: Center(
+            child: Icon(
+              Icons.person_outline_rounded,
+              size: widget.size * 0.5,
+              color: NeoColors.black,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInitialsBox(String initials) {
+    return Container(
+      width: widget.size - 6,
+      height: widget.size - 6,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Center(
+        child: Text(
+          initials,
+          style: TextStyle(
+            fontSize: widget.size * 0.3,
+            fontWeight: FontWeight.w700,
+            color: Theme.of(context).colorScheme.onPrimaryContainer,
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _initialsFromSession(Session? session) {
+    final email = session?.user.email?.trim() ?? '';
+    if (email.isEmpty) return 'A';
+    final namePart = email.split('@').first;
+    if (namePart.isEmpty) return 'A';
+
+    final parts = namePart
+        .replaceAll(RegExp(r'[^a-zA-Z0-9 ]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList(growable: false);
+
+    if (parts.isEmpty) return namePart.substring(0, 1).toUpperCase();
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1))
+        .toUpperCase();
+  }
+}
+
+BoxDecoration _neoButtonDecoration({required bool pressed}) {
+  return BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(10),
+    border: Border.all(color: NeoColors.black, width: 2),
+    boxShadow: pressed
+        ? const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(1.5, 1.5),
+              blurRadius: 0,
+            ),
+          ]
+        : const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: Offset(3, 3),
+              blurRadius: 0,
+            ),
+          ],
+  );
+}
+
 /// Standalone mute / unmute button positioned below the profile avatar.
 ///
 /// Uses a warm-sand ([NeoColors.chatBackground]) background, 2 px black
 /// border and 4 px hard drop-shadow to match the neo-brutalist DNA.
 class _MuteIconButton extends ConsumerStatefulWidget {
-  const _MuteIconButton();
+  const _MuteIconButton({required this.size});
+
+  final double size;
 
   @override
   ConsumerState<_MuteIconButton> createState() => _MuteIconButtonState();
@@ -601,39 +781,25 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
       onTapDown: (_) => setState(() => _pressed = true),
       onTapUp: (_) {
         setState(() => _pressed = false);
-        ref.read(ttsMutedProvider.notifier).state = !muted;
+        final newMuted = !muted;
+        ref.read(ttsMutedProvider.notifier).state = newMuted;
+        // Stop any currently-playing audio immediately when muting.
+        if (newMuted) {
+          ref.read(ttsProvider.notifier).stop().ignore();
+        }
       },
       onTapCancel: () => setState(() => _pressed = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 80),
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: NeoColors.chatBackground,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: NeoColors.black, width: 2),
-          boxShadow: _pressed
-              ? const [
-                  BoxShadow(
-                    color: NeoColors.black,
-                    offset: Offset(1.5, 1.5),
-                    blurRadius: 0,
-                  ),
-                ]
-              : const [
-                  BoxShadow(
-                    color: NeoColors.black,
-                    offset: Offset(4, 4),
-                    blurRadius: 0,
-                  ),
-                ],
-        ),
+        width: widget.size,
+        height: widget.size,
+        decoration: _neoButtonDecoration(pressed: _pressed),
         transform: _pressed
-            ? (Matrix4.translationValues(2.5, 2.5, 0))
+            ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
         child: Icon(
           muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-          size: 18,
+          size: widget.size * 0.5,
           color: NeoColors.black,
         ),
       ),

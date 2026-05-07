@@ -1165,9 +1165,9 @@ class _InfoRow extends StatelessWidget {
 // ── Real-world POI bottom sheet ────────────────────────────────────────────
 
 /// Renders the rich Places card (rating, status, type, crowd, price level).
-/// All data comes from the in-memory [ArPoi] — background enrichment in
-/// [ArSessionService._enrichNearbyHours] populates weekday hours before the
-/// user taps, so no secondary network call is needed here.
+/// All data comes from the in-memory [ArPoi] — weekday hours are fetched as
+/// part of the initial Nearby Search (regularOpeningHours field mask) so they
+/// are available immediately without a secondary network call.
 class _RealPoiDetailSheet extends StatelessWidget {
   const _RealPoiDetailSheet({required this.poi});
   final ArPoi poi;

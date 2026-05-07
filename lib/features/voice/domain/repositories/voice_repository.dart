@@ -9,8 +9,11 @@ abstract class VoiceRepository {
   /// Stream audio input from microphone
   Stream<AudioEntity> streamAudioInput();
 
-  /// Stop current audio stream
-  Future<void> stopAudioStream();
+  /// Stop current audio stream and return the transcript (native path).
+  ///
+  /// Returns `null` when no audio was captured.
+  /// Throws on transcription errors so callers can surface them in the UI.
+  Future<TranscriptEntity?> stopAudioStream();
 
   /// Transcribe audio using Whisper STT API
   Future<TranscriptEntity> transcribeAudio(AudioEntity audio);
