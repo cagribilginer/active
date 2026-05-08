@@ -50,8 +50,7 @@ class ProfileState {
 }
 
 class ProfileController extends StateNotifier<ProfileState> {
-  ProfileController(this.supabaseService)
-      : super(ProfileState.initial()) {
+  ProfileController(this.supabaseService) : super(ProfileState.initial()) {
     _bootstrap();
     _observeAuthState();
   }
@@ -71,15 +70,11 @@ class ProfileController extends StateNotifier<ProfileState> {
       _currentSession = session;
 
       if (session == null) {
-        state = state.copyWith(
-          profile: UserProfile.empty(),
-          isLoading: false,
-        );
+        state = state.copyWith(profile: UserProfile.empty(), isLoading: false);
         return;
       }
 
-      final remoteProfile =
-          await supabaseService.fetchProfile(session.user.id);
+      final remoteProfile = await supabaseService.fetchProfile(session.user.id);
 
       state = state.copyWith(
         profile: remoteProfile ?? UserProfile.empty(),
@@ -94,8 +89,7 @@ class ProfileController extends StateNotifier<ProfileState> {
   }
 
   void _observeAuthState() {
-    _authSubscription =
-        supabaseService.authStateChanges().listen((session) {
+    _authSubscription = supabaseService.authStateChanges().listen((session) {
       _currentSession = session;
 
       if (session == null) {
@@ -110,8 +104,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     try {
       state = state.copyWith(isLoading: true);
 
-      final remoteProfile =
-          await supabaseService.fetchProfile(userId);
+      final remoteProfile = await supabaseService.fetchProfile(userId);
 
       state = state.copyWith(
         profile: remoteProfile ?? UserProfile.empty(),
@@ -125,17 +118,11 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
-  Future<void> signIn({
-    required String email,
-    required String password,
-  }) async {
+  Future<void> signIn({required String email, required String password}) async {
     state = state.copyWith(isAuthenticating: true, clearError: true);
 
     try {
-      await supabaseService.signIn(
-        email: email,
-        password: password,
-      );
+      await supabaseService.signIn(email: email, password: password);
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,
@@ -147,17 +134,11 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
-  Future<void> signUp({
-    required String email,
-    required String password,
-  }) async {
+  Future<void> signUp({required String email, required String password}) async {
     state = state.copyWith(isAuthenticating: true, clearError: true);
 
     try {
-      await supabaseService.signUp(
-        email: email,
-        password: password,
-      );
+      await supabaseService.signUp(email: email, password: password);
     } catch (error) {
       state = state.copyWith(
         isAuthenticating: false,
@@ -176,8 +157,11 @@ class ProfileController extends StateNotifier<ProfileState> {
     state = state.copyWith(isAuthenticating: true, clearError: true);
 
     try {
-      final googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
-
+      final googleSignIn = GoogleSignIn(
+        serverClientId:
+            '607939689748-536sh6nsbgqeks9lk7386bjj9009t7eh.apps.googleusercontent.com',
+        scopes: ['email', 'profile'],
+      );
       // Sign out first so the account-picker always appears.
       await googleSignIn.signOut();
 
@@ -277,21 +261,27 @@ class ProfileController extends StateNotifier<ProfileState> {
     final detectedCity = stats.city;
 
     try {
-      debugPrint('📍 3b. Fetching fresh visited_countries + visited_cities from Supabase...');
+      debugPrint(
+        '📍 3b. Fetching fresh visited_countries + visited_cities from Supabase...',
+      );
       final db = await supabaseService.fetchVisitedStats(session.user.id);
-      debugPrint('📍 3c. DB countries: ${db.countries} | DB cities: ${db.cities}');
+      debugPrint(
+        '📍 3c. DB countries: ${db.countries} | DB cities: ${db.cities}',
+      );
 
-      final countryMissing = detectedCountry != null &&
-          !db.countries.contains(detectedCountry);
-      final cityMissing = detectedCity != null &&
-          !db.cities.contains(detectedCity);
+      final countryMissing =
+          detectedCountry != null && !db.countries.contains(detectedCountry);
+      final cityMissing =
+          detectedCity != null && !db.cities.contains(detectedCity);
 
       // Always sync local state with the fresh DB values.
       var updatedCountries = db.countries;
       var updatedCities = db.cities;
 
       if (!countryMissing && !cityMissing) {
-        debugPrint('📍 3d. Both "$detectedCountry" and "$detectedCity" already in DB — no update needed.');
+        debugPrint(
+          '📍 3d. Both "$detectedCountry" and "$detectedCity" already in DB — no update needed.',
+        );
         state = state.copyWith(
           profile: state.profile.copyWith(
             visitedCountries: updatedCountries,
@@ -319,7 +309,9 @@ class ProfileController extends StateNotifier<ProfileState> {
           visitedCities: updatedCities,
         ),
       );
-      debugPrint('✅ 5. Supabase update successful! countries=$updatedCountries | cities=$updatedCities');
+      debugPrint(
+        '✅ 5. Supabase update successful! countries=$updatedCountries | cities=$updatedCities',
+      );
     } catch (e) {
       debugPrint('Supabase Update Error: $e');
     }
@@ -329,9 +321,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     try {
       await supabaseService.signOut();
 
-      state = state.copyWith(
-        profile: UserProfile.empty(),
-      );
+      state = state.copyWith(profile: UserProfile.empty());
     } catch (error) {
       state = state.copyWith(errorMessage: error.toString());
       rethrow;
@@ -358,8 +348,7 @@ class ProfileController extends StateNotifier<ProfileState> {
     try {
       final bytes = await selected.readAsBytes();
 
-      final uploadedUrl =
-          await supabaseService.uploadProfileImage(
+      final uploadedUrl = await supabaseService.uploadProfileImage(
         userId: session.user.id,
         bytes: bytes,
       );
@@ -414,16 +403,13 @@ class ProfileController extends StateNotifier<ProfileState> {
   void updateProfileImage(String url) {
     if (url.trim().isEmpty) return;
 
-    updateProfile(
-      (current) => current.copyWith(profileImageUrl: url),
-    );
+    updateProfile((current) => current.copyWith(profileImageUrl: url));
   }
 
-  void updateProfile(
-      UserProfile Function(UserProfile current) transform) {
-    final updated = transform(state.profile).copyWith(
-      updatedAt: DateTime.now().toUtc(),
-    );
+  void updateProfile(UserProfile Function(UserProfile current) transform) {
+    final updated = transform(
+      state.profile,
+    ).copyWith(updatedAt: DateTime.now().toUtc());
 
     state = state.copyWith(profile: updated);
     _schedulePersist();
