@@ -98,4 +98,25 @@ flutter pub get
 cd ios
 pod install
 
+echo "[CI] --- Step 5: Preparing xcodebuild output paths ---"
+# Bazı CI komutları /Volumes/workspace altında result bundle/stream yazıyor.
+# Bu dizin yazılabilir değilse build 65 ile düşer.
+WORKSPACE_VOLUME_ROOT="/Volumes/workspace"
+if [ -d "$WORKSPACE_VOLUME_ROOT" ]; then
+    mkdir -p "$WORKSPACE_VOLUME_ROOT/tmp" "$WORKSPACE_VOLUME_ROOT/DerivedData" || true
+    rm -rf "$WORKSPACE_VOLUME_ROOT/resultbundle.xcresult" || true
+
+    # xcodebuild -resultStreamPath dosyanın var olmasını bekler.
+    # Rastgele isimli stream path'i bilmiyoruz; en azından tmp dizininin yazılabilir
+    # olduğundan emin olup CI komutunun touch/mkdir yapabilmesini sağlıyoruz.
+    if [ ! -w "$WORKSPACE_VOLUME_ROOT/tmp" ]; then
+        echo "[CI] ❌ $WORKSPACE_VOLUME_ROOT/tmp is not writable."
+        echo "[CI]    Use a writable path for -resultBundlePath/-resultStreamPath (e.g. \$CI_WORKSPACE/tmp)."
+        exit 1
+    fi
+    echo "[CI] ✅ $WORKSPACE_VOLUME_ROOT/tmp is writable."
+else
+    echo "[CI] ⚠️ $WORKSPACE_VOLUME_ROOT not found. Ensure xcodebuild paths point to a writable directory."
+fi
+
 echo "[CI] --- Post-Clone Script Completed Successfully! ---"
