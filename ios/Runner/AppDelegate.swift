@@ -12,7 +12,7 @@ import UIKit
     // CI replaces this constant; the sentinel below stays untouched (sed
     // pattern can't match across the `" + "` separator) so we can detect when
     // injection didn't happen and fall back to bundled `.env`.
-    let arGeospatialInjected = "AR_GEOSPATIAL_PLACEHOLDER"
+    let arGeospatialInjected = "dummy"
     let arGeospatialSentinel = "AR_GEOSPATIAL" + "_PLACEHOLDER"
 
     // Configure the shared AVAudioSession once, before any plugin (ARKit or

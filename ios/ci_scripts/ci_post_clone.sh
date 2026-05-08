@@ -3,17 +3,34 @@
 # Hata oluşursa betiği durdur
 set -e
 
-echo "[CI] --- Step 1: Setting up Flutter ---"
-FLUTTER_ROOT=$HOME/flutter
-if [ ! -d "$FLUTTER_ROOT" ]; then
-    git clone https://github.com/flutter/flutter.git -b stable $FLUTTER_ROOT
+# Basit hata izi: hangi satırda koptuğunu loglar.
+trap 'echo "[CI] ❌ Failed at line $LINENO"' ERR
+
+# Repo kökünü güvenli şekilde belirle. CI değişkeni yoksa script konumundan türet.
+if [ -n "$CI_PRIMARY_REPOSITORY_PATH" ]; then
+    REPO_ROOT="$CI_PRIMARY_REPOSITORY_PATH"
+else
+    REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 fi
-export PATH="$PATH:$FLUTTER_ROOT/bin"
+
+echo "[CI] --- Step 1: Setting up Flutter ---"
+# PATH'te flutter varsa onu kullan; yoksa repo içinde yazılabilir bir alana kur.
+if command -v flutter >/dev/null 2>&1; then
+    FLUTTER_BIN_DIR="$(dirname "$(command -v flutter)")"
+else
+    FLUTTER_ROOT="$REPO_ROOT/.ci/flutter"
+    if [ ! -d "$FLUTTER_ROOT" ]; then
+        mkdir -p "$(dirname "$FLUTTER_ROOT")"
+        git clone https://github.com/flutter/flutter.git -b stable "$FLUTTER_ROOT"
+    fi
+    FLUTTER_BIN_DIR="$FLUTTER_ROOT/bin"
+fi
+export PATH="$PATH:$FLUTTER_BIN_DIR"
 
 flutter precache --ios
 
 # Ana dizine dön
-cd "$CI_PRIMARY_REPOSITORY_PATH"
+cd "$REPO_ROOT"
 
 echo "[CI] --- Step 2: Checking Environment Variables ---"
 # Değişkenlerin varlığını kontrol ediyoruz (Değerlerini basmıyoruz, sadece set edilmiş mi bakıyoruz)

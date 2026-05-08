@@ -20,7 +20,7 @@ String _dot(String name) {
 /// you use for the native map SDK on each platform.
 ///
 /// CI build (Xcode Cloud) injects `$AR_GEOSPATIAL_API_KEY` into
-/// `ROUTES_KEY_PLACEHOLDER` directly, since that single Google Cloud key has
+/// `dummy` directly, since that single Google Cloud key has
 /// Routes API + Places (New) + ARCore Geospatial enabled. Local dev still
 /// falls back to platform-specific Maps keys / `--dart-define`.
 ///
@@ -28,7 +28,7 @@ String _dot(String name) {
 /// - Android: `GOOGLE_MAPS_ANDROID_API_KEY` (legacy: `ROUTES_API_KEY`)
 /// - iOS: `GOOGLE_MAPS_IOS_API_KEY` (legacy: `ROUTES_API_KEY`)
 String resolveRoutesApiKey() {
-  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'ROUTES_KEY'
       '_PLACEHOLDER';
@@ -73,7 +73,7 @@ String resolveRoutesApiKey() {
 /// Note: Nearby Search is an HTTP web service call, so if you use platform map
 /// keys here, they must also be authorized for Places Web Service usage.
 String resolvePlacesApiKey() {
-  const injectedValue = 'PLACES_KEY_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'PLACES_KEY'
       '_PLACEHOLDER';
@@ -91,7 +91,7 @@ String resolvePlacesApiKey() {
 }
 
 String _legacyRoutesKey() {
-  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'ROUTES_KEY'
       '_PLACEHOLDER';
@@ -108,13 +108,13 @@ String _legacyRoutesKey() {
 ///
 /// Resolution order:
 /// 1. `injectedValue` — replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`
-///    (`sed s|SUPABASE_URL_PLACEHOLDER|$SUPABASE_URL|g`).
+///    (`sed s|https://example.supabase.co|$SUPABASE_URL|g`).
 /// 2. `.env` `SUPABASE_URL` (local dev).
 /// 3. `--dart-define=SUPABASE_URL=...` (manual dev override).
 String resolveSupabaseUrl() {
-  const injectedValue = 'SUPABASE_URL_PLACEHOLDER';
+  const injectedValue = 'https://example.supabase.co';
   // Adjacent string literals are concatenated at compile time, so this
-  // sentinel equals `'SUPABASE_URL_PLACEHOLDER'` at runtime — but the CI
+  // sentinel equals `'https://example.supabase.co'` at runtime — but the CI
   // `sed` pattern won't match the source because of the `' '` separator.
   const placeholderSentinel =
       'SUPABASE_URL'
@@ -131,7 +131,7 @@ String resolveSupabaseUrl() {
 
 /// Supabase anonymous key. Same resolution order as [resolveSupabaseUrl].
 String resolveSupabaseAnonKey() {
-  const injectedValue = 'SUPABASE_ANON_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'SUPABASE_ANON'
       '_PLACEHOLDER';
@@ -163,10 +163,10 @@ String resolveGoogleMapsIosApiKey() {
 
 /// ARCore Geospatial / GARSession API key.
 ///
-/// CI replaces `AR_GEOSPATIAL_PLACEHOLDER` with `$AR_GEOSPATIAL_API_KEY`;
+/// CI replaces `dummy` with `$AR_GEOSPATIAL_API_KEY`;
 /// local dev falls back to `.env` / `--dart-define=AR_GEOSPATIAL_API_KEY=...`.
 String resolveArGeospatialApiKey() {
-  const injectedValue = 'AR_GEOSPATIAL_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'AR_GEOSPATIAL'
       '_PLACEHOLDER';
@@ -188,7 +188,7 @@ String resolveArGeospatialApiKey() {
 /// `--dart-define=TTS_GEMINI_API_KEY=...`. Returns empty when unset —
 /// [GeminiTtsDatasource] treats that as "TTS disabled".
 String resolveTtsGeminiApiKey() {
-  const injectedValue = 'TTS_KEY_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'TTS_KEY'
       '_PLACEHOLDER';
@@ -212,7 +212,7 @@ String resolveTtsServiceAccountPath() {
 /// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
 /// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.
 String resolveGoogleCloudSttApiKey() {
-  const injectedValue = 'STT_KEY_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'STT_KEY'
       '_PLACEHOLDER';
@@ -248,7 +248,7 @@ String resolveGoogleCloudSttApiKey() {
 /// Returns an empty string when the key is absent — callers must guard
 /// against an empty URL before making network requests.
 String resolveBaseUrl() {
-  const injectedValue = 'BASE_URL_PLACEHOLDER';
+  const injectedValue = 'https://example.com';
   const placeholderSentinel =
       'BASE_URL'
       '_PLACEHOLDER';
@@ -289,7 +289,7 @@ String resolveBackendApiKey() {
 /// Read from `.env` `STADIA_MAPS_API_KEY` or
 /// `--dart-define=STADIA_MAPS_API_KEY=...`.
 String resolveStadiaMapsApiKey() {
-  const injectedValue = 'STADIA_KEY_PLACEHOLDER';
+  const injectedValue = 'dummy';
   const placeholderSentinel =
       'STADIA_KEY'
       '_PLACEHOLDER';
