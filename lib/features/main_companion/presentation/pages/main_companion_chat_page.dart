@@ -123,12 +123,6 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
           TextPosition(offset: _inputController.text.length),
         );
         _voiceNotifier.reset();
-        _autoSendTimer?.cancel();
-        _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          final text = _inputController.text.trim();
-          debugPrint('[CHAT] auto-send timer fired — sending "$text"');
-          if (mounted) _handleSend(text);
-        });
       }
     });
 

@@ -22,6 +22,7 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
+import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
@@ -49,9 +50,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   late final ArSessionService _arSessionService;
   late final dynamic _voiceNotifier;
 
-  Timer? _autoSendTimer;
   StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
+  late final TextEditingController _mainComposerController;
+  bool _showMainComposer = false;
 
   // True while the chat page is on top of the Navigator stack. Used to prevent
   // the main-screen voice listener from scheduling a send that duplicates the
@@ -85,6 +87,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     super.initState();
     _arSessionService = GetIt.instance<ArSessionService>();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
+    _mainComposerController = TextEditingController();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestCameraAndStartAr();
@@ -101,13 +104,21 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _vpsBlockSub?.cancel();
     _voiceNotifier.reset();
     ref.read(ttsProvider.notifier).stop().ignore();
-    _autoSendTimer?.cancel();
+    _mainComposerController.dispose();
 
     PlaceDetailsService.clearCache();
     _arSessionService.dispose();
     ref.read(arExperienceNotifierProvider.notifier).reset();
 
     super.dispose();
+  }
+
+  Future<void> _handleMainComposerSend(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _mainComposerController.clear();
+    if (mounted) setState(() => _showMainComposer = false);
+    await MainCompanionMessageController.sendMessage(ref: ref, text: trimmed);
   }
 
   // ── AR node tap → fetch + show card ──────────────────────���───────────────
@@ -360,16 +371,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       if (next is VoiceStateTranscribed && !_isChatPageOpen) {
         final transcript = next.transcript.text.trim();
         if (transcript.isEmpty) return;
+        _mainComposerController.text = transcript;
+        _mainComposerController.selection = TextSelection.fromPosition(
+          TextPosition(offset: _mainComposerController.text.length),
+        );
+        if (mounted) setState(() => _showMainComposer = true);
         _voiceNotifier.reset();
-        _autoSendTimer?.cancel();
-        _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          if (mounted) {
-            MainCompanionMessageController.sendMessage(
-              ref: ref,
-              text: transcript,
-            );
-          }
-        });
       }
     });
 
@@ -481,6 +488,27 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 bottom: 86,
                 child: SafeArea(top: false, child: Center(child: ArMiniMap())),
               ),
+
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 72,
+              child: SafeArea(
+                top: false,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: _showMainComposer
+                      ? CompanionInputBar(
+                          key: const ValueKey('main_companion_composer'),
+                          controller: _mainComposerController,
+                          onSend: _handleMainComposerSend,
+                          onStop: () => MainCompanionMessageController
+                              .stopCurrentResponse(ref),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
 
             Positioned(
               left: 0,

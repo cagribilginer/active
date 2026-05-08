@@ -49,6 +49,20 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onTextChanged);
+    // Important for programmatic text insertion (e.g. STT transcript): if the
+    // controller is already non-empty when this widget mounts, show Send
+    // immediately instead of waiting for a new keystroke.
+    _onTextChanged();
+  }
+
+  @override
+  void didUpdateWidget(covariant CompanionInputBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChanged);
+      widget.controller.addListener(_onTextChanged);
+      _onTextChanged();
+    }
   }
 
   @override
