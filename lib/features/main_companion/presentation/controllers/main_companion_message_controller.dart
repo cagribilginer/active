@@ -72,8 +72,22 @@ class MainCompanionMessageController {
     String? placeId,
   }) async {
     if (ref.read(aiResponseInProgressProvider)) {
-      debugPrint('[Controller] ⏸️ blocked: AI response is still in progress.');
-      return;
+      final hasStreamingPlaceholder = ref
+          .read(chatMessagesProvider)
+          .any((m) => m.role == ChatRole.assistant && m.isStreaming);
+
+      // Self-heal stale lock states (e.g. hot-reload / interrupted flow):
+      // if the "in progress" flag is true but no streaming assistant message
+      // exists, unlock and proceed with the new send.
+      if (!hasStreamingPlaceholder) {
+        debugPrint(
+          '[Controller] 🧯 stale in-progress lock detected; auto-unlocking.',
+        );
+        ref.read(aiResponseInProgressProvider.notifier).state = false;
+      } else {
+        debugPrint('[Controller] ⏸️ blocked: AI response is still in progress.');
+        return;
+      }
     }
 
     final trimmed = text.trim();
