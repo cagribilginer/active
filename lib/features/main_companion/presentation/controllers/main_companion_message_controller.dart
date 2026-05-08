@@ -14,6 +14,7 @@ import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
+import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
 /// Single entry point for sending a chat turn through the ACTIVE backend.
@@ -136,7 +137,13 @@ class MainCompanionMessageController {
       }
 
       if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
-        unawaited(ref.read(ttsProvider.notifier).speak(response.ttsText));
+        final selectedVoice = GeminiVoice.fromBackend(response.voice);
+        unawaited(
+          ref.read(ttsProvider.notifier).speak(
+                response.ttsText,
+                voice: selectedVoice,
+              ),
+        );
       }
 
       debugPrint(

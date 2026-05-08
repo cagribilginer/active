@@ -34,6 +34,10 @@ mixin _$ProcessResponseModel {
   @JsonKey(name: 'tts_text')
   String get ttsText => throw _privateConstructorUsedError;
 
+  /// Optional backend-selected voice preset for TTS.
+  @JsonKey(name: 'voice')
+  String? get voice => throw _privateConstructorUsedError;
+
   /// Places the agent mentioned or discovered; destined for the map.
   @JsonKey(name: 'map_pins')
   List<MapPinModel> get mapPins => throw _privateConstructorUsedError;
@@ -60,6 +64,7 @@ abstract class $ProcessResponseModelCopyWith<$Res> {
       String mode,
       @JsonKey(name: 'reply_text') String replyText,
       @JsonKey(name: 'tts_text') String ttsText,
+      @JsonKey(name: 'voice') String? voice,
       @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
       @JsonKey(name: 'processing_time_ms') int processingTimeMs,
       String timestamp});
@@ -83,6 +88,7 @@ class _$ProcessResponseModelCopyWithImpl<$Res,
     Object? mode = null,
     Object? replyText = null,
     Object? ttsText = null,
+    Object? voice = freezed,
     Object? mapPins = null,
     Object? processingTimeMs = null,
     Object? timestamp = null,
@@ -104,6 +110,10 @@ class _$ProcessResponseModelCopyWithImpl<$Res,
           ? _value.ttsText
           : ttsText // ignore: cast_nullable_to_non_nullable
               as String,
+      voice: freezed == voice
+          ? _value.voice
+          : voice // ignore: cast_nullable_to_non_nullable
+              as String?,
       mapPins: null == mapPins
           ? _value.mapPins
           : mapPins // ignore: cast_nullable_to_non_nullable
@@ -133,6 +143,7 @@ abstract class _$$ProcessResponseModelImplCopyWith<$Res>
       String mode,
       @JsonKey(name: 'reply_text') String replyText,
       @JsonKey(name: 'tts_text') String ttsText,
+      @JsonKey(name: 'voice') String? voice,
       @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
       @JsonKey(name: 'processing_time_ms') int processingTimeMs,
       String timestamp});
@@ -153,6 +164,7 @@ class __$$ProcessResponseModelImplCopyWithImpl<$Res>
     Object? mode = null,
     Object? replyText = null,
     Object? ttsText = null,
+    Object? voice = freezed,
     Object? mapPins = null,
     Object? processingTimeMs = null,
     Object? timestamp = null,
@@ -174,6 +186,10 @@ class __$$ProcessResponseModelImplCopyWithImpl<$Res>
           ? _value.ttsText
           : ttsText // ignore: cast_nullable_to_non_nullable
               as String,
+      voice: freezed == voice
+          ? _value.voice
+          : voice // ignore: cast_nullable_to_non_nullable
+              as String?,
       mapPins: null == mapPins
           ? _value._mapPins
           : mapPins // ignore: cast_nullable_to_non_nullable
@@ -199,6 +215,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
       required this.mode,
       @JsonKey(name: 'reply_text') required this.replyText,
       @JsonKey(name: 'tts_text') required this.ttsText,
+      @JsonKey(name: 'voice') this.voice,
       @JsonKey(name: 'map_pins')
       final List<MapPinModel> mapPins = const <MapPinModel>[],
       @JsonKey(name: 'processing_time_ms') required this.processingTimeMs,
@@ -226,6 +243,11 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
   @JsonKey(name: 'tts_text')
   final String ttsText;
 
+  /// Optional backend-selected voice preset for TTS.
+  @override
+  @JsonKey(name: 'voice')
+  final String? voice;
+
   /// Places the agent mentioned or discovered; destined for the map.
   final List<MapPinModel> _mapPins;
 
@@ -248,7 +270,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
 
   @override
   String toString() {
-    return 'ProcessResponseModel(requestId: $requestId, mode: $mode, replyText: $replyText, ttsText: $ttsText, mapPins: $mapPins, processingTimeMs: $processingTimeMs, timestamp: $timestamp)';
+    return 'ProcessResponseModel(requestId: $requestId, mode: $mode, replyText: $replyText, ttsText: $ttsText, voice: $voice, mapPins: $mapPins, processingTimeMs: $processingTimeMs, timestamp: $timestamp)';
   }
 
   @override
@@ -262,6 +284,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
             (identical(other.replyText, replyText) ||
                 other.replyText == replyText) &&
             (identical(other.ttsText, ttsText) || other.ttsText == ttsText) &&
+            (identical(other.voice, voice) || other.voice == voice) &&
             const DeepCollectionEquality().equals(other._mapPins, _mapPins) &&
             (identical(other.processingTimeMs, processingTimeMs) ||
                 other.processingTimeMs == processingTimeMs) &&
@@ -277,6 +300,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
       mode,
       replyText,
       ttsText,
+      voice,
       const DeepCollectionEquality().hash(_mapPins),
       processingTimeMs,
       timestamp);
@@ -303,6 +327,7 @@ abstract class _ProcessResponseModel implements ProcessResponseModel {
       required final String mode,
       @JsonKey(name: 'reply_text') required final String replyText,
       @JsonKey(name: 'tts_text') required final String ttsText,
+      @JsonKey(name: 'voice') final String? voice,
       @JsonKey(name: 'map_pins') final List<MapPinModel> mapPins,
       @JsonKey(name: 'processing_time_ms') required final int processingTimeMs,
       required final String timestamp}) = _$ProcessResponseModelImpl;
@@ -327,6 +352,11 @@ abstract class _ProcessResponseModel implements ProcessResponseModel {
   /// Markdown-stripped, TTS-safe version of the reply.
   @JsonKey(name: 'tts_text')
   String get ttsText;
+  @override
+
+  /// Optional backend-selected voice preset for TTS.
+  @JsonKey(name: 'voice')
+  String? get voice;
   @override
 
   /// Places the agent mentioned or discovered; destined for the map.

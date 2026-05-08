@@ -20,9 +20,8 @@ PhysicalModel _$PhysicalModelFromJson(Map<String, dynamic> json) {
 
 /// @nodoc
 mixin _$PhysicalModel {
-  /// Pedometer step count since last reset.
-  /// CRITICAL: defaults to 0 to bypass backend validation when
-  /// pedometer data is unavailable.
+  /// Today's cumulative step count from HealthKit / Health Connect.
+  /// Falls back to 0 when health permission is denied or unavailable.
   @JsonKey(name: 'step_count')
   int get stepCount => throw _privateConstructorUsedError;
 
@@ -173,9 +172,8 @@ class _$PhysicalModelImpl implements _PhysicalModel {
   factory _$PhysicalModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$PhysicalModelImplFromJson(json);
 
-  /// Pedometer step count since last reset.
-  /// CRITICAL: defaults to 0 to bypass backend validation when
-  /// pedometer data is unavailable.
+  /// Today's cumulative step count from HealthKit / Health Connect.
+  /// Falls back to 0 when health permission is denied or unavailable.
   @override
   @JsonKey(name: 'step_count')
   final int stepCount;
@@ -245,9 +243,8 @@ abstract class _PhysicalModel implements PhysicalModel {
 
   @override
 
-  /// Pedometer step count since last reset.
-  /// CRITICAL: defaults to 0 to bypass backend validation when
-  /// pedometer data is unavailable.
+  /// Today's cumulative step count from HealthKit / Health Connect.
+  /// Falls back to 0 when health permission is denied or unavailable.
   @JsonKey(name: 'step_count')
   int get stepCount;
   @override
