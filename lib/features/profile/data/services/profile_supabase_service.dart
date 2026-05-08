@@ -126,6 +126,38 @@ class ProfileSupabaseService {
     });
   }
 
+  /// Fetches the `visited_countries` list directly from Supabase for [userId].
+  /// Returns an empty list if the row / column is null.
+  Future<List<String>> fetchVisitedCountries(String userId) async {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+
+    final response = await client
+        .from('profiles')
+        .select('visited_countries')
+        .eq('id', userId)
+        .maybeSingle();
+
+    final raw = response?['visited_countries'];
+    if (raw is List) return raw.whereType<String>().toList();
+    return [];
+  }
+
+  /// Directly updates the top-level `visited_countries` column for [userId].
+  /// Throws on any Supabase / RLS error so the caller can handle it.
+  Future<void> updateVisitedCountries({
+    required String userId,
+    required List<String> countries,
+  }) async {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+
+    await client
+        .from('profiles')
+        .update({'visited_countries': countries})
+        .eq('id', userId);
+  }
+
   Future<String> uploadProfileImage({
     required String userId,
     required Uint8List bytes,

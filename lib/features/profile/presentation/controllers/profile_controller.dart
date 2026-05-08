@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:image_picker/image_picker.dart';
@@ -255,21 +256,50 @@ class ProfileController extends StateNotifier<ProfileState> {
   }
 
   /// Detects the current country via GPS + reverse geocoding and appends it
-  /// to [visitedCountries] if it is not already present, then persists to
-  /// Supabase.  Silently no-ops when location permission is denied or the
-  /// user is not logged in.
+  /// to the `visited_countries` column in Supabase if not already present.
+  /// Local state is only updated after a confirmed successful DB write.
   Future<void> checkAndUpdateCurrentCountry() async {
     final session = _currentSession ?? supabaseService.currentSession;
-    if (session == null) return;
+    if (session == null) {
+      debugPrint('📍 0. checkAndUpdateCurrentCountry: no session — aborting.');
+      return;
+    }
 
+    // Steps 1–3 are logged inside LocationService.detectCurrentCountry().
     final country = await _locationService.detectCurrentCountry();
-    if (country == null) return;
+    if (country == null) {
+      debugPrint('📍 3a. detectCurrentCountry returned null — aborting.');
+      return;
+    }
 
-    final current = state.profile.visitedCountries;
-    if (current.contains(country)) return;
+    try {
+      debugPrint('📍 3b. Fetching fresh visited_countries from Supabase...');
+      final dbList = await supabaseService.fetchVisitedCountries(session.user.id);
+      debugPrint('📍 3c. DB list: $dbList');
 
-    final updated = List<String>.from(current)..add(country);
-    updateProfile((p) => p.copyWith(visitedCountries: updated));
+      if (dbList.contains(country)) {
+        debugPrint('📍 3d. "$country" already in DB list — no update needed.');
+        // Keep local state in sync with DB regardless.
+        state = state.copyWith(
+          profile: state.profile.copyWith(visitedCountries: dbList),
+        );
+        return;
+      }
+
+      final updated = List<String>.from(dbList)..add(country);
+
+      debugPrint('📍 4. Sending update to Supabase... userId=${session.user.id}, countries=$updated');
+      await supabaseService.updateVisitedCountries(
+        userId: session.user.id,
+        countries: updated,
+      );
+      state = state.copyWith(
+        profile: state.profile.copyWith(visitedCountries: updated),
+      );
+      debugPrint('✅ 5. Supabase update successful! visited_countries=$updated');
+    } catch (e) {
+      debugPrint('Supabase Update Error: $e');
+    }
   }
 
   Future<void> signOut() async {

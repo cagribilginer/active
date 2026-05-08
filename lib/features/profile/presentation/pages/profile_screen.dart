@@ -55,9 +55,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(profileControllerProvider).checkAndUpdateCurrentCountry();
-    });
   }
 
   @override

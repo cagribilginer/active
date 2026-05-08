@@ -3,16 +3,38 @@ import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
-  /// Requests permission if needed, then returns the country name at the
-  /// device's current position.  Returns null if permission is denied or the
-  /// placemark lookup fails.
   Future<String?> detectCurrentCountry() async {
     try {
-      final permission = await _ensurePermission();
-      if (!permission) return null;
+      debugPrint('📍 1. Starting country update check...');
+
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        debugPrint('📍 1a. Location services are DISABLED on device.');
+        return null;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      debugPrint('📍 1b. Current permission status: $permission');
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        debugPrint('📍 1c. Permission after request: $permission');
+      }
+
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        debugPrint('📍 1d. Permission NOT granted — aborting.');
+        return null;
+      }
+
+      debugPrint('📍 2. Got location permissions — fetching position...');
 
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.low,
+      );
+
+      debugPrint(
+        '📍 2a. Position: lat=${position.latitude}, lng=${position.longitude}',
       );
 
       final placemarks = await placemarkFromCoordinates(
@@ -20,26 +42,18 @@ class LocationService {
         position.longitude,
       );
 
-      if (placemarks.isEmpty) return null;
+      if (placemarks.isEmpty) {
+        debugPrint('📍 2b. placemarkFromCoordinates returned empty list.');
+        return null;
+      }
 
       final country = placemarks.first.country;
+      debugPrint('📍 3. Country detected: $country');
+
       return (country != null && country.isNotEmpty) ? country : null;
     } catch (e) {
-      debugPrint('LocationService.detectCurrentCountry error: $e');
+      debugPrint('📍 LocationService error: $e');
       return null;
     }
-  }
-
-  Future<bool> _ensurePermission() async {
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return false;
-
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-
-    return permission == LocationPermission.whileInUse ||
-        permission == LocationPermission.always;
   }
 }
