@@ -13,6 +13,15 @@ else
     REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 fi
 
+# Build artifact path root:
+# - Xcode Cloud'da CI_WORKSPACE kullan
+# - Lokal çalışmada repo köküne düş
+if [ -n "$CI_WORKSPACE" ]; then
+    WORKSPACE_ROOT="$CI_WORKSPACE"
+else
+    WORKSPACE_ROOT="$REPO_ROOT"
+fi
+
 echo "[CI] --- Step 1: Setting up Flutter ---"
 # PATH'te flutter varsa onu kullan; yoksa repo içinde yazılabilir bir alana kur.
 if command -v flutter >/dev/null 2>&1; then
@@ -99,24 +108,16 @@ cd ios
 pod install
 
 echo "[CI] --- Step 5: Preparing xcodebuild output paths ---"
-# Bazı CI komutları /Volumes/workspace altında result bundle/stream yazıyor.
-# Bu dizin yazılabilir değilse build 65 ile düşer.
-WORKSPACE_VOLUME_ROOT="/Volumes/workspace"
-if [ -d "$WORKSPACE_VOLUME_ROOT" ]; then
-    mkdir -p "$WORKSPACE_VOLUME_ROOT/tmp" "$WORKSPACE_VOLUME_ROOT/DerivedData" || true
-    rm -rf "$WORKSPACE_VOLUME_ROOT/resultbundle.xcresult" || true
+# Amaç: /Volumes/workspace veya / gibi read-only path'lere düşmeyi önlemek.
+mkdir -p "$WORKSPACE_ROOT/tmp" "$WORKSPACE_ROOT/DerivedData"
+rm -rf "$WORKSPACE_ROOT/resultbundle.xcresult" || true
 
-    # xcodebuild -resultStreamPath dosyanın var olmasını bekler.
-    # Rastgele isimli stream path'i bilmiyoruz; en azından tmp dizininin yazılabilir
-    # olduğundan emin olup CI komutunun touch/mkdir yapabilmesini sağlıyoruz.
-    if [ ! -w "$WORKSPACE_VOLUME_ROOT/tmp" ]; then
-        echo "[CI] ❌ $WORKSPACE_VOLUME_ROOT/tmp is not writable."
-        echo "[CI]    Use a writable path for -resultBundlePath/-resultStreamPath (e.g. \$CI_WORKSPACE/tmp)."
-        exit 1
-    fi
-    echo "[CI] ✅ $WORKSPACE_VOLUME_ROOT/tmp is writable."
-else
-    echo "[CI] ⚠️ $WORKSPACE_VOLUME_ROOT not found. Ensure xcodebuild paths point to a writable directory."
+if [ ! -w "$WORKSPACE_ROOT/tmp" ]; then
+    echo "[CI] ❌ $WORKSPACE_ROOT/tmp is not writable."
+    exit 1
 fi
+
+echo "[CI] ✅ Build output root: $WORKSPACE_ROOT"
+echo "[CI] ✅ Writable tmp prepared: $WORKSPACE_ROOT/tmp"
 
 echo "[CI] --- Post-Clone Script Completed Successfully! ---"
