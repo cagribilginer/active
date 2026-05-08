@@ -54,6 +54,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profile = ref.read(profileStateProvider).profile;
     _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(profileControllerProvider).checkAndUpdateCurrentCountry();
+    });
   }
 
   @override
@@ -686,14 +690,16 @@ class _ProfileHeaderCard extends StatelessWidget {
 
           const SizedBox(height: 16),
 
-          // Stats row (mock data — fields not in model yet)
+          // Stats row
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               const _StatBox(number: '24', label: 'Trips'),
               _VerticalDivider(),
-              const _StatBox(number: '11', label: 'Countries'),
-              _VerticalDivider(),
-              const _StatBox(number: '318', label: 'AI Chats'),
+              _StatBox(
+                number: profile.visitedCountries.length.toString(),
+                label: 'Countries',
+              ),
             ],
           ),
         ],

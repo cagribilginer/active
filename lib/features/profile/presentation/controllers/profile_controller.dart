@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:active/features/profile/data/services/location_service.dart';
 import 'package:active/features/profile/data/services/profile_supabase_service.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 
@@ -56,6 +57,7 @@ class ProfileController extends StateNotifier<ProfileState> {
 
   final ProfileSupabaseService supabaseService;
   final ImagePicker _imagePicker = ImagePicker();
+  final LocationService _locationService = LocationService();
 
   Timer? _debounceTimer;
   StreamSubscription<Session?>? _authSubscription;
@@ -250,6 +252,24 @@ class ProfileController extends StateNotifier<ProfileState> {
     } finally {
       state = state.copyWith(isAuthenticating: false);
     }
+  }
+
+  /// Detects the current country via GPS + reverse geocoding and appends it
+  /// to [visitedCountries] if it is not already present, then persists to
+  /// Supabase.  Silently no-ops when location permission is denied or the
+  /// user is not logged in.
+  Future<void> checkAndUpdateCurrentCountry() async {
+    final session = _currentSession ?? supabaseService.currentSession;
+    if (session == null) return;
+
+    final country = await _locationService.detectCurrentCountry();
+    if (country == null) return;
+
+    final current = state.profile.visitedCountries;
+    if (current.contains(country)) return;
+
+    final updated = List<String>.from(current)..add(country);
+    updateProfile((p) => p.copyWith(visitedCountries: updated));
   }
 
   Future<void> signOut() async {
