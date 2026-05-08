@@ -112,7 +112,7 @@ class _AppGateState extends ConsumerState<_AppGate> {
             previous != AppAuthState.authenticated) {
           ref
               .read(profileStateProvider.notifier)
-              .checkAndUpdateCurrentCountry();
+              .checkAndUpdateLocationStats();
         }
       }, fireImmediately: true);
     });

@@ -691,7 +691,10 @@ class _ProfileHeaderCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              const _StatBox(number: '24', label: 'Trips'),
+              _StatBox(
+                number: profile.visitedCities.length.toString(),
+                label: 'Cities',
+              ),
               _VerticalDivider(),
               _StatBox(
                 number: profile.visitedCountries.length.toString(),

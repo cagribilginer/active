@@ -2,10 +2,16 @@ import 'package:flutter/foundation.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 
+class LocationStats {
+  const LocationStats({required this.country, required this.city});
+  final String? country;
+  final String? city;
+}
+
 class LocationService {
-  Future<String?> detectCurrentCountry() async {
+  Future<LocationStats?> detectCurrentLocationStats() async {
     try {
-      debugPrint('📍 1. Starting country update check...');
+      debugPrint('📍 1. Starting location stats check...');
 
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
@@ -47,10 +53,21 @@ class LocationService {
         return null;
       }
 
-      final country = placemarks.first.country;
-      debugPrint('📍 3. Country detected: $country');
+      final placemark = placemarks.first;
+      final country = placemark.country?.isNotEmpty == true
+          ? placemark.country
+          : null;
 
-      return (country != null && country.isNotEmpty) ? country : null;
+      // administrativeArea = province/state; fall back to locality (city/district)
+      final city = (placemark.administrativeArea?.isNotEmpty == true
+              ? placemark.administrativeArea
+              : placemark.locality?.isNotEmpty == true
+                  ? placemark.locality
+                  : null);
+
+      debugPrint('📍 3. Country detected: $country | Province/State detected: $city');
+
+      return LocationStats(country: country, city: city);
     } catch (e) {
       debugPrint('📍 LocationService error: $e');
       return null;

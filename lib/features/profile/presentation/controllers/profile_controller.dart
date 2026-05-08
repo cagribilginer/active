@@ -255,48 +255,71 @@ class ProfileController extends StateNotifier<ProfileState> {
     }
   }
 
-  /// Detects the current country via GPS + reverse geocoding and appends it
-  /// to the `visited_countries` column in Supabase if not already present.
-  /// Local state is only updated after a confirmed successful DB write.
-  Future<void> checkAndUpdateCurrentCountry() async {
+  /// Detects the current country and city via GPS + reverse geocoding, then
+  /// appends any new values to `visited_countries` / `visited_cities` in
+  /// Supabase in a single update call.  Local state is only updated after a
+  /// confirmed successful DB write.
+  Future<void> checkAndUpdateLocationStats() async {
     final session = _currentSession ?? supabaseService.currentSession;
     if (session == null) {
-      debugPrint('📍 0. checkAndUpdateCurrentCountry: no session — aborting.');
+      debugPrint('📍 0. checkAndUpdateLocationStats: no session — aborting.');
       return;
     }
 
-    // Steps 1–3 are logged inside LocationService.detectCurrentCountry().
-    final country = await _locationService.detectCurrentCountry();
-    if (country == null) {
-      debugPrint('📍 3a. detectCurrentCountry returned null — aborting.');
+    // Steps 1–3 are logged inside LocationService.detectCurrentLocationStats().
+    final stats = await _locationService.detectCurrentLocationStats();
+    if (stats == null) {
+      debugPrint('📍 3a. detectCurrentLocationStats returned null — aborting.');
       return;
     }
+
+    final detectedCountry = stats.country;
+    final detectedCity = stats.city;
 
     try {
-      debugPrint('📍 3b. Fetching fresh visited_countries from Supabase...');
-      final dbList = await supabaseService.fetchVisitedCountries(session.user.id);
-      debugPrint('📍 3c. DB list: $dbList');
+      debugPrint('📍 3b. Fetching fresh visited_countries + visited_cities from Supabase...');
+      final db = await supabaseService.fetchVisitedStats(session.user.id);
+      debugPrint('📍 3c. DB countries: ${db.countries} | DB cities: ${db.cities}');
 
-      if (dbList.contains(country)) {
-        debugPrint('📍 3d. "$country" already in DB list — no update needed.');
-        // Keep local state in sync with DB regardless.
+      final countryMissing = detectedCountry != null &&
+          !db.countries.contains(detectedCountry);
+      final cityMissing = detectedCity != null &&
+          !db.cities.contains(detectedCity);
+
+      // Always sync local state with the fresh DB values.
+      var updatedCountries = db.countries;
+      var updatedCities = db.cities;
+
+      if (!countryMissing && !cityMissing) {
+        debugPrint('📍 3d. Both "$detectedCountry" and "$detectedCity" already in DB — no update needed.');
         state = state.copyWith(
-          profile: state.profile.copyWith(visitedCountries: dbList),
+          profile: state.profile.copyWith(
+            visitedCountries: updatedCountries,
+            visitedCities: updatedCities,
+          ),
         );
         return;
       }
 
-      final updated = List<String>.from(dbList)..add(country);
+      if (countryMissing) updatedCountries = [...db.countries, detectedCountry];
+      if (cityMissing) updatedCities = [...db.cities, detectedCity];
 
-      debugPrint('📍 4. Sending update to Supabase... userId=${session.user.id}, countries=$updated');
-      await supabaseService.updateVisitedCountries(
+      debugPrint(
+        '📍 4. Sending update to Supabase... '
+        'countries=$updatedCountries | cities=$updatedCities',
+      );
+      await supabaseService.updateLocationStats(
         userId: session.user.id,
-        countries: updated,
+        countries: updatedCountries,
+        cities: updatedCities,
       );
       state = state.copyWith(
-        profile: state.profile.copyWith(visitedCountries: updated),
+        profile: state.profile.copyWith(
+          visitedCountries: updatedCountries,
+          visitedCities: updatedCities,
+        ),
       );
-      debugPrint('✅ 5. Supabase update successful! visited_countries=$updated');
+      debugPrint('✅ 5. Supabase update successful! countries=$updatedCountries | cities=$updatedCities');
     } catch (e) {
       debugPrint('Supabase Update Error: $e');
     }

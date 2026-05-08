@@ -378,6 +378,7 @@ class UserProfile {
     required this.behavior,
     required this.profileImageUrl,
     required this.visitedCountries,
+    required this.visitedCities,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -392,6 +393,7 @@ class UserProfile {
       behavior: Behavior.empty(),
       profileImageUrl: null,
       visitedCountries: const [],
+      visitedCities: const [],
       createdAt: now,
       updatedAt: now,
     );
@@ -404,6 +406,7 @@ class UserProfile {
   final Behavior behavior;
   final String? profileImageUrl;
   final List<String> visitedCountries;
+  final List<String> visitedCities;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -430,6 +433,7 @@ class UserProfile {
     String? profileImageUrl,
     bool clearProfileImageUrl = false,
     List<String>? visitedCountries,
+    List<String>? visitedCities,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -442,6 +446,7 @@ class UserProfile {
       profileImageUrl:
           clearProfileImageUrl ? null : (profileImageUrl ?? this.profileImageUrl),
       visitedCountries: visitedCountries ?? this.visitedCountries,
+      visitedCities: visitedCities ?? this.visitedCities,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -455,6 +460,7 @@ class UserProfile {
         'behavior': behavior.toJson(),
         'profile_image_url': profileImageUrl,
         'visited_countries': visitedCountries,
+        'visited_cities': visitedCities,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -463,6 +469,11 @@ class UserProfile {
     final rawCountries = json['visited_countries'];
     final visitedCountries = rawCountries is List
         ? rawCountries.whereType<String>().toList()
+        : <String>[];
+
+    final rawCities = json['visited_cities'];
+    final visitedCities = rawCities is List
+        ? rawCities.whereType<String>().toList()
         : <String>[];
 
     return UserProfile(
@@ -483,6 +494,7 @@ class UserProfile {
       ),
       profileImageUrl: json['profile_image_url']?.toString(),
       visitedCountries: visitedCountries,
+      visitedCities: visitedCities,
       createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '')?.toUtc() ??
           DateTime.now().toUtc(),
       updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '')?.toUtc() ??

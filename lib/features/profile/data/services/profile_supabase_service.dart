@@ -126,36 +126,43 @@ class ProfileSupabaseService {
     });
   }
 
-  /// Fetches the `visited_countries` list directly from Supabase for [userId].
-  /// Returns an empty list if the row / column is null.
-  Future<List<String>> fetchVisitedCountries(String userId) async {
+  /// Fetches both `visited_countries` and `visited_cities` from Supabase in a
+  /// single round-trip. Returns empty lists if the row / columns are null.
+  Future<({List<String> countries, List<String> cities})> fetchVisitedStats(
+    String userId,
+  ) async {
     final client = _client;
     if (client == null) throw StateError('Supabase is not configured.');
 
     final response = await client
         .from('profiles')
-        .select('visited_countries')
+        .select('visited_countries, visited_cities')
         .eq('id', userId)
         .maybeSingle();
 
-    final raw = response?['visited_countries'];
-    if (raw is List) return raw.whereType<String>().toList();
-    return [];
+    List<String> parseList(Object? raw) =>
+        raw is List ? raw.whereType<String>().toList() : [];
+
+    return (
+      countries: parseList(response?['visited_countries']),
+      cities: parseList(response?['visited_cities']),
+    );
   }
 
-  /// Directly updates the top-level `visited_countries` column for [userId].
+  /// Updates both `visited_countries` and `visited_cities` in a single call.
   /// Throws on any Supabase / RLS error so the caller can handle it.
-  Future<void> updateVisitedCountries({
+  Future<void> updateLocationStats({
     required String userId,
     required List<String> countries,
+    required List<String> cities,
   }) async {
     final client = _client;
     if (client == null) throw StateError('Supabase is not configured.');
 
-    await client
-        .from('profiles')
-        .update({'visited_countries': countries})
-        .eq('id', userId);
+    await client.from('profiles').update({
+      'visited_countries': countries,
+      'visited_cities': cities,
+    }).eq('id', userId);
   }
 
   Future<String> uploadProfileImage({
