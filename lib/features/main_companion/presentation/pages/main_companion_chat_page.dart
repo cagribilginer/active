@@ -70,6 +70,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
   }
 
   Future<void> _handleSend(String text) async {
+    if (ref.read(aiResponseInProgressProvider)) return;
     if (text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     // Capture mention + placeId before clearing the controller.
@@ -166,6 +167,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
             child: CompanionInputBar(
               controller: _inputController,
               onSend: _handleSend,
+              onStop: () => MainCompanionMessageController.stopCurrentResponse(ref),
               chatMode: true,
             ),
           ),

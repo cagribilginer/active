@@ -34,6 +34,36 @@ import 'package:active/features/voice/presentation/controllers/tts_provider.dart
 class MainCompanionMessageController {
   const MainCompanionMessageController._();
 
+  static int _requestCounter = 0;
+  static final Set<int> _stoppedRequests = <int>{};
+
+  /// Stops the current AI generation on the UI side:
+  /// - marks the streaming placeholder as completed
+  /// - unlocks input so user can send a new message
+  ///
+  /// Note: backend request may still complete in background; the completion
+  /// will be ignored if it belongs to a stopped request.
+  static void stopCurrentResponse(WidgetRef ref) {
+    if (!ref.read(aiResponseInProgressProvider)) return;
+
+    final messages = ref.read(chatMessagesProvider);
+    final idx = messages.lastIndexWhere(
+      (m) => m.role == ChatRole.assistant && m.isStreaming,
+    );
+    if (idx >= 0) {
+      final updated = List<ChatMessage>.from(messages);
+      final current = updated[idx];
+      final text = current.text.trim().isEmpty
+          ? 'Response stopped.'
+          : '${current.text}\n\n[stopped]';
+      updated[idx] = current.copyWith(text: text, isStreaming: false);
+      ref.read(chatMessagesProvider.notifier).state = updated;
+    }
+
+    _stoppedRequests.add(_requestCounter);
+    ref.read(aiResponseInProgressProvider.notifier).state = false;
+  }
+
   static Future<void> sendMessage({
     required WidgetRef ref,
     required String text,
@@ -41,8 +71,15 @@ class MainCompanionMessageController {
     String? mention,
     String? placeId,
   }) async {
+    if (ref.read(aiResponseInProgressProvider)) {
+      debugPrint('[Controller] ⏸️ blocked: AI response is still in progress.');
+      return;
+    }
+
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final requestId = ++_requestCounter;
+    ref.read(aiResponseInProgressProvider.notifier).state = true;
 
     debugPrint(
       '[Controller] 🎯 sendMessage called: placeId=$placeId, modality=$modality',
@@ -125,6 +162,10 @@ class MainCompanionMessageController {
         placeId: placeId,
       );
 
+      if (_stoppedRequests.contains(requestId)) {
+        debugPrint('[Controller] ⏹️ Ignoring stopped request $requestId.');
+        return;
+      }
       replacePlaceholder(
         response.messageText,
         isStreaming: false,
@@ -164,6 +205,11 @@ class MainCompanionMessageController {
       }
 
       replacePlaceholder(userMessage, isStreaming: false);
+    } finally {
+      _stoppedRequests.remove(requestId);
+      if (requestId == _requestCounter) {
+        ref.read(aiResponseInProgressProvider.notifier).state = false;
+      }
     }
   }
 }

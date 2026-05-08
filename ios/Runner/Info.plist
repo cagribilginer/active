@@ -22,27 +22,45 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.607939689748-83d1ajfi5m2f279njltmgen57kjk4147</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>GIDClientID</key>
+	<string>607939689748-83d1ajfi5m2f279njltmgen57kjk4147.apps.googleusercontent.com</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>This app needs camera access to provide AR experience and visualize points of interest in real-time.</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>This app uses your location to provide navigation and nearby points of interest even in the background.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>Active reads your daily step count to display your activity progress in the status bar.</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>Active does not write any health data.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>This app needs camera access to provide AR experience and visualize points of interest in real-time.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Active reads your daily step count to display your activity progress in the status bar.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Active does not write any health data.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>This app uses your location to provide navigation and nearby points of interest even in the background.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>This app needs your location to show nearby points of interest and navigation directions.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>This app uses the microphone for real-time voice interaction with the A.C.T.I.V.E. travel assistant.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>MaterialIcons-Regular.otf</string>
+		<string>Fonts/MaterialIcons-Regular.otf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -64,11 +82,6 @@
 			</array>
 		</dict>
 	</dict>
-	<key>UIAppFonts</key>
-	<array>
-		<string>MaterialIcons-Regular.otf</string>
-		<string>Fonts/MaterialIcons-Regular.otf</string>
-	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -90,23 +103,5 @@
 	</array>
 	<key>io.flutter.embedded_views_preview</key>
 	<true/>
-	<key>GIDClientID</key>
-	<string>607939689748-83d1ajfi5m2f279njltmgen57kjk4147.apps.googleusercontent.com</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<!-- Google Sign-In reverse client ID URL scheme.
-		     Replace the string below with the REVERSED_CLIENT_ID value from
-		     your GoogleService-Info.plist once you enable Google Sign-In in
-		     Firebase Console → Authentication → Sign-in method → Google.
-		     The value looks like: com.googleusercontent.apps.607939689748-xxxxxx -->
-		<dict>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>com.googleusercontent.apps.607939689748-83d1ajfi5m2f279njltmgen57kjk4147</string>
-			</array>
-		</dict>
-	</array>
 </dict>
 </plist>

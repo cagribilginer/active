@@ -22,3 +22,10 @@ final ttsMutedProvider = StateProvider<bool>((ref) => false);
 /// Set to `true` by [_dispatchToAIAgent] on a successful backend response.
 /// Cleared to `false` by [_openChatPage] the moment the user navigates to chat.
 final hasUnreadResponseProvider = StateProvider<bool>((ref) => false);
+
+/// True while an AI reply request is in-flight for the current chat turn.
+///
+/// Used to:
+/// - Disable sending additional user messages.
+/// - Switch the input action from "Send" to "Stop".
+final aiResponseInProgressProvider = StateProvider<bool>((ref) => false);
