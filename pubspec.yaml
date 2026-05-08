@@ -22,6 +22,7 @@ dependencies:
   # Location & Maps
   google_maps_flutter: ^2.10.0
   geolocator: ^9.0.2
+  geocoding: ^3.0.0
   sensors_plus: ^4.0.2
   flutter_map: ^7.0.2
   flutter_map_cache: ^2.1.0
@@ -54,6 +55,12 @@ dependencies:
 
   # Backend & local cache for profile sync
   supabase_flutter: ^2.8.0
+
+  # Firebase & Google Social Auth
+  firebase_core: ^3.0.0
+  firebase_auth: ^5.0.0
+  google_sign_in: ^6.2.0
+  sign_in_with_apple: ^6.1.4
   shared_preferences: ^2.2.3
   image_picker: ^1.1.2
 

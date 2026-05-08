@@ -2,6 +2,7 @@ import 'package:active/features/companion/data/models/context_packet/location_mo
 import 'package:active/features/companion/data/models/context_packet/weather_model.dart';
 import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
+import 'package:active/features/profile/domain/models/user_profile.dart';
 
 /// Contract for sending a fully-assembled [ContextPacketModel] to the
 /// FastAPI AI-agent backend.
@@ -37,6 +38,7 @@ abstract class AIAgentRepository {
     required String modality,
     required LocationModel location,
     required DeviceStatusData status,
+    required UserProfile profile,
     WeatherModel? weather,
     String? placeId,
   });

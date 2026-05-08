@@ -87,6 +87,26 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     }
   }
 
+  Future<void> _signInWithGoogle(ProfileController ctrl) async {
+    try {
+      await ctrl.signInWithGoogle();
+      // On success the Supabase session fires, AppGate routes automatically.
+    } catch (e) {
+      debugPrint('Google Auth Error: $e');
+      // Error message is surfaced via the profileStateProvider listener.
+    }
+  }
+
+  Future<void> _signInWithApple(ProfileController ctrl) async {
+    try {
+      await ctrl.signInWithApple();
+      // On success the Supabase session fires, AppGate routes automatically.
+    } catch (e) {
+      debugPrint('Apple Auth Error: $e');
+      // Error message is surfaced via the profileStateProvider listener.
+    }
+  }
+
   void _continueAsGuest() => ref.read(isGuestProvider.notifier).state = true;
 
   void _showSnack(String msg) {
@@ -167,6 +187,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   controller: _emailCtrl,
                   label: 'EMAIL ADDRESS',
                   hint: 'you@example.com',
+                  obscureText: false,
                   keyboardType: TextInputType.emailAddress,
                   prefixIcon: Icons.mail_outline_rounded,
                   textInputAction: TextInputAction.next,
@@ -284,7 +305,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                       child: _SocialButton(
                         label: 'Google',
                         icon: Icons.g_mobiledata_rounded,
-                        onTap: () {},
+                        isLoading: profileState.isAuthenticating,
+                        onTap: profileState.isAuthenticating
+                            ? () {}
+                            : () => _signInWithGoogle(ctrl),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -292,7 +316,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                       child: _SocialButton(
                         label: 'Apple',
                         icon: Icons.apple_rounded,
-                        onTap: () {},
+                        isLoading: profileState.isAuthenticating,
+                        onTap: profileState.isAuthenticating
+                            ? () {}
+                            : () => _signInWithApple(ctrl),
                       ),
                     ),
                   ],
@@ -687,12 +714,20 @@ class _AuthField extends StatefulWidget {
 }
 
 class _AuthFieldState extends State<_AuthField> {
-  bool _obscure = true;
+  late bool _obscure;
 
   @override
   void initState() {
     super.initState();
     _obscure = widget.obscureText;
+  }
+
+  @override
+  void didUpdateWidget(_AuthField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.obscureText != widget.obscureText) {
+      _obscure = widget.obscureText;
+    }
   }
 
   @override
@@ -972,40 +1007,55 @@ class _OrDivider extends StatelessWidget {
   }
 }
 
-/// Social sign-in button (placeholder — wire up OAuth when ready).
+/// Social sign-in button.
 class _SocialButton extends StatelessWidget {
   const _SocialButton({
     required this.label,
     required this.icon,
     required this.onTap,
+    this.isLoading = false,
   });
 
   final String label;
   final IconData icon;
   final VoidCallback onTap;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
         height: 50,
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: isLoading ? const Color(0xFFF5F5F5) : Colors.white,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFE0E0E0)),
+          border: Border.all(
+            color: isLoading ? const Color(0xFFCCCCCC) : const Color(0xFFE0E0E0),
+          ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 22, color: NeoColors.black),
+            if (isLoading)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation<Color>(NeoColors.black),
+                ),
+              )
+            else
+              Icon(icon, size: 22, color: NeoColors.black),
             const SizedBox(width: 8),
             Text(
               label,
               style: GoogleFonts.inter(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
-                color: NeoColors.black,
+                color: isLoading ? NeoColors.textHint : NeoColors.black,
               ),
             ),
           ],

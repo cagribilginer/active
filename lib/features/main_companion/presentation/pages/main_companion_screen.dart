@@ -226,7 +226,40 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     setState(() => _isArViewReady = true);
   }
 
+  void _showGuestWarning() {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Please log in to use this feature.',
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: NeoColors.white,
+            letterSpacing: 0.1,
+          ),
+          textAlign: TextAlign.center,
+        ),
+        backgroundColor: NeoColors.black,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: NeoColors.limeYellow, width: 1.5),
+        ),
+        margin: const EdgeInsets.fromLTRB(24, 0, 24, 96),
+        duration: const Duration(seconds: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        elevation: 0,
+      ),
+    );
+  }
+
   Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
+    if (ref.read(isGuestProvider)) {
+      _showGuestWarning();
+      return;
+    }
     // Clear the unread-response badge the instant the user navigates to chat.
     ref.read(hasUnreadResponseProvider.notifier).state = false;
     _isChatPageOpen = true;
@@ -237,6 +270,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       ),
     );
     _isChatPageOpen = false;
+  }
+
+  void _onSpeak() {
+    if (ref.read(isGuestProvider)) {
+      _showGuestWarning();
+      return;
+    }
+    ref.read(voiceControllerNotifierProvider.notifier).startTapToTalk();
   }
 
   void _onAskAIFromPoiCard() {
@@ -456,9 +497,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   onArToggle: _toggleCameraFeed,
                   onPlaces: _openNearbyPlaces,
                   onChat: _openChatPage,
-                  onSpeak: () => ref
-                      .read(voiceControllerNotifierProvider.notifier)
-                      .startTapToTalk(),
+                  onSpeak: _onSpeak,
                 ),
               ),
             ),

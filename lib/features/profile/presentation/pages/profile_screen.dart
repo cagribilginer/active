@@ -10,7 +10,6 @@ import 'package:active/features/auth/presentation/widgets/neo_button.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 import 'package:active/features/profile/presentation/controllers/profile_controller.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
-import 'package:active/features/profile/presentation/widgets/neo_interaction_card.dart';
 import 'package:active/features/profile/presentation/widgets/neo_interest_chip.dart';
 import 'package:active/features/profile/presentation/widgets/neo_pace_selector.dart';
 import 'package:active/features/profile/presentation/widgets/neo_preference_card.dart';
@@ -49,16 +48,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   late final TextEditingController _likesCtrl;
   late final TextEditingController _dislikesCtrl;
 
-  // Local-only toggles (no model field yet)
-  bool _offlineMode = false;
-  bool _smartNotifications = true;
-
   @override
   void initState() {
     super.initState();
     final profile = ref.read(profileStateProvider).profile;
     _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
+
   }
 
   @override
@@ -150,8 +146,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         _buildTravelPersona(profile),
                         const SizedBox(height: 20),
                         _buildPreferences(profile),
-                        const SizedBox(height: 20),
-                        _buildInteractionStyle(profile),
                         const SizedBox(height: 20),
                         _buildBehavioralSettings(profile),
                         const SizedBox(height: 28),
@@ -504,98 +498,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  // ── Preferred Interaction Style section ────────────────────────────────────
-
-  Widget _buildInteractionStyle(UserProfile profile) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: NeoColors.black, width: 2),
-        boxShadow: [NeoShadows.hard],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const NeoSectionLabel(
-            label: 'Preferred Interaction Style',
-            icon: Icons.mic_none_rounded,
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: NeoInteractionCard(
-                  iconData: Icons.mic_rounded,
-                  title: 'Voice-First',
-                  subtitle: 'Speak naturally, get instant answers',
-                  active:
-                      profile.interaction.style == InteractionStyle.voiceFirst,
-                  onTap: () => _update(
-                    (p) => p.copyWith(
-                      interaction: p.interaction.copyWith(
-                        style: InteractionStyle.voiceFirst,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: NeoInteractionCard(
-                  iconData: Icons.chat_bubble_outline_rounded,
-                  title: 'Chat Mode',
-                  subtitle: 'Classic text-based conversations',
-                  active: profile.interaction.style == InteractionStyle.visual,
-                  onTap: () => _update(
-                    (p) => p.copyWith(
-                      interaction: p.interaction.copyWith(
-                        style: InteractionStyle.visual,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: NeoInteractionCard(
-                  iconData: Icons.open_in_full_rounded,
-                  title: 'Minimal',
-                  subtitle: 'Quick cards & smart suggestions only',
-                  active: profile.interaction.style == InteractionStyle.minimal,
-                  onTap: () => _update(
-                    (p) => p.copyWith(
-                      interaction: p.interaction.copyWith(
-                        style: InteractionStyle.minimal,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'A.C.T.I.V.E. will adapt its communication style based on your selection above.',
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              color: NeoColors.textSecondary,
-              height: 1.45,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   // ── Behavioral Settings section ────────────────────────────────────────────
 
   Widget _buildBehavioralSettings(UserProfile profile) {
-    final isAdventurous =
-        profile.behavior.explorationTolerance ==
-        ExplorationTolerance.adventurous;
-
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -628,40 +533,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _NeoTextArea(
             controller: _dislikesCtrl,
             hint: 'e.g. Crowded tourist traps, overpriced menus',
-          ),
-          const SizedBox(height: 16),
-
-          const Divider(color: Color(0xFFEEEEEE), thickness: 1),
-          const SizedBox(height: 12),
-
-          // Toggles
-          _NeoToggleRow(
-            title: 'High Exploration Tolerance',
-            subtitle: 'Allow A.C.T.I.V.E. to suggest off-the-beaten-path spots',
-            value: isAdventurous,
-            onChanged: (v) => _update(
-              (p) => p.copyWith(
-                behavior: p.behavior.copyWith(
-                  explorationTolerance: v
-                      ? ExplorationTolerance.adventurous
-                      : ExplorationTolerance.mixed,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          _NeoToggleRow(
-            title: 'Offline Mode Priority',
-            subtitle: 'Prefer content available without internet',
-            value: _offlineMode,
-            onChanged: (v) => setState(() => _offlineMode = v),
-          ),
-          const SizedBox(height: 12),
-          _NeoToggleRow(
-            title: 'Smart Notifications',
-            subtitle: 'Receive real-time travel alerts & tips',
-            value: _smartNotifications,
-            onChanged: (v) => setState(() => _smartNotifications = v),
           ),
         ],
       ),
@@ -816,14 +687,19 @@ class _ProfileHeaderCard extends StatelessWidget {
 
           const SizedBox(height: 16),
 
-          // Stats row (mock data — fields not in model yet)
+          // Stats row
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              const _StatBox(number: '24', label: 'Trips'),
+              _StatBox(
+                number: profile.visitedCities.length.toString(),
+                label: 'Cities',
+              ),
               _VerticalDivider(),
-              const _StatBox(number: '11', label: 'Countries'),
-              _VerticalDivider(),
-              const _StatBox(number: '318', label: 'AI Chats'),
+              _StatBox(
+                number: profile.visitedCountries.length.toString(),
+                label: 'Countries',
+              ),
             ],
           ),
         ],
@@ -942,103 +818,3 @@ class _NeoTextArea extends StatelessWidget {
   }
 }
 
-/// Toggle row with title + subtitle + custom neo toggle.
-class _NeoToggleRow extends StatelessWidget {
-  const _NeoToggleRow({
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: NeoColors.black,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: NeoColors.textSecondary,
-                  height: 1.35,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        _NeoToggle(value: value, onChanged: onChanged),
-      ],
-    );
-  }
-}
-
-/// Custom neo-brutalist toggle switch.
-/// Active: lime-yellow track + black square thumb on the right.
-/// Inactive: grey track + dark square thumb on the left.
-class _NeoToggle extends StatelessWidget {
-  const _NeoToggle({required this.value, required this.onChanged});
-
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    const width = 52.0;
-    const height = 30.0;
-    const thumb = 22.0;
-
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          color: value ? NeoColors.limeYellow : const Color(0xFFDDDDDD),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: NeoColors.black, width: 1.5),
-        ),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            AnimatedAlign(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeInOut,
-              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Container(
-                  width: thumb,
-                  height: thumb,
-                  decoration: BoxDecoration(
-                    color: NeoColors.black,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

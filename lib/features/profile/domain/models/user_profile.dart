@@ -317,48 +317,28 @@ class Behavior {
   const Behavior({
     required this.likes,
     required this.dislikes,
-    required this.explorationTolerance,
   });
 
   factory Behavior.empty() {
-    return const Behavior(
-      likes: '',
-      dislikes: '',
-      explorationTolerance: ExplorationTolerance.mixed,
-    );
+    return const Behavior(likes: '', dislikes: '');
   }
 
   final String likes;
   final String dislikes;
-  final ExplorationTolerance explorationTolerance;
 
-  Behavior copyWith({
-    String? likes,
-    String? dislikes,
-    ExplorationTolerance? explorationTolerance,
-  }) {
+  Behavior copyWith({String? likes, String? dislikes}) {
     return Behavior(
       likes: likes ?? this.likes,
       dislikes: dislikes ?? this.dislikes,
-      explorationTolerance: explorationTolerance ?? this.explorationTolerance,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        'likes': likes,
-        'dislikes': dislikes,
-        'explorationTolerance': explorationTolerance.name,
-      };
+  Map<String, dynamic> toJson() => {'likes': likes, 'dislikes': dislikes};
 
   factory Behavior.fromJson(Map<String, dynamic> json) {
     return Behavior(
       likes: json['likes']?.toString() ?? '',
       dislikes: json['dislikes']?.toString() ?? '',
-      explorationTolerance: _enumFromName(
-        ExplorationTolerance.values,
-        json['explorationTolerance']?.toString(),
-        ExplorationTolerance.mixed,
-      ),
     );
   }
 }
@@ -397,6 +377,8 @@ class UserProfile {
     required this.interaction,
     required this.behavior,
     required this.profileImageUrl,
+    required this.visitedCountries,
+    required this.visitedCities,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -410,6 +392,8 @@ class UserProfile {
       interaction: Interaction.empty(),
       behavior: Behavior.empty(),
       profileImageUrl: null,
+      visitedCountries: const [],
+      visitedCities: const [],
       createdAt: now,
       updatedAt: now,
     );
@@ -421,6 +405,8 @@ class UserProfile {
   final Interaction interaction;
   final Behavior behavior;
   final String? profileImageUrl;
+  final List<String> visitedCountries;
+  final List<String> visitedCities;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -446,6 +432,8 @@ class UserProfile {
     Behavior? behavior,
     String? profileImageUrl,
     bool clearProfileImageUrl = false,
+    List<String>? visitedCountries,
+    List<String>? visitedCities,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -457,6 +445,8 @@ class UserProfile {
       behavior: behavior ?? this.behavior,
       profileImageUrl:
           clearProfileImageUrl ? null : (profileImageUrl ?? this.profileImageUrl),
+      visitedCountries: visitedCountries ?? this.visitedCountries,
+      visitedCities: visitedCities ?? this.visitedCities,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -469,11 +459,23 @@ class UserProfile {
         'interaction': interaction.toJson(),
         'behavior': behavior.toJson(),
         'profile_image_url': profileImageUrl,
+        'visited_countries': visitedCountries,
+        'visited_cities': visitedCities,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final rawCountries = json['visited_countries'];
+    final visitedCountries = rawCountries is List
+        ? rawCountries.whereType<String>().toList()
+        : <String>[];
+
+    final rawCities = json['visited_cities'];
+    final visitedCities = rawCities is List
+        ? rawCities.whereType<String>().toList()
+        : <String>[];
+
     return UserProfile(
       basic: BasicProfile.fromJson(
         Map<String, dynamic>.from(json['basic'] ?? const {}),
@@ -491,6 +493,8 @@ class UserProfile {
         Map<String, dynamic>.from(json['behavior'] ?? const {}),
       ),
       profileImageUrl: json['profile_image_url']?.toString(),
+      visitedCountries: visitedCountries,
+      visitedCities: visitedCities,
       createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '')?.toUtc() ??
           DateTime.now().toUtc(),
       updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '')?.toUtc() ??

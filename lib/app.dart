@@ -93,11 +93,33 @@ class _ActiveAppState extends ConsumerState<ActiveApp> {
 /// - authenticated  → [MainCompanionScreen] (real user)
 /// - guest          → [MainCompanionScreen] (guest, profile tab will redirect)
 /// - unauthenticated → [AuthScreen]
-class _AppGate extends ConsumerWidget {
+class _AppGate extends ConsumerStatefulWidget {
   const _AppGate();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_AppGate> createState() => _AppGateState();
+}
+
+class _AppGateState extends ConsumerState<_AppGate> {
+  @override
+  void initState() {
+    super.initState();
+    // Listen for authentication transitions and fire the country check once
+    // per session, silently in the background, without blocking the UI.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.listenManual(appAuthStateProvider, (previous, next) {
+        if (next == AppAuthState.authenticated &&
+            previous != AppAuthState.authenticated) {
+          ref
+              .read(profileStateProvider.notifier)
+              .checkAndUpdateLocationStats();
+        }
+      }, fireImmediately: true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final authState = ref.watch(appAuthStateProvider);
     final child = switch (authState) {
       AppAuthState.loading => const KeyedSubtree(

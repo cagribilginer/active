@@ -54,6 +54,28 @@ class ProfileSupabaseService {
     return client.auth.signUp(email: email, password: password);
   }
 
+  Future<AuthResponse> signInWithGoogle({
+    required String idToken,
+    String? accessToken,
+  }) {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+    return client.auth.signInWithIdToken(
+      provider: OAuthProvider.google,
+      idToken: idToken,
+      accessToken: accessToken,
+    );
+  }
+
+  Future<AuthResponse> signInWithApple({required String idToken}) {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+    return client.auth.signInWithIdToken(
+      provider: OAuthProvider.apple,
+      idToken: idToken,
+    );
+  }
+
   Future<void> signOut() async {
     final client = _client;
     if (client == null) {
@@ -102,6 +124,45 @@ class ProfileSupabaseService {
       'id': userId,
       'profile_data': profile.toJson(),
     });
+  }
+
+  /// Fetches both `visited_countries` and `visited_cities` from Supabase in a
+  /// single round-trip. Returns empty lists if the row / columns are null.
+  Future<({List<String> countries, List<String> cities})> fetchVisitedStats(
+    String userId,
+  ) async {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+
+    final response = await client
+        .from('profiles')
+        .select('visited_countries, visited_cities')
+        .eq('id', userId)
+        .maybeSingle();
+
+    List<String> parseList(Object? raw) =>
+        raw is List ? raw.whereType<String>().toList() : [];
+
+    return (
+      countries: parseList(response?['visited_countries']),
+      cities: parseList(response?['visited_cities']),
+    );
+  }
+
+  /// Updates both `visited_countries` and `visited_cities` in a single call.
+  /// Throws on any Supabase / RLS error so the caller can handle it.
+  Future<void> updateLocationStats({
+    required String userId,
+    required List<String> countries,
+    required List<String> cities,
+  }) async {
+    final client = _client;
+    if (client == null) throw StateError('Supabase is not configured.');
+
+    await client.from('profiles').update({
+      'visited_countries': countries,
+      'visited_cities': cities,
+    }).eq('id', userId);
   }
 
   Future<String> uploadProfileImage({
