@@ -6,7 +6,7 @@
 
 A.C.T.I.V.E. (Adaptive Context-aware Travel Intelligent Virtual Explorer) is an AR-powered travel companion app for solo urban travelers. The backend receives a JSON Context Packet from a Flutter mobile client, routes it through a LangGraph Supervisor to specialized Claude agents (via AWS Bedrock), and returns a structured JSON response containing reply text, TTS metadata, and AR overlay instructions.
 
-The pipeline uses a **LangGraph Supervisor pattern** with three specialized Claude agents (CompanionAgent on Sonnet, InfoAgent + MonitorAgent on Haiku) and a Qdrant-backed semantic memory system using Amazon Titan embeddings. This repository contains **only the backend pipeline** — the mobile client is a separate codebase maintained by a separate team.
+The pipeline uses a **LangGraph Supervisor pattern** with four conversational Claude agents (CompanionAgent on Sonnet, InfoAgent + MonitorAgent + SafetyNode on Haiku), a rule-based supervisor classifier, a SafetyAgent service for route/location safety (integrated into the graph via SafetyNode), and a Qdrant-backed semantic memory system using Amazon Titan embeddings. This repository contains **only the backend pipeline** — the mobile client is a separate codebase maintained by a separate team.
 
 ## Tech Stack
 
@@ -26,14 +26,18 @@ The pipeline uses a **LangGraph Supervisor pattern** with three specialized Clau
 ## Architecture: LangGraph Supervisor Pattern
 
 ```
-Context Packet → LangGraph Supervisor (Claude Haiku — routing, JSON output)
+Context Packet → LangGraph Supervisor (rule-based classifier — no LLM call)
                      ├── CompanionAgent  (Claude Sonnet + all tools + Qdrant memory injection)
                      ├── InfoAgent       (Claude Haiku + PlacesTool + SearchNearbyPlacesTool)
-                     └── MonitorAgent    (Claude Haiku + ContextRulesTool + UserProfileTool)
+                     ├── MonitorAgent    (Claude Haiku + ContextRulesTool + UserProfileTool)
+                     └── SafetyNode      (Claude Haiku + ContextRulesTool + UserProfileTool + SafetyAgent)
                  → Structured Response + AR Overlays
+
+Safety (service layer, also integrated into LangGraph via SafetyNode):
+  app/services/safety/safety_agent.py  — route safety scoring + location safety alerts
 ```
 
-Model tier is selected per-call via `model_tier: Literal["fast", "quality"]` on `BedrockClient`. `"fast"` → Haiku, `"quality"` → Sonnet. Supervisor/Info/Monitor use the default `"fast"`; Companion passes `"quality"`.
+Model tier is selected per-call via `model_tier: Literal["fast", "quality"]` on `BedrockClient`. `"fast"` → Haiku, `"quality"` → Sonnet. Info/Monitor/Safety use `"fast"` with reduced `max_tokens` (512 for Info+Safety, 256 for Monitor); Companion passes `"quality"` with the default 1024. The supervisor makes no LLM call — routing is handled by `app/agent/mode_classifier.py` (pure Python, instant).
 
 **Conflict prevention:** Redis session lock `lock:session:{session_id}` in the FastAPI route. One active request per session at a time. Monitor (`auto` modality) packets that arrive during an active companion request receive `503 Retry-After: 1`. The mobile client retries.
 
@@ -55,10 +59,11 @@ active-backend/
 │   │   ├── mode_classifier.py  # Rule-based mode classifier (used in standalone contexts)
 │   │   ├── graph.py            # LangGraph StateGraph definition + compiled active_graph
 │   │   └── nodes/
-│   │       ├── supervisor.py   # Supervisor node — Gemini Flash routing
+│   │       ├── supervisor.py   # Supervisor node — rule-based routing via mode_classifier.py
 │   │       ├── companion.py    # CompanionAgent — all tools + memory injection
 │   │       ├── info.py         # InfoAgent — PlacesTool + SearchNearbyPlacesTool only
-│   │       └── monitor.py      # MonitorAgent — ContextRulesTool + UserProfileTool only
+│   │       ├── monitor.py      # MonitorAgent — ContextRulesTool + UserProfileTool only
+│   │       └── safety.py       # SafetyNode — ContextRulesTool + UserProfileTool + SafetyAgent
 │   ├── tools/
 │   │   ├── base.py             # Abstract tool interface
 │   │   ├── places.py           # Google Places API (get_place_details + search_nearby_places)
@@ -72,7 +77,9 @@ active-backend/
 │   │   ├── supabase_client.py  # Supabase connection and helpers
 │   │   ├── redis_client.py     # Redis connection, cache helpers, session lock
 │   │   ├── bedrock_client.py   # AWS Bedrock wrapper — Claude Haiku/Sonnet, tool loop, JSON
-│   │   └── memory_service.py   # Qdrant + Titan embed (MEMORY_ENABLED flag)
+│   │   ├── memory_service.py   # Qdrant + Titan embed (MEMORY_ENABLED flag)
+│   │   └── safety/
+│   │       └── safety_agent.py   # Route safety scoring + location safety alerts
 │   └── utils/
 │       ├── logging.py          # Tagged logger ([AGENT], [TOOLS], [API])
 │       └── errors.py           # Custom exception classes + handlers

@@ -5,7 +5,7 @@ Covers:
 - POST /v1/monitor/check-location
 - POST /v1/monitor/evaluate-routes
 - BedrockSafetyReasoner (mocked BedrockClient)
-- MonitorAgent service logic
+- SafetyAgent (formerly MonitorAgent) service logic
 """
 import json
 from collections.abc import AsyncGenerator
@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from app.api.v1.monitor_routes import router as monitor_router
 from app.models.safety import RouteEvaluation, SafetyAssessment
 from app.services.safety.bedrock_reasoner import BedrockSafetyReasoner
-from app.services.safety.monitor_agent import MonitorAgent
+from app.services.safety.safety_agent import SafetyAgent
 from app.utils.errors import register_exception_handlers
 
 
@@ -91,12 +91,12 @@ def medium_risk_reasoner() -> BedrockSafetyReasoner:
 
 @pytest.fixture
 def monitor_client_safe(safe_reasoner: BedrockSafetyReasoner) -> TestClient:
-    """TestClient with a MonitorAgent backed by a safe-scoring reasoner."""
-    monitor_agent = MonitorAgent(safety_reasoner=safe_reasoner)
+    """TestClient with a SafetyAgent backed by a safe-scoring reasoner."""
+    monitor_agent = SafetyAgent(safety_reasoner=safe_reasoner)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-        app.state.monitor_agent = monitor_agent
+        app.state.safety_agent = monitor_agent
         yield
 
     test_app = FastAPI(lifespan=lifespan)
@@ -109,12 +109,12 @@ def monitor_client_safe(safe_reasoner: BedrockSafetyReasoner) -> TestClient:
 
 @pytest.fixture
 def monitor_client_dangerous(dangerous_reasoner: BedrockSafetyReasoner) -> TestClient:
-    """TestClient with a MonitorAgent backed by a dangerous-scoring reasoner."""
-    monitor_agent = MonitorAgent(safety_reasoner=dangerous_reasoner)
+    """TestClient with a SafetyAgent backed by a dangerous-scoring reasoner."""
+    monitor_agent = SafetyAgent(safety_reasoner=dangerous_reasoner)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-        app.state.monitor_agent = monitor_agent
+        app.state.safety_agent = monitor_agent
         yield
 
     test_app = FastAPI(lifespan=lifespan)
@@ -272,12 +272,12 @@ async def test_reasoner_health_check_fails_gracefully() -> None:
     assert await reasoner.health_check() is False
 
 
-# ── MonitorAgent unit tests ──────────────────────────────────────────────────
+# ── SafetyAgent unit tests ──────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_monitor_agent_check_location_safe(safe_reasoner: BedrockSafetyReasoner) -> None:
-    agent = MonitorAgent(safety_reasoner=safe_reasoner)
+    agent = SafetyAgent(safety_reasoner=safe_reasoner)
     result = await agent.check_current_location_safety(
         location=(41.0082, 28.9784),
         context={"route_type": "urban"},
@@ -287,7 +287,7 @@ async def test_monitor_agent_check_location_safe(safe_reasoner: BedrockSafetyRea
 
 @pytest.mark.asyncio
 async def test_monitor_agent_check_location_high_severity(dangerous_reasoner: BedrockSafetyReasoner) -> None:
-    agent = MonitorAgent(safety_reasoner=dangerous_reasoner)
+    agent = SafetyAgent(safety_reasoner=dangerous_reasoner)
     result = await agent.check_current_location_safety(
         location=(41.0082, 28.9784),
         context={"route_type": "rural"},
@@ -300,7 +300,7 @@ async def test_monitor_agent_check_location_high_severity(dangerous_reasoner: Be
 
 @pytest.mark.asyncio
 async def test_monitor_agent_check_location_medium_severity(medium_risk_reasoner: BedrockSafetyReasoner) -> None:
-    agent = MonitorAgent(safety_reasoner=medium_risk_reasoner)
+    agent = SafetyAgent(safety_reasoner=medium_risk_reasoner)
     result = await agent.check_current_location_safety(
         location=(41.0082, 28.9784),
         context={"route_type": "suburban"},
@@ -312,7 +312,7 @@ async def test_monitor_agent_check_location_medium_severity(medium_risk_reasoner
 
 @pytest.mark.asyncio
 async def test_monitor_agent_evaluate_routes_returns_safest_primary(safe_reasoner: BedrockSafetyReasoner) -> None:
-    agent = MonitorAgent(safety_reasoner=safe_reasoner)
+    agent = SafetyAgent(safety_reasoner=safe_reasoner)
     routes = [
         {
             "id": "route_a",
@@ -355,7 +355,7 @@ async def test_monitor_agent_evaluate_routes_sorts_by_score() -> None:
             return json.dumps({"safety_score": 90, "confidence": 85, "reasoning": "Very safe route."})
 
     reasoner = BedrockSafetyReasoner(bedrock_client=AlternatingClient())  # type: ignore[arg-type]
-    agent = MonitorAgent(safety_reasoner=reasoner)
+    agent = SafetyAgent(safety_reasoner=reasoner)
 
     routes = [
         {

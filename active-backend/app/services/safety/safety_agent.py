@@ -9,13 +9,13 @@ if TYPE_CHECKING:
     from app.services.safety_interface import ISafetyReasoner
 
 
-class MonitorAgent:
+class SafetyAgent:
     def __init__(self, safety_reasoner: ISafetyReasoner) -> None:
         self._reasoner = safety_reasoner
 
     async def evaluate_route_safety(self, routes: list[dict]) -> dict:
         """Score multiple routes and return the safest as primary plus alternatives."""
-        log.AGENT.info(f"[MONITOR] evaluate_route_safety called with {len(routes)} route(s)")
+        log.AGENT.info(f"[SAFETY] evaluate_route_safety called with {len(routes)} route(s)")
 
         scored: list[tuple[dict, SafetyAssessment]] = []
         for route in routes:
@@ -31,7 +31,7 @@ class MonitorAgent:
             )
             assessment = await self._reasoner.evaluate(evaluation)
             log.AGENT.info(
-                f"[MONITOR] Route {route['id']!r} scored {assessment.safety_score} "
+                f"[SAFETY] Route {route['id']!r} scored {assessment.safety_score} "
                 f"(confidence={assessment.confidence})"
             )
             scored.append((route, assessment))
@@ -48,7 +48,7 @@ class MonitorAgent:
         ]
 
         log.AGENT.info(
-            f"[MONITOR] Primary route={primary_route['id']!r} "
+            f"[SAFETY] Primary route={primary_route['id']!r} "
             f"score={primary_assessment.safety_score}, "
             f"alternatives={len(alternatives)}"
         )
@@ -61,7 +61,7 @@ class MonitorAgent:
     async def check_current_location_safety(self, location: tuple, context: dict) -> dict:
         """Check whether the user's current location requires a safety alert."""
         lat, lng = location
-        log.AGENT.info(f"[MONITOR] check_current_location_safety for ({lat}, {lng})")
+        log.AGENT.info(f"[SAFETY] check_current_location_safety for ({lat}, {lng})")
 
         evaluation = RouteEvaluation(
             route_id="current_location",
@@ -80,7 +80,7 @@ class MonitorAgent:
         if score < 50:
             severity = "high" if score < 30 else "medium"
             log.AGENT.warning(
-                f"[MONITOR] Safety alert — score={score} severity={severity!r}"
+                f"[SAFETY] Safety alert — score={score} severity={severity!r}"
             )
             return {
                 "alert": True,

@@ -33,6 +33,10 @@ final profileProvider = Provider<UserProfile>((ref) {
   return ref.watch(profileStateProvider).profile;
 });
 
+final safetyRoutingProvider = Provider<bool>((ref) {
+  return ref.watch(profileProvider).preferences.safetyRouting;
+});
+
 // ── Guest / App-level auth state ─────────────────────────────────────────────
 
 /// True when the user deliberately chose "Continue as Guest".

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     SUPABASE_JWT_SECRET: str = ""
     REDIS_URL: str = "redis://localhost:6379/0"
     GOOGLE_PLACES_API_KEY: str = ""
+    GOOGLE_ROUTES_API_KEY: str = ""
     API_KEY: str = ""
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_API_KEY: str = ""

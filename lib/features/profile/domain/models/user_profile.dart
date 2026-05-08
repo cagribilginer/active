@@ -70,12 +70,6 @@ extension ProfileEnumLabel on Enum {
         return 'High';
       case BudgetLevel.flexible:
         return 'Flexible';
-      case SafetySensitivity.low:
-        return 'Low';
-      case SafetySensitivity.medium:
-        return 'Medium';
-      case SafetySensitivity.high:
-        return 'High';
       case ExplorationTolerance.safeOnly:
         return 'Safe only';
       case ExplorationTolerance.mixed:
@@ -251,7 +245,7 @@ class Preferences {
     required this.accessibilityNeeds,
     required this.dietPreferences,
     required this.budget,
-    required this.safetySensitivity,
+    required this.safetyRouting,
   });
 
   factory Preferences.empty() {
@@ -260,7 +254,7 @@ class Preferences {
       accessibilityNeeds: '',
       dietPreferences: '',
       budget: BudgetLevel.flexible,
-      safetySensitivity: SafetySensitivity.medium,
+      safetyRouting: true,
     );
   }
 
@@ -268,21 +262,21 @@ class Preferences {
   final String accessibilityNeeds;
   final String dietPreferences;
   final BudgetLevel budget;
-  final SafetySensitivity safetySensitivity;
+  final bool safetyRouting;
 
   Preferences copyWith({
     String? healthConditions,
     String? accessibilityNeeds,
     String? dietPreferences,
     BudgetLevel? budget,
-    SafetySensitivity? safetySensitivity,
+    bool? safetyRouting,
   }) {
     return Preferences(
       healthConditions: healthConditions ?? this.healthConditions,
       accessibilityNeeds: accessibilityNeeds ?? this.accessibilityNeeds,
       dietPreferences: dietPreferences ?? this.dietPreferences,
       budget: budget ?? this.budget,
-      safetySensitivity: safetySensitivity ?? this.safetySensitivity,
+      safetyRouting: safetyRouting ?? this.safetyRouting,
     );
   }
 
@@ -291,7 +285,7 @@ class Preferences {
         'accessibilityNeeds': accessibilityNeeds,
         'dietPreferences': dietPreferences,
         'budget': budget.name,
-        'safetySensitivity': safetySensitivity.name,
+        'safetyRouting': safetyRouting,
       };
 
   factory Preferences.fromJson(Map<String, dynamic> json) {
@@ -304,11 +298,9 @@ class Preferences {
         json['budget']?.toString(),
         BudgetLevel.flexible,
       ),
-      safetySensitivity: _enumFromName(
-        SafetySensitivity.values,
-        json['safetySensitivity']?.toString(),
-        SafetySensitivity.medium,
-      ),
+      safetyRouting: json.containsKey('safetyRouting')
+          ? json['safetyRouting'] == true
+          : (json['safetySensitivity']?.toString() ?? 'medium') != 'low',
     );
   }
 }

@@ -54,7 +54,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profile = ref.read(profileStateProvider).profile;
     _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
-
   }
 
   @override
@@ -477,20 +476,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        NeoPreferenceCard<SafetySensitivity>(
-          iconData: Icons.shield_outlined,
-          iconBgColor: const Color(0xFF74C0FC),
-          title: 'Safety Sensitivity',
-          value: profile.preferences.safetySensitivity,
-          items: SafetySensitivity.values,
-          labelFor: (v) => switch (v) {
-            SafetySensitivity.low => 'Low',
-            SafetySensitivity.medium => 'Moderate',
-            SafetySensitivity.high => 'High',
-          },
+        _SafeRoutingToggleCard(
+          value: profile.preferences.safetyRouting,
           onChanged: (v) => _update(
             (p) => p.copyWith(
-              preferences: p.preferences.copyWith(safetySensitivity: v),
+              preferences: p.preferences.copyWith(safetyRouting: v),
             ),
           ),
         ),
@@ -818,3 +808,169 @@ class _NeoTextArea extends StatelessWidget {
   }
 }
 
+/// Toggle row with title + subtitle + custom neo toggle.
+class _NeoToggleRow extends StatelessWidget {
+  const _NeoToggleRow({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: NeoColors.black,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  color: NeoColors.textSecondary,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 16),
+        _NeoToggle(value: value, onChanged: onChanged),
+      ],
+    );
+  }
+}
+
+/// Safety routing toggle card — matches NeoPreferenceCard visual style.
+class _SafeRoutingToggleCard extends StatelessWidget {
+  const _SafeRoutingToggleCard({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: [NeoShadows.hard],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFF74C0FC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: const Icon(
+              Icons.shield_outlined,
+              size: 18,
+              color: NeoColors.black,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Safe Route Navigation',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: NeoColors.black,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Routes scored for safety through AI when navigating',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: NeoColors.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          _NeoToggle(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+}
+
+/// Custom neo-brutalist toggle switch.
+/// Active: lime-yellow track + black square thumb on the right.
+/// Inactive: grey track + dark square thumb on the left.
+class _NeoToggle extends StatelessWidget {
+  const _NeoToggle({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    const width = 52.0;
+    const height = 30.0;
+    const thumb = 22.0;
+
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: value ? NeoColors.limeYellow : const Color(0xFFDDDDDD),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: NeoColors.black, width: 1.5),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AnimatedAlign(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeInOut,
+              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Container(
+                  width: thumb,
+                  height: thumb,
+                  decoration: BoxDecoration(
+                    color: NeoColors.black,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

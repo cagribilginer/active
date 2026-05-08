@@ -114,7 +114,7 @@ def test_api_key_rejected_when_key_is_configured(
     try:
         @asynccontextmanager
         async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-            from tests.conftest import FakeBedrockClient, FakeMemoryService, FakeRedis, FakeSupabase
+            from tests.conftest import FakeBedrockClient, FakeMemoryService, FakeRedis, FakeSafetyAgent, FakeSupabase
 
             fake_redis = FakeRedis()
             fake_supabase = FakeSupabase()
@@ -130,6 +130,7 @@ def test_api_key_rejected_when_key_is_configured(
             app.state.llm = fake_llm
             app.state.tools = tools
             app.state.memory_service = fake_memory
+            app.state.safety_agent = FakeSafetyAgent()
             app.state.limiter = limiter
             yield
 

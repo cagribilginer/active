@@ -7,6 +7,15 @@ _FACTUAL_STARTERS = [
     "how much", "where is", "where's", "is it open", "is this",
 ]
 
+_SAFETY_KEYWORDS = [
+    "safe", "safety", "dangerous", "danger", "crime",
+    "sketchy", "dodgy", "shady", "walk alone", "walking alone",
+    "is it safe", "risk", "risky", "night walk", "unsafe",
+    "mugged", "theft", "pickpocket",
+    "safest route", "safest way", "safe route", "safe way to walk",
+    "safe to walk to", "walk safely", "safe path",
+]
+
 _RECOMMENDATION_KEYWORDS = [
     "find", "suggest", "where should", "what's good",
     "looking for", "nearby", "around here", "recommend",
@@ -20,7 +29,7 @@ _PERSONAL_SIGNALS = [
 ]
 
 
-def classify_mode(packet: ContextPacket) -> Literal["informational", "companion", "monitor"]:
+def classify_mode(packet: ContextPacket) -> Literal["informational", "companion", "monitor", "safety"]:
     # Rule 1: AR tap → always informational
     if packet.input.modality == "ar_tap":
         return "informational"
@@ -32,7 +41,11 @@ def classify_mode(packet: ContextPacket) -> Literal["informational", "companion"
     text = packet.input.text.strip().lower()
     word_count = len(text.split())
 
-    # Rule 3: Recommendation/suggestion keywords → companion
+    # Rule 3: Safety-related keywords → safety
+    if any(kw in text for kw in _SAFETY_KEYWORDS):
+        return "safety"
+
+    # Rule 4: Recommendation/suggestion keywords → companion
     if any(kw in text for kw in _RECOMMENDATION_KEYWORDS):
         return "companion"
 

@@ -12,8 +12,10 @@ import 'package:active/features/companion/presentation/controllers/location_prov
 import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
+import 'package:active/features/navigation/presentation/controllers/safe_route_data_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
 /// Single entry point for sending a chat turn through the ACTIVE backend.
@@ -133,6 +135,14 @@ class MainCompanionMessageController {
 
       if (response.mapPins.isNotEmpty) {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
+      }
+
+      if (response.routeData != null) {
+        ref.read(safeRouteDataProvider.notifier).state = response.routeData;
+        final primary = response.routeData!.primaryRoute.toRouteResult();
+        if (primary.polylinePoints.isNotEmpty) {
+          ref.read(activeRouteProvider.notifier).set(primary);
+        }
       }
 
       if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {

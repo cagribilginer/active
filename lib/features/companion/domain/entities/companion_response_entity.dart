@@ -1,3 +1,5 @@
+import 'package:active/features/navigation/data/models/safe_navigate_response.dart';
+
 import 'map_pin_entity.dart';
 
 /// Represents AI companion response with metadata.
@@ -25,6 +27,9 @@ class CompanionResponseEntity {
   /// Places the agent referenced — destined for the map layer.
   final List<MapPinEntity> mapPins;
 
+  /// Safety-scored route data from the agent, when the response includes navigation.
+  final SafeNavigateResponse? routeData;
+
   CompanionResponseEntity({
     required this.id,
     required this.messageText,
@@ -37,5 +42,6 @@ class CompanionResponseEntity {
     this.mode,
     this.ttsText = '',
     this.mapPins = const [],
+    this.routeData,
   });
 }
