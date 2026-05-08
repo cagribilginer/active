@@ -91,7 +91,7 @@
 	<key>io.flutter.embedded_views_preview</key>
 	<true/>
 	<key>GIDClientID</key>
-	<string>607939689748-logn22o6simk1p0o0aqi6eu3rio5llra.apps.googleusercontent.com</string>
+	<string>607939689748-83d1ajfi5m2f279njltmgen57kjk4147.apps.googleusercontent.com</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<!-- Google Sign-In reverse client ID URL scheme.
@@ -104,7 +104,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.607939689748-logn22o6simk1p0o0aqi6eu3rio5llra</string>
+				<string>com.googleusercontent.apps.607939689748-83d1ajfi5m2f279njltmgen57kjk4147</string>
 			</array>
 		</dict>
 	</array>
