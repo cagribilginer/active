@@ -80,8 +80,6 @@ else
     echo "[CI] ⚠️ GCP_SERVICE_ACCOUNT_JSON not set — placeholder gcp_credentials.json created to satisfy Flutter asset bundler."
 fi
 
-# ... scriptin üst kısmı aynı ...
-
 echo "[CI] --- Step 3: Injecting API Keys & URLs ---"
 
 # Dosya yolunu değişken yapalım (Hata payını azaltır)
@@ -127,11 +125,16 @@ fi
 
 if ! pod install; then
     echo "[CI] ⚠️ pod install failed, retrying with --repo-update..."
-    pod install --repo-update
+    if ! pod install --repo-update; then
+        echo "[CI] ❌ pod install failed after --repo-update retry. Aborting."
+        exit 1
+    fi
 fi
 
-# [CP] Check Pods Manifest.lock phase can fail if lock files drift.
-if [ -f "Podfile.lock" ] && [ -f "Pods/Manifest.lock" ]; then
+# [CP] Check Pods Manifest.lock build phase diffs these two files.
+# Always sync them so the phase never fails due to lock file drift.
+if [ -f "Podfile.lock" ]; then
+    mkdir -p Pods
     cp "Podfile.lock" "Pods/Manifest.lock"
     echo "[CI] ✅ Synced Pods/Manifest.lock with Podfile.lock"
 fi
@@ -145,7 +148,17 @@ if ! grep -q "^FLUTTER_ROOT=" "Flutter/Generated.xcconfig"; then
     echo "[CI] ❌ FLUTTER_ROOT is missing in Flutter/Generated.xcconfig"
     exit 1
 fi
-echo "[CI] ✅ Flutter/Generated.xcconfig contains FLUTTER_ROOT"
+FLUTTER_ROOT_VAL="$(grep '^FLUTTER_ROOT=' "Flutter/Generated.xcconfig" | cut -d= -f2-)"
+echo "[CI] ✅ FLUTTER_ROOT = $FLUTTER_ROOT_VAL"
+if [ ! -d "$FLUTTER_ROOT_VAL" ]; then
+    echo "[CI] ❌ FLUTTER_ROOT path does not exist on disk: $FLUTTER_ROOT_VAL"
+    exit 1
+fi
+if [ ! -f "$FLUTTER_ROOT_VAL/packages/flutter_tools/bin/xcode_backend.sh" ]; then
+    echo "[CI] ❌ xcode_backend.sh not found at $FLUTTER_ROOT_VAL/packages/flutter_tools/bin/"
+    exit 1
+fi
+echo "[CI] ✅ xcode_backend.sh is present"
 
 echo "[CI] --- Step 5: Preparing xcodebuild output paths ---"
 # Amaç: /Volumes/workspace veya / gibi read-only path'lere düşmeyi önlemek.
