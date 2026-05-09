@@ -101,6 +101,27 @@ else
     exit 1 # Dosya yoksa build fail etsin ki hatayı görelim
 fi
 
+echo "[CI] --- Step 3.5: Enforcing no-signing for CI xcodebuild ---"
+set_xcconfig_kv() {
+    FILE_PATH="$1"
+    KEY="$2"
+    VALUE="$3"
+    if [ -f "$FILE_PATH" ]; then
+        if grep -q "^$KEY[[:space:]]*=" "$FILE_PATH"; then
+            sed -i '' "s|^$KEY[[:space:]]*=.*|$KEY = $VALUE|g" "$FILE_PATH"
+        else
+            echo "$KEY = $VALUE" >> "$FILE_PATH"
+        fi
+    fi
+}
+
+for CFG in ios/Flutter/Debug.xcconfig ios/Flutter/Profile.xcconfig ios/Flutter/Release.xcconfig; do
+    set_xcconfig_kv "$CFG" "CODE_SIGNING_ALLOWED" "NO"
+    set_xcconfig_kv "$CFG" "CODE_SIGNING_REQUIRED" "NO"
+    set_xcconfig_kv "$CFG" "CODE_SIGN_IDENTITY" "\"\""
+done
+echo "[CI] ✅ CODE_SIGNING_* keys enforced in Flutter xcconfig files."
+
 echo "[CI] --- Step 4: Installing Dependencies ---"
 flutter pub get
 
