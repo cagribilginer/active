@@ -135,12 +135,6 @@ assets/keys/gcp_credentials.json
 # --------------------------------------------------------------
 /graphify-out/
 .graphify_*
-ios/Runner.xcodeproj/project.pbxproj
-resultbundle.xcresult/Data/data.0~rZxrDKpQ_kuvQALipwtxPnH1FtOU_yvoVycSCtQubGDh8AD38XmBe-GqbeLIBnKmyqJ3yr3Iqp9haHgoGggVpw==
-resultbundle.xcresult/Data/data.0~z6s61bLmm8-CE9dYtUOHEjiAX_09Y-q2Kg9ch1oOsDI20hdhTEtOCXpeKKj26L5zFxnf_yMbqf4L-XrRL92oRg==
-resultbundle.xcresult/Data/refs.0~5yG2rD4VQf3BDemlZF2TVJJe2eV43UyVUEHGp9rPRgnMpFDej0PsROiMO-javdBRCNGbMmvz8anx3k6YFYg5_A==
-resultbundle.xcresult/Data/refs.0~rZxrDKpQ_kuvQALipwtxPnH1FtOU_yvoVycSCtQubGDh8AD38XmBe-GqbeLIBnKmyqJ3yr3Iqp9haHgoGggVpw==
-resultbundle.xcresult/Data/refs.0~z6s61bLmm8-CE9dYtUOHEjiAX_09Y-q2Kg9ch1oOsDI20hdhTEtOCXpeKKj26L5zFxnf_yMbqf4L-XrRL92oRg==
-resultbundle.xcresult/Info.plist
-tmp/resultBundleStream05001723-e6e2-44e4-89e3-d8f0921e12a4.json
-resultbundle.xcresult/Data/data.0~5yG2rD4VQf3BDemlZF2TVJJe2eV43UyVUEHGp9rPRgnMpFDej0PsROiMO-javdBRCNGbMmvz8anx3k6YFYg5_A==
+# Xcode result bundles / stream files from local CI debugging
+resultbundle.xcresult/
+tmp/resultBundleStream*.json
