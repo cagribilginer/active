@@ -80,6 +80,22 @@ else
     echo "[CI] ⚠️ GCP_SERVICE_ACCOUNT_JSON not set — placeholder gcp_credentials.json created to satisfy Flutter asset bundler."
 fi
 
+echo "[CI] --- Step 2.6: Creating .env for Flutter asset bundler ---"
+# .env is declared as an asset in pubspec.yaml but is gitignored.
+# The Flutter asset bundler (xcode_backend.sh build) will fail during
+# xcodebuild archive if this file does not exist on disk.
+cat > "$REPO_ROOT/.env" << EOF
+BASE_URL=${BASE_URL:-}
+GOOGLE_TTS_API_KEY=${GOOGLE_TTS_API_KEY:-}
+GOOGLE_CLOUD_STT_API_KEY=${GOOGLE_CLOUD_STT_API_KEY:-}
+AR_GEOSPATIAL_API_KEY=${AR_GEOSPATIAL_API_KEY:-}
+STADIA_MAPS_API_KEY=${STADIA_MAPS_API_KEY:-}
+SUPABASE_URL=${SUPABASE_URL:-}
+SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+GEMINI_API_KEY=${GEMINI_API_KEY:-}
+EOF
+echo "[CI] ✅ .env created from CI environment variables"
+
 echo "[CI] --- Step 3: Injecting API Keys & URLs ---"
 
 # Dosya yolunu değişken yapalım (Hata payını azaltır)
