@@ -42,14 +42,33 @@ flutter precache --ios
 cd "$REPO_ROOT"
 
 echo "[CI] --- Step 2: Checking Environment Variables ---"
-# Değişkenlerin varlığını kontrol ediyoruz (Değerlerini basmıyoruz, sadece set edilmiş mi bakıyoruz)
-echo "[CI] AR_GEOSPATIAL_API_KEY set? : ${AR_GEOSPATIAL_API_KEY:+yes}"
-echo "[CI] BASE_URL set?             : ${BASE_URL:+yes}"
-echo "[CI] GOOGLE_STT_API_KEY set?   : ${GOOGLE_CLOUD_STT_API_KEY:+yes}"
-echo "[CI] GOOGLE_TTS_API_KEY set?   : ${GOOGLE_TTS_API_KEY:+yes}"
-echo "[CI] STADIA_MAPS_API_KEY set?  : ${STADIA_MAPS_API_KEY:+yes}"
-echo "[CI] SUPABASE_ANON_KEY set?    : ${SUPABASE_ANON_KEY:+yes}"
-echo "[CI] SUPABASE_URL set?         : ${SUPABASE_URL:+yes}"
+# Değişkenlerin varlığını net bir raporla doğrula (değerleri loglama).
+echo "Checking Variables..."
+MISSING_ENV_TMP="$(mktemp)"
+check_required_env() {
+    VAR_NAME="$1"
+    VAR_VALUE="$2"
+    if [ -z "$VAR_VALUE" ]; then
+        echo "❌ MISSING $VAR_NAME" | tee -a "$MISSING_ENV_TMP"
+    else
+        echo "✅ $VAR_NAME present"
+    fi
+}
+
+check_required_env "AR_GEOSPATIAL_API_KEY" "$AR_GEOSPATIAL_API_KEY"
+check_required_env "BASE_URL" "$BASE_URL"
+check_required_env "GOOGLE_CLOUD_STT_API_KEY" "$GOOGLE_CLOUD_STT_API_KEY"
+check_required_env "GOOGLE_TTS_API_KEY" "$GOOGLE_TTS_API_KEY"
+check_required_env "STADIA_MAPS_API_KEY" "$STADIA_MAPS_API_KEY"
+check_required_env "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
+check_required_env "SUPABASE_URL" "$SUPABASE_URL"
+
+if [ -s "$MISSING_ENV_TMP" ]; then
+    echo "[CI] ❌ Required environment variables are missing. Failing early."
+    rm -f "$MISSING_ENV_TMP"
+    exit 1
+fi
+rm -f "$MISSING_ENV_TMP"
 
 echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
 if [ -n "$GCP_SERVICE_ACCOUNT_JSON" ]; then
@@ -83,12 +102,7 @@ if [ -f "$APP_ENV_PATH" ]; then
     sed -i '' "s|PLACES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|ROUTES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
 
-    # Native iOS (GARSession) tarafı .env asset bundlanmadığı için Swift
-    # kaynağına direkt enjekte ediyoruz.
-    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/ARPlatformView.swift
-    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/AppDelegate.swift
-
-    echo "[CI] ✅ Dart app_env + Swift AR placeholders updated."
+    echo "[CI] ✅ Dart app_env placeholders updated."
 
     # Hızlı doğrulama: hiçbir placeholder kalmadığından emin olalım.
     if grep -nE "SUPABASE_URL_PLACEHOLDER|SUPABASE_ANON_PLACEHOLDER|BASE_URL_PLACEHOLDER|STT_KEY_PLACEHOLDER|TTS_KEY_PLACEHOLDER|STADIA_KEY_PLACEHOLDER|AR_GEOSPATIAL_PLACEHOLDER|PLACES_KEY_PLACEHOLDER|ROUTES_KEY_PLACEHOLDER" "$APP_ENV_PATH"; then
@@ -126,7 +140,15 @@ echo "[CI] --- Step 4: Installing Dependencies ---"
 flutter pub get
 
 cd ios
-pod install
+if [ ! -f "Podfile" ]; then
+    echo "[CI] ❌ Podfile not found at ios/Podfile"
+    exit 1
+fi
+
+if ! pod install; then
+    echo "[CI] ⚠️ pod install failed, retrying with --repo-update..."
+    pod install --repo-update
+fi
 
 echo "[CI] --- Step 5: Preparing xcodebuild output paths ---"
 # Amaç: /Volumes/workspace veya / gibi read-only path'lere düşmeyi önlemek.
