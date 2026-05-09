@@ -16,6 +16,11 @@ String _dot(String name) {
   return dotenv.env[name]?.trim() ?? '';
 }
 
+bool _isPlaceholderValue(String value) {
+  return value.startsWith('PLACEHOLDER') ||
+      (value.startsWith('SUPABASE_') && value.endsWith('_PLACEHOLDER'));
+}
+
 /// Routes API key used by [DevRoutingService], matched to the same Google key
 /// you use for the native map SDK on each platform.
 ///
@@ -112,36 +117,31 @@ String _legacyRoutesKey() {
 /// 2. `.env` `SUPABASE_URL` (local dev).
 /// 3. `--dart-define=SUPABASE_URL=...` (manual dev override).
 String resolveSupabaseUrl() {
-  const injectedValue = 'https://example.supabase.co';
-  // Adjacent string literals are concatenated at compile time, so this
-  // sentinel equals `'https://example.supabase.co'` at runtime — but the CI
-  // `sed` pattern won't match the source because of the `' '` separator.
-  const placeholderSentinel =
-      'SUPABASE_URL'
-      '_PLACEHOLDER';
-  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+  const injectedValue = 'SUPABASE_URL_PLACEHOLDER';
+  if (!_isPlaceholderValue(injectedValue) && injectedValue.isNotEmpty) {
     return injectedValue;
+  }
+  const fromDefine = String.fromEnvironment('SUPABASE_URL');
+  if (fromDefine.isNotEmpty && !_isPlaceholderValue(fromDefine)) {
+    return fromDefine;
   }
   final fromDot = _dot('SUPABASE_URL');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('SUPABASE_URL');
-  if (fromDefine.isNotEmpty) return fromDefine;
   return '';
 }
 
 /// Supabase anonymous key. Same resolution order as [resolveSupabaseUrl].
 String resolveSupabaseAnonKey() {
-  const injectedValue = 'dummy';
-  const placeholderSentinel =
-      'SUPABASE_ANON'
-      '_PLACEHOLDER';
-  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+  const injectedValue = 'SUPABASE_ANON_KEY_PLACEHOLDER';
+  if (!_isPlaceholderValue(injectedValue) && injectedValue.isNotEmpty) {
     return injectedValue;
+  }
+  const fromDefine = String.fromEnvironment('SUPABASE_ANON_KEY');
+  if (fromDefine.isNotEmpty && !_isPlaceholderValue(fromDefine)) {
+    return fromDefine;
   }
   final fromDot = _dot('SUPABASE_ANON_KEY');
   if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('SUPABASE_ANON_KEY');
-  if (fromDefine.isNotEmpty) return fromDefine;
   return '';
 }
 

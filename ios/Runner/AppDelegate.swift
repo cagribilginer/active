@@ -1,6 +1,5 @@
 import AVFoundation
 import Flutter
-import GoogleMaps
 import UIKit
 
 @main
@@ -31,15 +30,6 @@ import UIKit
 
     // Keys come from `.env` bundled as a Flutter asset (see pubspec.yaml), not xcconfig.
     IOSDotEnv.loadIfNeeded()
-
-    // ── Google Maps — must run BEFORE GeneratedPluginRegistrant ─────────────
-    // google_maps_flutter crashes at first use if GMSServices is not primed.
-    if let key = IOSDotEnv.googleMapsIosApiKey {
-      GMSServices.provideAPIKey(key)
-      print("[AppDelegate] ✅ GMSServices initialised (len=\(key.count))")
-    } else {
-      print("[AppDelegate] ⚠️ GOOGLE_MAPS_IOS_API_KEY missing from bundled .env — map will not load")
-    }
 
     // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
     let arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? ""

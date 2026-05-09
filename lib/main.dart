@@ -28,6 +28,16 @@ Future<void> main() async {
 
   final supabaseUrl = resolveSupabaseUrl();
   final supabaseAnonKey = resolveSupabaseAnonKey();
+  if (!kReleaseMode) {
+    final startsWithHttps = supabaseUrl.startsWith('https');
+    final looksPlaceholder = supabaseUrl.startsWith('PLACEHOLDER') ||
+        (supabaseUrl.startsWith('SUPABASE_') &&
+            supabaseUrl.endsWith('_PLACEHOLDER'));
+    debugPrint(
+      '[Supabase] URL diagnostics => startsWithHttps=$startsWithHttps, '
+      'placeholderDetected=$looksPlaceholder',
+    );
+  }
   if (supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty) {
     await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
   } else {
