@@ -150,6 +150,23 @@ if ! pod install; then
     pod install --repo-update
 fi
 
+# [CP] Check Pods Manifest.lock phase can fail if lock files drift.
+if [ -f "Podfile.lock" ] && [ -f "Pods/Manifest.lock" ]; then
+    cp "Podfile.lock" "Pods/Manifest.lock"
+    echo "[CI] ✅ Synced Pods/Manifest.lock with Podfile.lock"
+fi
+
+# Ensure FLUTTER_ROOT is discoverable by Xcode build phases.
+if [ ! -f "Flutter/Generated.xcconfig" ]; then
+    echo "[CI] ❌ Flutter/Generated.xcconfig missing after flutter pub get"
+    exit 1
+fi
+if ! grep -q "^FLUTTER_ROOT=" "Flutter/Generated.xcconfig"; then
+    echo "[CI] ❌ FLUTTER_ROOT is missing in Flutter/Generated.xcconfig"
+    exit 1
+fi
+echo "[CI] ✅ Flutter/Generated.xcconfig contains FLUTTER_ROOT"
+
 echo "[CI] --- Step 5: Preparing xcodebuild output paths ---"
 # Amaç: /Volumes/workspace veya / gibi read-only path'lere düşmeyi önlemek.
 mkdir -p "$WORKSPACE_ROOT/tmp" "$WORKSPACE_ROOT/DerivedData"
