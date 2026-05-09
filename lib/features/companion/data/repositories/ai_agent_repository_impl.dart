@@ -216,6 +216,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       id: model.requestId,
       messageText: _cleanReplyText(model.replyText),
       ttsText: model.ttsText,
+      voice: model.voice,
       mode: model.mode,
       mapPins: model.mapPins
           .map(

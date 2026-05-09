@@ -74,6 +74,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
   }
 
   Future<void> _handleSend(String text) async {
+    if (ref.read(aiResponseInProgressProvider)) return;
     if (text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     // Capture mention + placeId before clearing the controller.
@@ -126,12 +127,6 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
           TextPosition(offset: _inputController.text.length),
         );
         _voiceNotifier.reset();
-        _autoSendTimer?.cancel();
-        _autoSendTimer = Timer(const Duration(milliseconds: 500), () {
-          final text = _inputController.text.trim();
-          debugPrint('[CHAT] auto-send timer fired — sending "$text"');
-          if (mounted) _handleSend(text);
-        });
       }
     });
 
@@ -171,6 +166,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
             child: CompanionInputBar(
               controller: _inputController,
               onSend: _handleSend,
+              onStop: () => MainCompanionMessageController.stopCurrentResponse(ref),
               chatMode: true,
             ),
           ),

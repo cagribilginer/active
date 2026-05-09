@@ -13,6 +13,7 @@ _$ProcessResponseModelImpl _$$ProcessResponseModelImplFromJson(
       mode: json['mode'] as String,
       replyText: json['reply_text'] as String,
       ttsText: json['tts_text'] as String,
+      voice: json['voice'] as String?,
       mapPins: (json['map_pins'] as List<dynamic>?)
               ?.map((e) => MapPinModel.fromJson(e as Map<String, dynamic>))
               .toList() ??
@@ -28,6 +29,7 @@ Map<String, dynamic> _$$ProcessResponseModelImplToJson(
       'mode': instance.mode,
       'reply_text': instance.replyText,
       'tts_text': instance.ttsText,
+      'voice': instance.voice,
       'map_pins': instance.mapPins.map((e) => e.toJson()).toList(),
       'processing_time_ms': instance.processingTimeMs,
       'timestamp': instance.timestamp,
