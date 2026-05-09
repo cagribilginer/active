@@ -24,6 +24,9 @@ class CompanionResponseEntity {
   /// callers that rely on client-side TTS cleaning (or no TTS at all).
   final String ttsText;
 
+  /// Optional backend-selected TTS voice name (e.g. "Kore", "Puck").
+  final String? voice;
+
   /// Places the agent referenced — destined for the map layer.
   final List<MapPinEntity> mapPins;
 
@@ -41,6 +44,7 @@ class CompanionResponseEntity {
     required this.timestamp,
     this.mode,
     this.ttsText = '',
+    this.voice,
     this.mapPins = const [],
     this.routeData,
   });

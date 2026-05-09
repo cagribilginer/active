@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'package:active/core/theme/app_colors.dart';
 import 'package:active/core/theme/neo_theme.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/voice/presentation/controllers/voice_provider.dart';
 
 /// Input bar for the companion interface.
@@ -26,11 +27,13 @@ class CompanionInputBar extends ConsumerStatefulWidget {
     super.key,
     required this.controller,
     required this.onSend,
+    required this.onStop,
     this.chatMode = false,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onSend;
+  final VoidCallback onStop;
 
   /// When true renders a light neo-brutalist style instead of glassmorphic.
   final bool chatMode;
@@ -46,6 +49,20 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onTextChanged);
+    // Important for programmatic text insertion (e.g. STT transcript): if the
+    // controller is already non-empty when this widget mounts, show Send
+    // immediately instead of waiting for a new keystroke.
+    _onTextChanged();
+  }
+
+  @override
+  void didUpdateWidget(covariant CompanionInputBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChanged);
+      widget.controller.addListener(_onTextChanged);
+      _onTextChanged();
+    }
   }
 
   @override
@@ -77,6 +94,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
     final voiceState = ref.watch(voiceControllerNotifierProvider);
     final isListening = voiceState is VoiceStateListening;
     final isProcessing = voiceState is VoiceStateProcessing;
+    final aiInProgress = ref.watch(aiResponseInProgressProvider);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
@@ -106,7 +124,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                   maxLines: 3,
                   minLines: 1,
                   textAlignVertical: TextAlignVertical.center,
-                  enabled: !isProcessing,
+                  enabled: !isProcessing && !aiInProgress,
                   textInputAction: TextInputAction.newline,
                   cursorColor: NeoColors.black,
                   style: GoogleFonts.inter(
@@ -117,6 +135,8 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                   decoration: InputDecoration(
                     hintText: isProcessing
                         ? 'Transcribing…'
+                        : aiInProgress
+                        ? 'Tap Stop button to interrupt'
                         : isListening
                         ? 'Listening…'
                         : 'Ask your companion…',
@@ -132,7 +152,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                     contentPadding: const EdgeInsets.symmetric(vertical: 2),
                     isDense: true,
                   ),
-                  onSubmitted: (_) => _send(),
+                  onSubmitted: (_) => aiInProgress ? null : _send(),
                 ),
               ),
             ),
@@ -144,14 +164,18 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
             // pushing Mic leftward (AnimatedSize expands the Send slot).
             _MicButton(
               isListening: isListening,
-              isProcessing: isProcessing,
+              isProcessing: isProcessing || aiInProgress,
               chatMode: true,
-              onTapDown: () => ref
-                  .read(voiceControllerNotifierProvider.notifier)
-                  .startHoldToTalk(),
-              onTapUp: () => ref
-                  .read(voiceControllerNotifierProvider.notifier)
-                  .stopHoldToTalk(),
+              onTapDown: aiInProgress
+                  ? () {}
+                  : () => ref
+                        .read(voiceControllerNotifierProvider.notifier)
+                        .startHoldToTalk(),
+              onTapUp: aiInProgress
+                  ? () {}
+                  : () => ref
+                        .read(voiceControllerNotifierProvider.notifier)
+                        .stopHoldToTalk(),
             ),
 
             // Send button — slides in from the right when text is non-empty,
@@ -159,7 +183,16 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
             AnimatedSize(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
-              child: _hasText
+              child: aiInProgress
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: _SendButton(
+                        onTap: widget.onStop,
+                        chatMode: true,
+                        isStop: true,
+                      ),
+                    )
+                  : _hasText
                   ? Padding(
                       padding: const EdgeInsets.only(left: 8),
                       child: _SendButton(onTap: _send, chatMode: true),
@@ -178,6 +211,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
     final voiceState = ref.watch(voiceControllerNotifierProvider);
     final isListening = voiceState is VoiceStateListening;
     final isProcessing = voiceState is VoiceStateProcessing;
+    final aiInProgress = ref.watch(aiResponseInProgressProvider);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -209,7 +243,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                       maxLines: 3,
                       minLines: 1,
                       textAlignVertical: TextAlignVertical.center,
-                      enabled: !isProcessing,
+                      enabled: !isProcessing && !aiInProgress,
                       textInputAction: TextInputAction.newline,
                       cursorColor: Colors.white,
                       style: const TextStyle(
@@ -220,6 +254,8 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                       decoration: InputDecoration(
                         hintText: isProcessing
                             ? 'Transcribing…'
+                            : aiInProgress
+                            ? 'AI is responding… tap Stop to interrupt'
                             : isListening
                             ? 'Listening…'
                             : 'Ask your companion…',
@@ -236,7 +272,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                         contentPadding: const EdgeInsets.symmetric(vertical: 2),
                         isDense: true,
                       ),
-                      onSubmitted: (_) => _send(),
+                      onSubmitted: (_) => aiInProgress ? null : _send(),
                     ),
                   ),
                 ),
@@ -245,20 +281,33 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
 
                 _MicButton(
                   isListening: isListening,
-                  isProcessing: isProcessing,
+                  isProcessing: isProcessing || aiInProgress,
                   chatMode: false,
-                  onTapDown: () => ref
-                      .read(voiceControllerNotifierProvider.notifier)
-                      .startHoldToTalk(),
-                  onTapUp: () => ref
-                      .read(voiceControllerNotifierProvider.notifier)
-                      .stopHoldToTalk(),
+                  onTapDown: aiInProgress
+                      ? () {}
+                      : () => ref
+                            .read(voiceControllerNotifierProvider.notifier)
+                            .startHoldToTalk(),
+                  onTapUp: aiInProgress
+                      ? () {}
+                      : () => ref
+                            .read(voiceControllerNotifierProvider.notifier)
+                            .stopHoldToTalk(),
                 ),
 
                 AnimatedSize(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOut,
-                  child: _hasText
+                  child: aiInProgress
+                      ? Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: _SendButton(
+                            onTap: widget.onStop,
+                            chatMode: false,
+                            isStop: true,
+                          ),
+                        )
+                      : _hasText
                       ? Padding(
                           padding: const EdgeInsets.only(left: 8),
                           child: _SendButton(onTap: _send, chatMode: false),
@@ -378,9 +427,14 @@ class _MicButton extends StatelessWidget {
 // ── Send button ───────────────────────────────────────────────────────────────
 
 class _SendButton extends StatelessWidget {
-  const _SendButton({required this.onTap, required this.chatMode});
+  const _SendButton({
+    required this.onTap,
+    required this.chatMode,
+    this.isStop = false,
+  });
   final VoidCallback onTap;
   final bool chatMode;
+  final bool isStop;
 
   @override
   Widget build(BuildContext context) {
@@ -391,14 +445,14 @@ class _SendButton extends StatelessWidget {
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: NeoColors.white,
+            color: isStop ? NeoColors.coral : NeoColors.white,
             shape: BoxShape.circle,
             border: Border.all(color: NeoColors.black, width: 1.5),
           ),
-          child: const Icon(
-            Icons.arrow_upward_rounded,
+          child: Icon(
+            isStop ? Icons.stop_rounded : Icons.arrow_upward_rounded,
             color: NeoColors.black,
-            size: 20,
+            size: isStop ? 18 : 20,
           ),
         ),
       );
@@ -409,11 +463,15 @@ class _SendButton extends StatelessWidget {
       child: Container(
         width: 38,
         height: 38,
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: AppColors.primary,
+          color: isStop ? AppColors.error : AppColors.primary,
         ),
-        child: const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+        child: Icon(
+          isStop ? Icons.stop_rounded : Icons.send_rounded,
+          color: Colors.white,
+          size: 18,
+        ),
       ),
     );
   }

@@ -68,6 +68,12 @@ if [ -s "$MISSING_ENV_TMP" ]; then
     rm -f "$MISSING_ENV_TMP"
     exit 1
 fi
+cd "$REPO_ROOT"
+
+echo "[CI] --- Step 2: Checking Environment Variables ---"
+echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
+# pubspec.yaml declares assets/keys/ — the directory MUST exist or Flutter's
+# asset bundler will fail during the Run Script build phase (PhaseScriptExecution).
 rm -f "$MISSING_ENV_TMP"
 
 echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
@@ -95,24 +101,16 @@ SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
 GEMINI_API_KEY=${GEMINI_API_KEY:-}
 EOF
 echo "[CI] ✅ .env created from CI environment variables"
-
 echo "[CI] --- Step 3: Injecting API Keys & URLs ---"
-
-# Dosya yolunu değişken yapalım (Hata payını azaltır)
 APP_ENV_PATH="lib/core/config/app_env.dart"
 
 if [ -f "$APP_ENV_PATH" ]; then
-    # Tek tırnak içindeki placeholder'ları Xcode Cloud değişkenleriyle değiştiriyoruz
     sed -i '' "s|SUPABASE_URL_PLACEHOLDER|$SUPABASE_URL|g" "$APP_ENV_PATH"
     sed -i '' "s|SUPABASE_ANON_PLACEHOLDER|$SUPABASE_ANON_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|BASE_URL_PLACEHOLDER|$BASE_URL|g" "$APP_ENV_PATH"
     sed -i '' "s|STT_KEY_PLACEHOLDER|$GOOGLE_CLOUD_STT_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|TTS_KEY_PLACEHOLDER|$GOOGLE_TTS_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|STADIA_KEY_PLACEHOLDER|$STADIA_MAPS_API_KEY|g" "$APP_ENV_PATH"
-
-    # AR_GEOSPATIAL_API_KEY tek bir Google Cloud key'i; üzerinde
-    # ARCore Geospatial + Routes API + Places (New) etkinleştirildiği için
-    # aynı değer hem AR hem Places hem Routes placeholder'larına enjekte edilir.
     sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|PLACES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
     sed -i '' "s|ROUTES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH"
@@ -125,9 +123,13 @@ if [ -f "$APP_ENV_PATH" ]; then
     else
         echo "[CI] ✅ No placeholders remain in $APP_ENV_PATH."
     fi
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/ARPlatformView.swift
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/AppDelegate.swift
+
+    echo "[CI] ✅ Dart app_env + Swift AR placeholders updated."
 else
     echo "[CI] ❌ app_env.dart NOT FOUND at $APP_ENV_PATH"
-    exit 1 # Dosya yoksa build fail etsin ki hatayı görelim
+    exit 1
 fi
 
 echo "[CI] --- Step 4: Installing Dependencies ---"

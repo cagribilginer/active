@@ -27,6 +27,9 @@ class ProcessResponseModel with _$ProcessResponseModel {
     /// Markdown-stripped, TTS-safe version of the reply.
     @JsonKey(name: 'tts_text') required String ttsText,
 
+    /// Optional backend-selected voice preset for TTS.
+    @JsonKey(name: 'voice') String? voice,
+
     /// Places the agent mentioned or discovered; destined for the map.
     @JsonKey(name: 'map_pins') @Default(<MapPinModel>[]) List<MapPinModel> mapPins,
 
