@@ -28,22 +28,13 @@ echo "[CI] --- Step 2: Checking Environment Variables ---"
 echo "[CI] AR_GEOSPATIAL_API_KEY set? : ${AR_GEOSPATIAL_API_KEY:+yes}"
 echo "[CI] BASE_URL set?             : ${BASE_URL:+yes}"
 echo "[CI] GOOGLE_STT_API_KEY set?   : ${GOOGLE_CLOUD_STT_API_KEY:+yes}"
-echo "[CI] GOOGLE_TTS_API_KEY set?   : ${GOOGLE_TTS_API_KEY:+yes}"
+echo "[CI] LATEST_GEMINI_TTS_API_KEY set? : ${LATEST_GEMINI_TTS_API_KEY:+yes}"
 echo "[CI] STADIA_MAPS_API_KEY set?  : ${STADIA_MAPS_API_KEY:+yes}"
 echo "[CI] SUPABASE_ANON_KEY set?    : ${SUPABASE_ANON_KEY:+yes}"
 echo "[CI] SUPABASE_URL set?         : ${SUPABASE_URL:+yes}"
 
-echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
-# pubspec.yaml declares assets/keys/ — the directory MUST exist or Flutter's
-# asset bundler will fail during the Run Script build phase (PhaseScriptExecution).
+# pubspec.yaml may declare assets/keys/ — ensure the directory exists.
 mkdir -p assets/keys
-if [ -n "$GCP_SERVICE_ACCOUNT_JSON" ]; then
-    echo "$GCP_SERVICE_ACCOUNT_JSON" > assets/keys/gcp_credentials.json
-    echo "[CI] ✅ gcp_credentials.json created at assets/keys/."
-else
-    echo "{}" > assets/keys/gcp_credentials.json
-    echo "[CI] ⚠️ GCP_SERVICE_ACCOUNT_JSON not set — placeholder written to satisfy Flutter asset bundler."
-fi
 
 echo "[CI] --- Step 3: Injecting API Keys & URLs ---"
 APP_ENV_PATH="lib/core/config/app_env.dart"
@@ -53,7 +44,7 @@ if [ -f "$APP_ENV_PATH" ]; then
     sed -i '' "s|SUPABASE_ANON_KEY_PLACEHOLDER|$SUPABASE_ANON_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Anon Key Injected (SUPABASE_ANON_KEY_PLACEHOLDER)"
     sed -i '' "s|BASE_URL_PLACEHOLDER|$BASE_URL|g" "$APP_ENV_PATH" && echo "[CI] ✅ BASE_URL Injected (BASE_URL_PLACEHOLDER)"
     sed -i '' "s|STT_KEY_PLACEHOLDER|$GOOGLE_CLOUD_STT_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ STT Key Injected (STT_KEY_PLACEHOLDER)"
-    sed -i '' "s|TTS_KEY_PLACEHOLDER|$GOOGLE_TTS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ TTS Key Injected (TTS_KEY_PLACEHOLDER)"
+    sed -i '' "s|LATEST_GEMINI_TTS_API_KEY_PLACEHOLDER|$LATEST_GEMINI_TTS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Gemini TTS key injected (LATEST_GEMINI_TTS_API_KEY → app_env)"
     sed -i '' "s|STADIA_KEY_PLACEHOLDER|$STADIA_MAPS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Stadia Key Injected (STADIA_KEY_PLACEHOLDER)"
     sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ AR Geospatial Key Injected (AR_GEOSPATIAL_PLACEHOLDER)"
     sed -i '' "s|PLACES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Places Key Injected (PLACES_KEY_PLACEHOLDER)"

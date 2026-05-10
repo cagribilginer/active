@@ -36,9 +36,6 @@ dependencies:
   record: ^6.2.0
   just_audio: ^0.9.30
   audio_session: ^0.1.25
-  grpc: ^5.1.0
-  protobuf: ^6.0.0
-  googleapis_auth: ^2.3.0
 
   # Device sensors
   battery_plus: ^6.0.3
