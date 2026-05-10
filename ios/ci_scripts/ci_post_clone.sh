@@ -125,7 +125,8 @@ if [ -f "$APP_ENV_PATH" ]; then
     fi
 
     sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/ARPlatformView.swift && echo "[CI] ✅ ARPlatformView.swift updated"
-    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/AppDelegate.swift && echo "[CI] ✅ AppDelegate.swift updated"
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" ios/Runner/AppDelegate.swift
+    echo "✅ AR Key Injection attempted"
 
     echo "[CI] ✅ Dart app_env + Swift AR placeholders updated."
 else

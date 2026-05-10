@@ -33,7 +33,8 @@ bool _isPlaceholderValue(String value) {
 /// - Android: `GOOGLE_MAPS_ANDROID_API_KEY` (legacy: `ROUTES_API_KEY`)
 /// - iOS: `GOOGLE_MAPS_IOS_API_KEY` (legacy: `ROUTES_API_KEY`)
 String resolveRoutesApiKey() {
-  const injectedValue = 'dummy';
+  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
+  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
   const placeholderSentinel =
       'ROUTES_KEY'
       '_PLACEHOLDER';
@@ -78,7 +79,8 @@ String resolveRoutesApiKey() {
 /// Note: Nearby Search is an HTTP web service call, so if you use platform map
 /// keys here, they must also be authorized for Places Web Service usage.
 String resolvePlacesApiKey() {
-  const injectedValue = 'dummy';
+  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
+  const injectedValue = 'PLACES_KEY_PLACEHOLDER';
   const placeholderSentinel =
       'PLACES_KEY'
       '_PLACEHOLDER';
@@ -96,7 +98,8 @@ String resolvePlacesApiKey() {
 }
 
 String _legacyRoutesKey() {
-  const injectedValue = 'dummy';
+  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
+  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
   const placeholderSentinel =
       'ROUTES_KEY'
       '_PLACEHOLDER';
@@ -166,7 +169,8 @@ String resolveGoogleMapsIosApiKey() {
 /// CI replaces `dummy` with `$AR_GEOSPATIAL_API_KEY`;
 /// local dev falls back to `.env` / `--dart-define=AR_GEOSPATIAL_API_KEY=...`.
 String resolveArGeospatialApiKey() {
-  const injectedValue = 'dummy';
+  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
+  const injectedValue = 'AR_GEOSPATIAL_PLACEHOLDER';
   const placeholderSentinel =
       'AR_GEOSPATIAL'
       '_PLACEHOLDER';
@@ -212,7 +216,8 @@ String resolveTtsServiceAccountPath() {
 /// Read from `.env` `GOOGLE_CLOUD_STT_API_KEY` or
 /// `--dart-define=GOOGLE_CLOUD_STT_API_KEY=...`.
 String resolveGoogleCloudSttApiKey() {
-  const injectedValue = 'dummy';
+  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
+  const injectedValue = 'STT_KEY_PLACEHOLDER';
   const placeholderSentinel =
       'STT_KEY'
       '_PLACEHOLDER';
@@ -248,7 +253,8 @@ String resolveGoogleCloudSttApiKey() {
 /// Returns an empty string when the key is absent — callers must guard
 /// against an empty URL before making network requests.
 String resolveBaseUrl() {
-  const injectedValue = 'https://example.com';
+  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
+  const injectedValue = 'BASE_URL_PLACEHOLDER';
   const placeholderSentinel =
       'BASE_URL'
       '_PLACEHOLDER';

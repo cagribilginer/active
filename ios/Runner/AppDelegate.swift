@@ -1,5 +1,6 @@
 import AVFoundation
 import Flutter
+import GoogleMaps
 import UIKit
 
 @main
@@ -30,6 +31,12 @@ import UIKit
 
     // Keys come from `.env` bundled as a Flutter asset (see pubspec.yaml), not xcconfig.
     IOSDotEnv.loadIfNeeded()
+
+    // Google Maps / Geospatial — `AR_GEOSPATIAL_PLACEHOLDER` is replaced in CI (ci_post_clone.sh).
+    let arKey = "AR_GEOSPATIAL_PLACEHOLDER"
+    if !arKey.contains("PLACEHOLDER") {
+      GMSServices.provideAPIKey(arKey)
+    }
 
     // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
     let arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? ""
