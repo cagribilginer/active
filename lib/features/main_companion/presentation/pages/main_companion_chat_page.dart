@@ -168,6 +168,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
               onSend: _handleSend,
               onStop: () => MainCompanionMessageController.stopCurrentResponse(ref),
               chatMode: true,
+              singleTapMic: true,
             ),
           ),
         ],

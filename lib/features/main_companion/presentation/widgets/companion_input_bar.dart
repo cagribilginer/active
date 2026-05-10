@@ -29,6 +29,8 @@ class CompanionInputBar extends ConsumerStatefulWidget {
     required this.onSend,
     required this.onStop,
     this.chatMode = false,
+    this.onDismiss,
+    this.singleTapMic = false,
   });
 
   final TextEditingController controller;
@@ -37,6 +39,8 @@ class CompanionInputBar extends ConsumerStatefulWidget {
 
   /// When true renders a light neo-brutalist style instead of glassmorphic.
   final bool chatMode;
+  final VoidCallback? onDismiss;
+  final bool singleTapMic;
 
   @override
   ConsumerState<CompanionInputBar> createState() => _CompanionInputBarState();
@@ -159,6 +163,11 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
 
             const SizedBox(width: 10),
 
+            if (widget.onDismiss != null) ...[
+              _DismissButton(onTap: widget.onDismiss!),
+              const SizedBox(width: 8),
+            ],
+
             // Mic button — always visible, lime-yellow in chat mode.
             // When the Send button appears it slides in to the right of Mic,
             // pushing Mic leftward (AnimatedSize expands the Send slot).
@@ -166,6 +175,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
               isListening: isListening,
               isProcessing: isProcessing || aiInProgress,
               chatMode: true,
+              singleTapMic: widget.singleTapMic,
               onTapDown: aiInProgress
                   ? () {}
                   : () => ref
@@ -176,6 +186,11 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                   : () => ref
                         .read(voiceControllerNotifierProvider.notifier)
                         .stopHoldToTalk(),
+              onTap: aiInProgress
+                  ? () {}
+                  : () => ref
+                        .read(voiceControllerNotifierProvider.notifier)
+                        .startTapToTalk(),
             ),
 
             // Send button — slides in from the right when text is non-empty,
@@ -283,6 +298,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                   isListening: isListening,
                   isProcessing: isProcessing || aiInProgress,
                   chatMode: false,
+                  singleTapMic: false,
                   onTapDown: aiInProgress
                       ? () {}
                       : () => ref
@@ -293,6 +309,7 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                       : () => ref
                             .read(voiceControllerNotifierProvider.notifier)
                             .stopHoldToTalk(),
+                  onTap: () {},
                 ),
 
                 AnimatedSize(
@@ -330,19 +347,52 @@ class _MicButton extends StatelessWidget {
     required this.isListening,
     required this.isProcessing,
     required this.chatMode,
+    required this.singleTapMic,
     required this.onTapDown,
     required this.onTapUp,
+    required this.onTap,
   });
 
   final bool isListening;
   final bool isProcessing;
   final bool chatMode;
+  final bool singleTapMic;
   final VoidCallback onTapDown;
   final VoidCallback onTapUp;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     if (chatMode) {
+      if (singleTapMic) {
+        return GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: isListening ? AppColors.error : NeoColors.limeYellow,
+              shape: BoxShape.circle,
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: isProcessing
+                ? const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: CircularProgressIndicator(
+                      color: NeoColors.black,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : Icon(
+                    isListening ? Icons.mic : Icons.mic_none_rounded,
+                    color: NeoColors.black,
+                    size: 20,
+                  ),
+          ),
+        );
+      }
+
       // Listener gives raw pointer events, bypassing the gesture arena. This
       // guarantees onPointerUp fires even when the finger drifts outside the
       // button while holding — critical for reliable hold-to-talk release.
@@ -471,6 +521,33 @@ class _SendButton extends StatelessWidget {
           isStop ? Icons.stop_rounded : Icons.send_rounded,
           color: Colors.white,
           size: 18,
+        ),
+      ),
+    );
+  }
+}
+
+class _DismissButton extends StatelessWidget {
+  const _DismissButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          shape: BoxShape.circle,
+          border: Border.all(color: NeoColors.black, width: 1.5),
+        ),
+        child: const Icon(
+          Icons.close_rounded,
+          color: NeoColors.black,
+          size: 20,
         ),
       ),
     );

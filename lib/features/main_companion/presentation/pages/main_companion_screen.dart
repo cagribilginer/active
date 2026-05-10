@@ -273,6 +273,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     }
     // Clear the unread-response badge the instant the user navigates to chat.
     ref.read(hasUnreadResponseProvider.notifier).state = false;
+    final wasArActive = _isArActive;
+    if (wasArActive) {
+      await _pauseAr();
+    }
     _isChatPageOpen = true;
     await Navigator.push<void>(
       context,
@@ -281,6 +285,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       ),
     );
     _isChatPageOpen = false;
+    if (wasArActive && mounted) {
+      _resumeAr();
+    }
   }
 
   void _onSpeak() {
@@ -364,6 +371,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   /// 1. Append the user message to [chatMessagesProvider] and a streaming
   @override
   Widget build(BuildContext context) {
+    final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
+    final composerBottomOffset = keyboardInset > 72 ? keyboardInset : 72.0;
+
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
     // Guard: when the chat page is open it handles the transcript itself, so
     // suppress this listener to prevent a duplicate message being sent.
@@ -402,135 +412,39 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       // ArOverlayWrapper is the outermost Stack layer, guaranteeing the
       // geospatial debug controls render above the AR camera feed, companion
       // input bar, status pill, and POI card at all times.
-      body: ArOverlayWrapper(
-        arSessionService: _arSessionService,
-        // "Reset Session" from the debug HUD: pause the current AR view and
-        // immediately restart camera + session initialisation.
-        onResetSessionRequested: () async {
-          await _pauseAr();
-          if (mounted) _resumeAr();
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Always in the tree with a static GlobalKey so the native ARKit
-            // view is never torn down between pause/resume cycles.
-            ARGeospatialView(
-              key: _arViewKey,
-              onViewCreated: _onARGeospatialViewCreated,
-            ),
-
-            // Overlay a placeholder when the camera is not active.
-            if (!_isArActive)
-              _permissionDenied
-                  ? _PermissionStateView(
-                      permissionDenied: _permissionDenied,
-                      onRetryPressed: _requestCameraAndStartAr,
-                      onOpenSettingsPressed: () async {
-                        await openAppSettings();
-                      },
-                    )
-                  : _CameraOffPlaceholder(onEnableAr: _resumeAr),
-
-            const Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: StatusBarPill(),
-                ),
-              ),
-            ),
-
-            const Positioned(
-              top: 12,
-              right: 16,
-              child: SafeArea(
-                bottom: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    _NeoProfileIconButton(size: 38),
-                    SizedBox(height: 12),
-                    _MuteIconButton(size: 38),
-                  ],
-                ),
-              ),
-            ),
-
-            if (kDebugMode)
-              Positioned(
-                top: 12,
-                left: 16,
-                child: SafeArea(
-                  bottom: false,
-                  child: _NeoIconButton(
-                    icon: Icons.touch_app_rounded,
-                    onTap: _simulateArSphereTap,
-                  ),
-                ),
+      body: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        behavior: HitTestBehavior.translucent,
+        child: ArOverlayWrapper(
+          arSessionService: _arSessionService,
+          // "Reset Session" from the debug HUD: pause the current AR view and
+          // immediately restart camera + session initialisation.
+          onResetSessionRequested: () async {
+            await _pauseAr();
+            if (mounted) _resumeAr();
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Always in the tree with a static GlobalKey so the native ARKit
+              // view is never torn down between pause/resume cycles.
+              ARGeospatialView(
+                key: _arViewKey,
+                onViewCreated: _onARGeospatialViewCreated,
               ),
 
-            // ── 2D mini-map — shown only while a navigation route is active
-            // AND the polyline has been successfully parsed (non-empty).
-            // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
-            // flash where activeRouteProvider is set before geometry arrives.
-            if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
-                false))
-              const Positioned(
-                left: 0,
-                right: 0,
-                // Raised above the nav bar (≈76 px).
-                bottom: 86,
-                child: SafeArea(top: false, child: Center(child: ArMiniMap())),
-              ),
+              // Overlay a placeholder when the camera is not active.
+              if (!_isArActive)
+                _permissionDenied
+                    ? _PermissionStateView(
+                        permissionDenied: _permissionDenied,
+                        onRetryPressed: _requestCameraAndStartAr,
+                        onOpenSettingsPressed: () async {
+                          await openAppSettings();
+                        },
+                      )
+                    : _CameraOffPlaceholder(onEnableAr: _resumeAr),
 
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 72,
-              child: SafeArea(
-                top: false,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: _showMainComposer
-                      ? CompanionInputBar(
-                          key: const ValueKey('main_companion_composer'),
-                          controller: _mainComposerController,
-                          onSend: _handleMainComposerSend,
-                          onStop: () => MainCompanionMessageController
-                              .stopCurrentResponse(ref),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ),
-            ),
-
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                top: false,
-                child: _NeoNavBar(
-                  isArActive: _isArActive,
-                  isSpeaking:
-                      ref.watch(voiceControllerNotifierProvider)
-                          is VoiceStateListening,
-                  hasUnread: ref.watch(hasUnreadResponseProvider),
-                  onArToggle: _toggleCameraFeed,
-                  onPlaces: _openNearbyPlaces,
-                  onChat: _openChatPage,
-                  onSpeak: _onSpeak,
-                ),
-              ),
-            ),
-
-            if (_isArActive && !_isArViewReady)
               const Positioned(
                 top: 0,
                 left: 0,
@@ -538,47 +452,160 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: EdgeInsets.only(top: 56),
-                    child: _ArInitializingPill(),
+                    padding: EdgeInsets.only(top: 8),
+                    child: StatusBarPill(),
                   ),
                 ),
               ),
 
-            // ── POI Info Card — enters from top, exits downward when hidden
-            // Positioned must be a DIRECT Stack child so its ParentData is
-            // valid. IgnorePointer prevents the invisible card from eating AR
-            // taps while hidden (AnimatedSlide keeps the hit-test box live even
-            // at opacity 0 via FractionalTranslation).
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: IgnorePointer(
-                ignoring: !_showPoiCard,
-                child: AnimatedSlide(
-                  offset: _showPoiCard
-                      ? Offset.zero
-                      : Offset(0, _poiCardExitDirection),
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedOpacity(
-                    opacity: _showPoiCard ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    child: ArPoiInfoCard(
-                      details: _poiDetails,
-                      isLoading: _loadingDetails,
-                      isVisible: _showPoiCard,
-                      onSwipeDismiss: (direction) {
-                        _poiCardExitDirection = direction;
-                      },
-                      onClose: _closePoiCard,
-                      onAskAI: _onAskAIFromPoiCard,
+              const Positioned(
+                top: 12,
+                right: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _NeoProfileIconButton(size: 38),
+                      SizedBox(height: 12),
+                      _MuteIconButton(size: 38),
+                    ],
+                  ),
+                ),
+              ),
+
+              if (kDebugMode)
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  child: SafeArea(
+                    bottom: false,
+                    child: _NeoIconButton(
+                      icon: Icons.touch_app_rounded,
+                      onTap: _simulateArSphereTap,
+                    ),
+                  ),
+                ),
+
+              // ── 2D mini-map — shown only while a navigation route is active
+              // AND the polyline has been successfully parsed (non-empty).
+              // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
+              // flash where activeRouteProvider is set before geometry arrives.
+              if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
+                  false))
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  // Raised above the nav bar (≈76 px).
+                  bottom: 86,
+                  child: SafeArea(
+                    top: false,
+                    child: Center(child: ArMiniMap()),
+                  ),
+                ),
+
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: composerBottomOffset,
+                child: SafeArea(
+                  top: false,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: _showMainComposer
+                        ? CompanionInputBar(
+                            key: const ValueKey('main_companion_composer'),
+                            controller: _mainComposerController,
+                            onSend: _handleMainComposerSend,
+                            onStop: () =>
+                                MainCompanionMessageController.stopCurrentResponse(
+                                  ref,
+                                ),
+                            chatMode: true,
+                            onDismiss: () {
+                              FocusScope.of(context).unfocus();
+                              _mainComposerController.clear();
+                              if (mounted) {
+                                setState(() => _showMainComposer = false);
+                              }
+                            },
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  child: _NeoNavBar(
+                    isArActive: _isArActive,
+                    isSpeaking:
+                        ref.watch(voiceControllerNotifierProvider)
+                            is VoiceStateListening,
+                    hasUnread: ref.watch(hasUnreadResponseProvider),
+                    onArToggle: _toggleCameraFeed,
+                    onPlaces: _openNearbyPlaces,
+                    onChat: _openChatPage,
+                    onSpeak: _onSpeak,
+                  ),
+                ),
+              ),
+
+              if (_isArActive && !_isArViewReady)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: 56),
+                      child: _ArInitializingPill(),
+                    ),
+                  ),
+                ),
+
+              // ── POI Info Card — enters from top, exits downward when hidden
+              // Positioned must be a DIRECT Stack child so its ParentData is
+              // valid. IgnorePointer prevents the invisible card from eating AR
+              // taps while hidden (AnimatedSlide keeps the hit-test box live even
+              // at opacity 0 via FractionalTranslation).
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: IgnorePointer(
+                  ignoring: !_showPoiCard,
+                  child: AnimatedSlide(
+                    offset: _showPoiCard
+                        ? Offset.zero
+                        : Offset(0, _poiCardExitDirection),
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _showPoiCard ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: ArPoiInfoCard(
+                        details: _poiDetails,
+                        isLoading: _loadingDetails,
+                        isVisible: _showPoiCard,
+                        onSwipeDismiss: (direction) {
+                          _poiCardExitDirection = direction;
+                        },
+                        onClose: _closePoiCard,
+                        onAskAI: _onAskAIFromPoiCard,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

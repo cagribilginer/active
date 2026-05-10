@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/gestures.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/auth/presentation/widgets/neo_button.dart';
+import 'package:active/features/legal/data/legal_doc_content.dart';
+import 'package:active/features/legal/presentation/pages/legal_doc_screen.dart';
 import 'package:active/features/profile/presentation/controllers/profile_controller.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 
@@ -109,6 +112,28 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   void _continueAsGuest() => ref.read(isGuestProvider.notifier).state = true;
 
+  void _openTermsOfService() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LegalDocScreen(
+          title: 'Terms of Service',
+          content: kTermsOfServiceContent,
+        ),
+      ),
+    );
+  }
+
+  void _openPrivacyPolicy() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LegalDocScreen(
+          title: 'Privacy Policy',
+          content: kPrivacyPolicyContent,
+        ),
+      ),
+    );
+  }
+
   void _showSnack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -140,14 +165,17 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
     return Scaffold(
       backgroundColor: NeoColors.cream,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+      body: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        behavior: HitTestBehavior.translucent,
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 // ── 1. Logo ──────────────────────────────────────────────
                 const _LogoRow(),
                 const SizedBox(height: 24),
@@ -223,37 +251,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   },
                 ),
 
-                // ── 6. Forgot password (login only) ───────────────────────
-                if (_isLogin) ...[
-                  const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () {
-                        // TODO: wire Supabase password-reset email
-                      },
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 0,
-                          vertical: 4,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        'Forgot password?',
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: NeoColors.black,
-                          decoration: TextDecoration.underline,
-                          decorationColor: NeoColors.black,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-
                 // ── 7. Confirm password (sign-up only) ────────────────────
                 if (!_isLogin) ...[
                   const SizedBox(height: 14),
@@ -278,6 +275,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                     value: _agreedToTerms,
                     onChanged: (v) =>
                         setState(() => _agreedToTerms = v ?? false),
+                    onTermsTap: _openTermsOfService,
+                    onPrivacyTap: _openPrivacyPolicy,
                   ),
                 ],
 
@@ -372,7 +371,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   backgroundColor: NeoColors.white,
                   foregroundColor: NeoColors.black,
                   onPressed: _continueAsGuest,
-                  icon: const Icon(Icons.person_outline_rounded, size: 18),
                 ),
                 const SizedBox(height: 10),
                 Center(
@@ -383,7 +381,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                   ),
                 ),
                 const SizedBox(height: 16),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -815,10 +814,17 @@ class _AuthFieldState extends State<_AuthField> {
 
 /// Terms-of-service checkbox row for the Sign Up state.
 class _TermsCheckbox extends StatelessWidget {
-  const _TermsCheckbox({required this.value, required this.onChanged});
+  const _TermsCheckbox({
+    required this.value,
+    required this.onChanged,
+    required this.onTermsTap,
+    required this.onPrivacyTap,
+  });
 
   final bool value;
   final ValueChanged<bool?> onChanged;
+  final VoidCallback onTermsTap;
+  final VoidCallback onPrivacyTap;
 
   @override
   Widget build(BuildContext context) {
@@ -861,6 +867,7 @@ class _TermsCheckbox extends StatelessWidget {
                     decoration: TextDecoration.underline,
                     decorationColor: NeoColors.black,
                   ),
+                  recognizer: TapGestureRecognizer()..onTap = onTermsTap,
                 ),
                 const TextSpan(text: ' and '),
                 TextSpan(
@@ -872,6 +879,7 @@ class _TermsCheckbox extends StatelessWidget {
                     decoration: TextDecoration.underline,
                     decorationColor: NeoColors.black,
                   ),
+                  recognizer: TapGestureRecognizer()..onTap = onPrivacyTap,
                 ),
               ],
             ),
@@ -1032,7 +1040,9 @@ class _SocialButton extends StatelessWidget {
           color: isLoading ? const Color(0xFFF5F5F5) : Colors.white,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isLoading ? const Color(0xFFCCCCCC) : const Color(0xFFE0E0E0),
+            color: isLoading
+                ? const Color(0xFFCCCCCC)
+                : const Color(0xFFE0E0E0),
           ),
         ),
         child: Row(

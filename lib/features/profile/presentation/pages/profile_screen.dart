@@ -7,6 +7,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/auth/presentation/widgets/neo_button.dart';
+import 'package:active/features/legal/data/legal_doc_content.dart';
+import 'package:active/features/legal/presentation/pages/legal_doc_screen.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 import 'package:active/features/profile/presentation/controllers/profile_controller.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
@@ -96,6 +98,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  void _openTermsOfService() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LegalDocScreen(
+          title: 'Terms of Service',
+          content: kTermsOfServiceContent,
+        ),
+      ),
+    );
+  }
+
+  void _openPrivacyPolicy() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LegalDocScreen(
+          title: 'Privacy Policy',
+          content: kPrivacyPolicyContent,
+        ),
+      ),
+    );
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────────
 
   @override
@@ -147,6 +171,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         _buildPreferences(profile),
                         const SizedBox(height: 20),
                         _buildBehavioralSettings(profile),
+                        const SizedBox(height: 20),
+                        _buildLegalSection(),
                         const SizedBox(height: 28),
                         NeoButton(
                           label: 'Save Profile Changes',
@@ -524,6 +550,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             controller: _dislikesCtrl,
             hint: 'e.g. Crowded tourist traps, overpriced menus',
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegalSection() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: [NeoShadows.hard],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const NeoSectionLabel(label: 'Legal', icon: Icons.gavel_outlined),
+          const SizedBox(height: 12),
+          _LegalActionTile(
+            label: 'Terms of Service',
+            onTap: _openTermsOfService,
+          ),
+          const SizedBox(height: 10),
+          _LegalActionTile(label: 'Privacy Policy', onTap: _openPrivacyPolicy),
         ],
       ),
     );
@@ -967,6 +1018,49 @@ class _NeoToggle extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LegalActionTile extends StatelessWidget {
+  const _LegalActionTile({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: NeoColors.cream,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NeoColors.black, width: 1.5),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: NeoColors.black,
+                ),
+              ),
+            ),
+            const Icon(
+              Icons.arrow_forward_ios_rounded,
+              size: 14,
+              color: NeoColors.black,
             ),
           ],
         ),
