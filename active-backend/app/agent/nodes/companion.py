@@ -61,32 +61,7 @@ async def companion_node(state: ActiveState) -> dict:
     reply_text = unwrap_json_reply(reply_text)
 
     tts_text = clean_for_tts(reply_text)
-
-    raw_map_pins = extract_map_pins(reply_text, tool_results)
-
-    seen = set()
-    map_pins = []
-
-    # no duplicate pins based on place_id, name, or title
-    for pin in raw_map_pins:
-        key = (
-            pin.get("place_id")
-            or pin.get("placeId")
-            or pin.get("name")
-            or pin.get("title")
-        )
-
-        if not key:
-            map_pins.append(pin)
-            continue
-
-        key = str(key).strip().lower()
-
-        if key in seen:
-            continue
-
-        seen.add(key)
-        map_pins.append(pin)
+    map_pins = extract_map_pins(reply_text, tool_results)
 
     log.AGENT.info(
         f"[COMPANION] Completed — memories={len(memories)} map_pins={len(map_pins)}"
