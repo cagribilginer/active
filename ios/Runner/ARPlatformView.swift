@@ -34,6 +34,12 @@ class ARPlatformView: NSObject,
   private var garSession: GARSession?
   private var arFrameTimer: Timer?
   private var frameCount = 0
+  /// 60 Hz tick used to stride the LiDAR depth-texture rebuild down to ~10 Hz.
+  private var depthFrameCounter = 0
+  /// Counts depth-strides since the last `CVMetalTextureCacheFlush` call.
+  private var depthCacheFlushTick = 0
+  /// Stride counter for the render-loop-driven GARSession.update.
+  private var garUpdateFrameCounter = 0
 
   // MARK: - Anchors
 
@@ -46,6 +52,24 @@ class ARPlatformView: NSObject,
   /// update each frame from `garFrame.anchors`.
   private var terrainAnchorMap:   [String: GARAnchor] = [:]
   private var terrainAnchorNodes: [String: SCNNode]   = [:]
+
+  /// Cached child handles per POI so per-frame updates skip SceneKit lookups.
+  /// `lastLodTier` lets us mutate child visibility only when the LOD bucket
+  /// changes, avoiding SceneKit dirty-flag churn on every tick.
+  private struct PoiNodes {
+    let container: SCNNode
+    weak var sphere: SCNNode?
+    weak var label:  SCNNode?
+    weak var icon:   SCNNode?
+    var lastLodTier: Int = -1   // -1=unset, 0=full, 1=simplified, 2=hidden
+  }
+  private var terrainPoiNodes: [String: PoiNodes] = [:]
+
+  /// Occlusion-shader materials kept per placeId so removal is O(1).
+  /// `occlusionMaterialsCache` is the flattened list the per-frame uniform
+  /// pump iterates — no `enumerateHierarchy` calls on the hot path.
+  private var placeOcclusionMaterials: [String: [SCNMaterial]] = [:]
+  private var occlusionMaterialsCache: [SCNMaterial] = []
 
   // MARK: - Channel
 
@@ -70,9 +94,25 @@ class ARPlatformView: NSObject,
   /// Vertical offset above the sphere centre where the billboard name label sits.
   private static let kLabelYOffsetMeters: Float = 0.9
 
-  /// Distance (metres) beyond which the POI container scales up linearly to
+  /// Distance (metres) beyond which the POI sphere scales up linearly to
   /// prevent far-field beacons from shrinking to sub-pixel dots.
   private static let kPoiPerspectiveClampMeters: Float = 40.0
+
+  /// Hard culling radius — POIs beyond this are fully hidden.
+  private static let kPoiVisibleRadiusMeters: Float = 120.0
+
+  /// Mid-distance LOD threshold — beyond this the label/icon children are
+  /// hidden but the sphere stays visible.
+  private static let kPoiLodSimplifyMeters: Float = 60.0
+
+  /// Frames between LiDAR depth-texture rebuilds. 6 ≈ 10 Hz at 60 fps.
+  private static let kOcclusionUpdateStride: Int = 6
+
+  /// Strides between explicit `CVMetalTextureCacheFlush` calls (~once a second).
+  private static let kOcclusionFlushEveryNStrides: Int = 30
+
+  /// Frames between `GARSession.update` calls when driven from the render loop.
+  private static let kGarUpdateStride: Int = 6
 
   /// Sphere shell alpha — semi-transparent "crystal ball" effect.
   private static let kPoiSphereAlpha: CGFloat = 1.0
@@ -416,9 +456,10 @@ class ARPlatformView: NSObject,
       .childNode(withName: "test_sphere", recursively: true)?
       .removeFromParentNode()
 
-    let node = makePoiSphereNode(
+    let built = makePoiSphereNode(
       name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil
     )
+    let node = built.container
     node.name = "test_sphere"  // identifiable for removal on re-spawn
     let worldPos = pov.convertPosition(SCNVector3(0, 0, -1.5), to: nil)
     node.position = worldPos
@@ -639,16 +680,24 @@ class ARPlatformView: NSObject,
 
     // Pre-spawn the POI sphere so we have something to update each frame
     // once the terrain resolution completes.  Hidden until first tracking pose.
-    let node = makePoiSphereNode(
+    let built = makePoiSphereNode(
       name: displayName,
       tint: tintColor,
       iconCodePoint: iconCodePoint,
       iconFontFamily: iconFontFamily
     )
+    let node = built.container
     node.name     = placeId
     node.isHidden = true
     arSCNView.scene.rootNode.addChildNode(node)
     terrainAnchorNodes[placeId] = node
+    terrainPoiNodes[placeId] = PoiNodes(
+      container: node,
+      sphere:    built.sphere,
+      label:     built.label,
+      icon:      built.icon
+    )
+    registerOcclusionMaterials(for: placeId, container: node)
 
     let coord  = CLLocationCoordinate2D(latitude: lat, longitude: lng)
     let identityRot = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
@@ -665,10 +714,12 @@ class ARPlatformView: NSObject,
               self.terrainAnchorMap[placeId] = anchor
               print("[ARPlatformView] ✅ placeTerrainAnchor placeId=\(placeId) resolved (state=\(terrainState.rawValue))")
             } else {
-              // Resolution failed — drop the placeholder node.
+              // Resolution failed — drop the placeholder node + caches.
               self.terrainAnchorNodes
                 .removeValue(forKey: placeId)?
                 .removeFromParentNode()
+              self.terrainPoiNodes.removeValue(forKey: placeId)
+              self.unregisterOcclusionMaterials(for: placeId)
               print("[ARPlatformView] ❌ placeTerrainAnchor placeId=\(placeId) failed (state=\(terrainState.rawValue))")
             }
           }
@@ -677,8 +728,10 @@ class ARPlatformView: NSObject,
       print("[ARPlatformView] placeTerrainAnchor placeId=\(placeId) lat=\(lat) lng=\(lng) altAbove=\(altitudeAboveTerrain) submitted")
       result(["anchorId": placeId])
     } catch {
-      // Roll back the placeholder node if submission throws.
+      // Roll back the placeholder node + caches if submission throws.
       terrainAnchorNodes.removeValue(forKey: placeId)?.removeFromParentNode()
+      terrainPoiNodes.removeValue(forKey: placeId)
+      unregisterOcclusionMaterials(for: placeId)
       print("[ARPlatformView] ❌ placeTerrainAnchor submit failed: \(error.localizedDescription)")
       result(FlutterError(code: "TERRAIN_ANCHOR_FAILED",
                           message: error.localizedDescription,
@@ -701,6 +754,8 @@ class ARPlatformView: NSObject,
     if let garAnchor = terrainAnchorMap.removeValue(forKey: anchorId) {
       garSession?.remove(garAnchor)
       terrainAnchorNodes.removeValue(forKey: anchorId)?.removeFromParentNode()
+      terrainPoiNodes.removeValue(forKey: anchorId)
+      unregisterOcclusionMaterials(for: anchorId)
       print("[ARPlatformView] Removed terrain anchor id=\(anchorId)")
       result(nil)
       return
@@ -708,6 +763,8 @@ class ARPlatformView: NSObject,
     // Terrain node may also exist alone if resolution is still pending.
     if let pendingNode = terrainAnchorNodes.removeValue(forKey: anchorId) {
       pendingNode.removeFromParentNode()
+      terrainPoiNodes.removeValue(forKey: anchorId)
+      unregisterOcclusionMaterials(for: anchorId)
       print("[ARPlatformView] Removed pending terrain node id=\(anchorId)")
       result(nil)
       return
@@ -798,28 +855,40 @@ class ARPlatformView: NSObject,
 
   // MARK: - GARSession frame feed
 
+  /// Legacy entry-point kept so the rest of the file can still call
+  /// `startFrameFeedTimer()` after `initSession`.  GAR updates are now driven
+  /// from `renderer(_:updateAtTime:)` at a 6-frame stride (~10 Hz), which
+  /// avoids run-loop scheduling jitter when the camera pipeline is busy —
+  /// the symptom of "fewer anchors than before" under load.
   private func startFrameFeedTimer() {
     arFrameTimer?.invalidate()
-    arFrameTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-      guard
-        let self,
-        let garSess = self.garSession,
-        let frame   = self.arSCNView.session.currentFrame
-      else { return }
-      do {
-        let garFrame = try garSess.update(frame)
-        self.frameCount += 1
-        if self.frameCount == 1 || self.frameCount % 100 == 0 {
-          print("[ARPlatformView] GARSession frame #\(self.frameCount) delivered")
-        }
-        self.refreshTerrainAnchorNodes(using: garFrame)
-      } catch {
-        if self.frameCount < 5 {
-          print("[ARPlatformView] GARSession.update (non-fatal): \(error.localizedDescription)")
-        }
+    arFrameTimer = nil
+    garUpdateFrameCounter = 0
+    print("[ARPlatformView] GAR update driven from SceneKit render loop (stride=\(Self.kGarUpdateStride))")
+  }
+
+  /// SceneKit render callback — drives `GARSession.update` on the same thread
+  /// as SceneKit's render so terrain-anchor transforms stay in lock-step with
+  /// the camera pose and never miss a tick due to run-loop pressure.
+  func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+    garUpdateFrameCounter &+= 1
+    guard garUpdateFrameCounter % Self.kGarUpdateStride == 0 else { return }
+    guard
+      let garSess = garSession,
+      let frame   = arSCNView.session.currentFrame
+    else { return }
+    do {
+      let garFrame = try garSess.update(frame)
+      frameCount += 1
+      if frameCount == 1 || frameCount % 100 == 0 {
+        print("[ARPlatformView] GARSession frame #\(frameCount) delivered")
+      }
+      refreshTerrainAnchorNodes(using: garFrame)
+    } catch {
+      if frameCount < 5 {
+        print("[ARPlatformView] GARSession.update (non-fatal): \(error.localizedDescription)")
       }
     }
-    print("[ARPlatformView] Frame-feed timer started at 10 Hz")
   }
 
   /// Walks `garFrame.anchors`, finds each tracked terrain anchor we placed,
@@ -842,27 +911,67 @@ class ARPlatformView: NSObject,
       byIdentifier[anchor.identifier] = anchor
     }
 
-    // Camera position in ARKit world space — used for per-anchor scale.
+    // Camera position in ARKit world space — used for per-anchor scale + culling.
     let cameraPos = arSCNView.pointOfView?.simdWorldPosition ?? simd_float3(0, 0, 0)
+
+    // Disable implicit SceneKit actions so the strided update doesn't blend
+    // into a visible drift between samples (a common source of jitter).
+    SCNTransaction.begin()
+    SCNTransaction.disableActions = true
+    defer { SCNTransaction.commit() }
 
     for (placeId, tracked) in terrainAnchorMap {
       guard
         let live = byIdentifier[tracked.identifier],
-        let node = terrainAnchorNodes[placeId]
+        var poi  = terrainPoiNodes[placeId]
       else { continue }
 
-      if live.trackingState == .tracking {
-        node.simdTransform = live.transform
+      let node = poi.container
 
-        let cols      = live.transform.columns
-        let anchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
-        let dist      = max(1.0, simd_distance(cameraPos, anchorPos))
-        let clampScale = max(1.0, dist / Self.kPoiPerspectiveClampMeters)
-        node.simdScale = simd_float3(repeating: clampScale)
+      // Not yet tracking — keep hidden and skip the rest of the work.
+      guard live.trackingState == .tracking else {
+        if poi.lastLodTier != 2 {
+          node.isHidden = true
+          poi.lastLodTier = 2
+          terrainPoiNodes[placeId] = poi
+        }
+        continue
+      }
 
-        node.isHidden = false
-      } else {
-        node.isHidden = true
+      let cols      = live.transform.columns
+      let anchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
+      let dist      = simd_distance(cameraPos, anchorPos)
+
+      // Hard cull beyond the visible radius — skip transform copy entirely
+      // so distant anchors pay zero per-frame cost.
+      if dist > Self.kPoiVisibleRadiusMeters {
+        if poi.lastLodTier != 2 {
+          node.isHidden = true
+          poi.lastLodTier = 2
+          terrainPoiNodes[placeId] = poi
+        }
+        continue
+      }
+
+      // Within range — copy the live transform onto the container.
+      node.simdTransform = live.transform
+
+      // Distance-clamped scale applies to the sphere child only so the label
+      // and icon planes keep their real-world size and stay readable. (The
+      // previous behaviour scaled the whole container, which stretched the
+      // billboarded text.)
+      let clampDist  = max(1.0, dist)
+      let clampScale = max(1.0, clampDist / Self.kPoiPerspectiveClampMeters)
+      poi.sphere?.simdScale = simd_float3(repeating: clampScale)
+
+      // LOD bucket: 0 = full (sphere + label + icon), 1 = simplified (sphere only).
+      let tier = dist > Self.kPoiLodSimplifyMeters ? 1 : 0
+      if poi.lastLodTier != tier || node.isHidden {
+        node.isHidden       = false
+        poi.label?.isHidden = (tier == 1)
+        poi.icon?.isHidden  = (tier == 1)
+        poi.lastLodTier     = tier
+        terrainPoiNodes[placeId] = poi
       }
     }
   }
@@ -891,6 +1000,12 @@ class ARPlatformView: NSObject,
     }
     terrainAnchorMap.removeAll()
     terrainAnchorNodes.removeAll()
+    terrainPoiNodes.removeAll()
+    placeOcclusionMaterials.removeAll()
+    occlusionMaterialsCache.removeAll()
+    depthFrameCounter = 0
+    depthCacheFlushTick = 0
+    garUpdateFrameCounter = 0
 
     arSCNView.session.pause()
     garSession = nil
@@ -912,7 +1027,7 @@ class ARPlatformView: NSObject,
     if #available(iOS 14.0, *) {
       guard anchor is ARGeoAnchor else { return nil }
     }
-    return makePoiSphereNode(name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil)
+    return makePoiSphereNode(name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil).container
   }
 
   /// Applies standard (non-X-Ray) depth-testing defaults to a POI material.
@@ -935,12 +1050,21 @@ class ARPlatformView: NSObject,
   ///
   /// Buildings and walls occlude the sphere naturally via `readsFromDepthBuffer = true`
   /// plus the LiDAR fragment shader on LiDAR-capable devices.
+  /// Bundle returned by `makePoiSphereNode` so callers can directly stash the
+  /// child handles into `PoiNodes` without a second SceneKit walk.
+  private struct BuiltPoi {
+    let container: SCNNode
+    let sphere:    SCNNode
+    let label:     SCNNode?
+    let icon:      SCNNode?
+  }
+
   private func makePoiSphereNode(
     name: String?,
     tint: UIColor,
     iconCodePoint: Int?,
     iconFontFamily: String?
-  ) -> SCNNode {
+  ) -> BuiltPoi {
     let container = SCNNode()
 
     // ── Semi-transparent crystal-ball shell ──────────────────────────────────
@@ -962,6 +1086,7 @@ class ARPlatformView: NSObject,
     container.addChildNode(sphereNode)
 
     // ── Category icon — centered inside the sphere, billboarded ──────────────
+    var iconNodeRef: SCNNode? = nil
     if let codePoint = iconCodePoint {
       // Slightly smaller than the sphere diameter so it sits inside the shell.
       let iconSize: CGFloat = Self.kPoiSphereRadiusMeters * 1.1
@@ -983,9 +1108,11 @@ class ARPlatformView: NSObject,
       iconNode.constraints = [iconBB]
       iconNode.renderingOrder = 1  // draw after the sphere shell
       container.addChildNode(iconNode)
+      iconNodeRef = iconNode
     }
 
     // ── Name label — billboard floating above the sphere ─────────────────────
+    var labelNodeRef: SCNNode? = nil
     if let displayNameRaw = name {
       let displayName = displayNameRaw.count > 22
           ? String(displayNameRaw.prefix(20)) + "…"
@@ -998,20 +1125,33 @@ class ARPlatformView: NSObject,
       let labelPlane = SCNPlane(width: labelWorldWidth, height: labelWorldHeight)
       let labelMat   = SCNMaterial()
       labelMat.diffuse.contents = labelImage
+      // Mipmap + linear filtering kills the shimmer/aliased look at distance
+      // and keeps the rasterised text crisp on Retina/Pro displays.
+      labelMat.diffuse.magnificationFilter = .linear
+      labelMat.diffuse.minificationFilter  = .linear
+      labelMat.diffuse.mipFilter           = .linear
+      labelMat.diffuse.wrapS               = .clamp
+      labelMat.diffuse.wrapT               = .clamp
       applyPoiMaterialDefaults(to: labelMat)
       applyDepthOcclusionModifier(to: labelMat)
       labelPlane.materials = [labelMat]
 
       let labelNode = SCNNode(geometry: labelPlane)
       labelNode.position = SCNVector3(0, Self.kLabelYOffsetMeters, 0)
+      // Y-only billboard: the label stays upright when the device rolls,
+      // eliminating the tumbling-text jitter the full freeAxes setting caused.
       let labelBB = SCNBillboardConstraint()
-      labelBB.freeAxes = [.X, .Y, .Z]
+      labelBB.freeAxes = [.Y]
       labelNode.constraints = [labelBB]
       labelNode.renderingOrder = 1
       container.addChildNode(labelNode)
+      labelNodeRef = labelNode
     }
 
-    return container
+    return BuiltPoi(container: container,
+                    sphere:    sphereNode,
+                    label:     labelNodeRef,
+                    icon:      iconNodeRef)
   }
 
   /// Renders a POI name into a UIImage with a dark semi-transparent pill
@@ -1026,7 +1166,9 @@ class ARPlatformView: NSObject,
     let vPad:         CGFloat = 10
     let maxTextWidth: CGFloat = 300
     let cornerRadius: CGFloat = 8
-    let renderScale:  CGFloat = 2   // 2× for crisp text on Retina
+    // Match the device's native scale so the texture isn't resampled on
+    // Retina/Pro displays (where UIScreen.scale == 3) — fixes the blurry look.
+    let renderScale:  CGFloat = UIScreen.main.scale
 
     let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
 
@@ -1149,6 +1291,29 @@ class ARPlatformView: NSObject,
 
   // MARK: - LiDAR depth-occlusion shader + pipeline
 
+  /// One-shot walk through `container` at placement time to collect every
+  /// material with the occlusion shader modifier.  The per-frame uniform pump
+  /// then iterates a flat array instead of paying for `enumerateHierarchy`.
+  private func registerOcclusionMaterials(for placeId: String, container: SCNNode) {
+    guard sceneDepthSupported else { return }
+    var collected: [SCNMaterial] = []
+    container.enumerateHierarchy { child, _ in
+      guard let mats = child.geometry?.materials else { return }
+      for mat in mats where mat.shaderModifiers?[.fragment] != nil {
+        collected.append(mat)
+      }
+    }
+    placeOcclusionMaterials[placeId] = collected
+    occlusionMaterialsCache.append(contentsOf: collected)
+  }
+
+  private func unregisterOcclusionMaterials(for placeId: String) {
+    guard let removed = placeOcclusionMaterials.removeValue(forKey: placeId),
+          !removed.isEmpty else { return }
+    let removedSet = Set(removed.map { ObjectIdentifier($0) })
+    occlusionMaterialsCache.removeAll { removedSet.contains(ObjectIdentifier($0)) }
+  }
+
   /// Attaches the fragment-stage shader modifier to `material` on LiDAR-capable
   /// devices. On non-LiDAR hardware this is a no-op so there is zero shader
   /// overhead on the fallback code path.
@@ -1212,6 +1377,13 @@ class ARPlatformView: NSObject,
       propagateOcclusionUniforms()  // ensure u_occlusionEnabled=0 is flushed
       return
     }
+
+    // Stride the expensive depth-texture rebuild down to ~10 Hz. The LiDAR
+    // depth map drifts slowly relative to camera motion, so per-frame churn
+    // here is the dominant cause of the camera-on memory pressure.
+    depthFrameCounter &+= 1
+    guard depthFrameCounter % Self.kOcclusionUpdateStride == 0 else { return }
+
     guard let cache = depthTextureCache,
           let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
@@ -1225,6 +1397,9 @@ class ARPlatformView: NSObject,
           let cvTex,
           let mtlTex = CVMetalTextureGetTexture(cvTex) else { return }
 
+    // Drop the previous retain before reassigning so the texture cache can
+    // recycle the backing IOSurface immediately instead of leaking it.
+    currentDepthTextureRef = nil
     currentDepthTextureRef = cvTex
 
     let viewportSize = arSCNView.bounds.size
@@ -1240,27 +1415,33 @@ class ARPlatformView: NSObject,
       depthMaterialProperty?.contents = mtlTex
     }
     propagateOcclusionUniforms()
+
+    // `CVMetalTextureCacheCreateTextureFromImage` accumulates backing surfaces
+    // until the cache is flushed; without this periodic flush the cache grows
+    // unbounded for the entire AR session.
+    depthCacheFlushTick &+= 1
+    if depthCacheFlushTick >= Self.kOcclusionFlushEveryNStrides {
+      depthCacheFlushTick = 0
+      CVMetalTextureCacheFlush(cache, 0)
+    }
   }
 
   private func propagateOcclusionUniforms() {
+    // Flat cache built at anchor placement — no SceneKit hierarchy walks here.
+    guard !occlusionMaterialsCache.isEmpty else { return }
+
     let depthProp  = depthMaterialProperty
     let enabledNum = NSNumber(value: sceneDepthOcclusionEnabled ? 1.0 : 0.0)
     let xformVal   = NSValue(scnMatrix4: currentDisplayTransform)
     let biasNum    = NSNumber(value: Self.kOcclusionDepthBiasMeters)
     let rangeNum   = NSNumber(value: Self.kOcclusionMaxRangeMeters)
 
-    for node in terrainAnchorNodes.values {
-      node.enumerateHierarchy { child, _ in
-        guard let mats = child.geometry?.materials else { return }
-        for mat in mats {
-          guard mat.shaderModifiers?[.fragment] != nil else { continue }
-          if let depthProp { mat.setValue(depthProp, forKey: "u_depthTex") }
-          mat.setValue(xformVal,   forKey: "u_displayTransform")
-          mat.setValue(enabledNum, forKey: "u_occlusionEnabled")
-          mat.setValue(biasNum,    forKey: "u_occlusionBias")
-          mat.setValue(rangeNum,   forKey: "u_occlusionMaxRange")
-        }
-      }
+    for mat in occlusionMaterialsCache {
+      if let depthProp { mat.setValue(depthProp, forKey: "u_depthTex") }
+      mat.setValue(xformVal,   forKey: "u_displayTransform")
+      mat.setValue(enabledNum, forKey: "u_occlusionEnabled")
+      mat.setValue(biasNum,    forKey: "u_occlusionBias")
+      mat.setValue(rangeNum,   forKey: "u_occlusionMaxRange")
     }
   }
 
