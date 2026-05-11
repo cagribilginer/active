@@ -33,6 +33,11 @@ class CompanionResponseEntity {
   /// Safety-scored route data from the agent, when the response includes navigation.
   final SafeNavigateResponse? routeData;
 
+  /// Destination captured from a chat route request that bypassed safety
+  /// scoring (toggle OFF). Frontend uses this to draw a plain Google route
+  /// on the minimap without involving the backend.
+  final RouteIntent? routeIntent;
+
   CompanionResponseEntity({
     required this.id,
     required this.messageText,
@@ -47,5 +52,6 @@ class CompanionResponseEntity {
     this.voice,
     this.mapPins = const [],
     this.routeData,
+    this.routeIntent,
   });
 }

@@ -50,6 +50,11 @@ async def companion_node(state: ActiveState) -> dict:
     )
 
     tool_results: list[dict] = []
+    # Captured destination from a blocked get_route_summary call. Surfaced as
+    # `route_intent` in the response so the Flutter client can compute a plain
+    # (non-scored) route via direct Google call. List used as a mutable
+    # container so the nested closure can write to it without `nonlocal`.
+    route_intent_ref: list[dict | None] = [None]
 
     async def tool_executor(tool_name: str, args: dict) -> dict:
         if tool_name not in tools:
@@ -58,6 +63,25 @@ async def companion_node(state: ActiveState) -> dict:
             log.AGENT.info(
                 "[COMPANION] Blocked get_route_summary — user opted out of safety routing"
             )
+            # Capture the destination so the frontend can still draw a route.
+            dest_lat = args.get("destination_latitude")
+            dest_lng = args.get("destination_longitude")
+            if dest_lat is not None and dest_lng is not None:
+                route_intent_ref[0] = {
+                    "destination_latitude": float(dest_lat),
+                    "destination_longitude": float(dest_lng),
+                    "origin_latitude": (
+                        float(args["origin_latitude"])
+                        if args.get("origin_latitude") is not None
+                        else None
+                    ),
+                    "origin_longitude": (
+                        float(args["origin_longitude"])
+                        if args.get("origin_longitude") is not None
+                        else None
+                    ),
+                    "travel_mode": args.get("mode", "walk"),
+                }
             return {
                 "error": "Route safety scoring is disabled for this user. "
                 "Answer the user's question conversationally without invoking route tools."
@@ -88,4 +112,5 @@ async def companion_node(state: ActiveState) -> dict:
         "tool_results": tool_results,
         "system_prompt": system_prompt,
         "memory_context": memory_context,
+        "route_intent": route_intent_ref[0],
     }

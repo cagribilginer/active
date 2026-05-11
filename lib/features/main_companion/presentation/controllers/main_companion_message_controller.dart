@@ -12,6 +12,7 @@ import 'package:active/features/companion/presentation/controllers/location_prov
 import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/navigation/data/services/routing_service.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
@@ -189,6 +190,30 @@ class MainCompanionMessageController {
         if (primary.polylinePoints.isNotEmpty) {
           ref.read(activeRouteProvider.notifier).set(primary);
         }
+      }
+
+      // Toggle-OFF chat route request: backend captured the destination but
+      // did not compute a route. Draw a plain (non-scored) Google route via
+      // the local RoutingService so the user still sees a polyline.
+      if (response.routeIntent != null && !ref.read(safetyRoutingProvider)) {
+        final intent = response.routeIntent!;
+        final originLat = intent.originLat ?? location.latitude;
+        final originLng = intent.originLng ?? location.longitude;
+        unawaited(() async {
+          try {
+            final routeResult = await getIt<RoutingService>().getRoute(
+              originLat: originLat,
+              originLng: originLng,
+              destLat: intent.destinationLat,
+              destLng: intent.destinationLng,
+            );
+            if (routeResult.polylinePoints.isNotEmpty) {
+              ref.read(activeRouteProvider.notifier).set(routeResult);
+            }
+          } catch (e) {
+            debugPrint('[Controller] ⚠️ routeIntent direct-route fetch failed: $e');
+          }
+        }());
       }
 
       if (response.ttsText.isNotEmpty) {

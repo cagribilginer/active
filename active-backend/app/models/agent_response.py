@@ -29,6 +29,20 @@ class RouteData(BaseModel):
     travel_mode: str
 
 
+class RouteIntent(BaseModel):
+    """Captured destination from a route request the user made via chat while
+    safety routing was disabled. The backend does not compute the route — the
+    frontend uses this hint to invoke its direct (Google) routing service so
+    the user still sees a polyline on the minimap without backend scoring.
+    """
+    destination_latitude: float
+    destination_longitude: float
+    origin_latitude: float | None = None
+    origin_longitude: float | None = None
+    destination_name: str = ""
+    travel_mode: str = "walk"
+
+
 class AgentResponse(BaseModel):
     request_id: str
     mode: Literal["informational", "companion", "monitor", "safety"]
@@ -36,5 +50,6 @@ class AgentResponse(BaseModel):
     tts_text: str
     map_pins: list[MapPin] = []
     route_data: RouteData | None = None
+    route_intent: RouteIntent | None = None
     processing_time_ms: int
     timestamp: str

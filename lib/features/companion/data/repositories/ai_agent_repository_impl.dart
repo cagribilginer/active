@@ -212,6 +212,14 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       }
     } catch (_) {}
 
+    RouteIntent? routeIntent;
+    try {
+      final raw = rawJson?['route_intent'];
+      if (raw is Map<String, dynamic>) {
+        routeIntent = RouteIntent.fromJson(raw);
+      }
+    } catch (_) {}
+
     return CompanionResponseEntity(
       id: model.requestId,
       messageText: _cleanReplyText(model.replyText),
@@ -231,6 +239,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       responseTime: Duration(milliseconds: model.processingTimeMs),
       timestamp: DateTime.tryParse(model.timestamp) ?? DateTime.now().toUtc(),
       routeData: routeData,
+      routeIntent: routeIntent,
     );
   }
 

@@ -28,6 +28,7 @@ class ActiveState(TypedDict):
     tts_text: str
     map_pins: list[MapPin]
     route_data: dict | None  # populated by safety_node when route tool is called
+    route_intent: dict | None  # populated by companion_node when toggle OFF blocks a route tool call
 
 
 # ── Node stubs (replaced in nodes/ sub-package) ───────────────────────────────

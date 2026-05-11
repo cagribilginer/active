@@ -114,6 +114,38 @@ class SafeNavigateResponse {
   LatLng get destinationLatLng => LatLng(destination[0], destination[1]);
 }
 
+/// Destination hint surfaced when the user asked for a route via chat but
+/// safety routing is disabled. The frontend uses this to invoke its direct
+/// (Google) routing service and draw a plain polyline on the minimap.
+class RouteIntent {
+  const RouteIntent({
+    required this.destinationLat,
+    required this.destinationLng,
+    this.originLat,
+    this.originLng,
+    this.destinationName = '',
+    this.travelMode = 'walk',
+  });
+
+  final double destinationLat;
+  final double destinationLng;
+  final double? originLat;
+  final double? originLng;
+  final String destinationName;
+  final String travelMode;
+
+  factory RouteIntent.fromJson(Map<String, dynamic> json) {
+    return RouteIntent(
+      destinationLat: (json['destination_latitude'] as num).toDouble(),
+      destinationLng: (json['destination_longitude'] as num).toDouble(),
+      originLat: (json['origin_latitude'] as num?)?.toDouble(),
+      originLng: (json['origin_longitude'] as num?)?.toDouble(),
+      destinationName: json['destination_name'] as String? ?? '',
+      travelMode: json['travel_mode'] as String? ?? 'walk',
+    );
+  }
+}
+
 List<String> _parseStringList(dynamic raw) {
   if (raw is! List) return const [];
   return raw.whereType<String>().toList();
