@@ -60,6 +60,11 @@ async def fetch_route_alternatives(
         "travelMode": travel_mode,
         "computeAlternativeRoutes": max_alternatives > 0,
         "routingPreference": "TRAFFIC_AWARE" if travel_mode == "DRIVE" else "ROUTING_PREFERENCE_UNSPECIFIED",
+        # Lock in precision-5 encoded polyline so the mobile decoder never
+        # receives precision-6 data (which decodes to coords off by 10× and
+        # renders as a route crossing buildings).
+        "polylineEncoding": "ENCODED_POLYLINE",
+        "polylineQuality": "HIGH_QUALITY",
     }
 
     headers = {
@@ -105,6 +110,12 @@ async def fetch_route_alternatives(
         f"Google Routes API returned {len(routes)} route(s) "
         f"from ({origin[0]:.4f},{origin[1]:.4f}) to ({destination[0]:.4f},{destination[1]:.4f})"
     )
+    for r in routes:
+        polyline_preview = r["encoded_polyline"][:30]
+        log.TOOLS.debug(
+            f"  route {r['id']} polyline_preview={polyline_preview!r} "
+            f"len={len(r['encoded_polyline'])}"
+        )
     return routes
 
 

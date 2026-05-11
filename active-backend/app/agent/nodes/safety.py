@@ -26,6 +26,7 @@ async def safety_node(state: ActiveState) -> dict:
             safety_assessment = await safety_agent.check_current_location_safety(
                 location=location,
                 context=context,
+                time_of_day=packet.physical.time_of_day,
             )
         except Exception as exc:
             log.AGENT.warning(f"[SAFETY] SafetyAgent call failed: {exc}")
@@ -50,6 +51,12 @@ async def safety_node(state: ActiveState) -> dict:
         if tool_name not in safety_tools:
             log.AGENT.warning(f"[SAFETY] Tool {tool_name!r} not available in safety mode — blocked")
             return {"error": f"tool {tool_name!r} not available in safety mode"}
+        # Forward the user's local time to get_route_summary so the safety
+        # scorer can factor day/night context. The key is prefixed with _ so it
+        # remains an internal contract between node and tool — not exposed to
+        # the LLM via the tool's `parameters` schema.
+        if tool_name == "get_route_summary":
+            args = {**args, "_time_of_day": packet.physical.time_of_day}
         result = await safety_tools[tool_name].execute(args)
         tool_results.append({"tool": tool_name, "args": args, "result": result})
         return result

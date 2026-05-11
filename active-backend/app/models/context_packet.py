@@ -60,6 +60,7 @@ class UserPreferences(BaseModel):
     interests: list[str] = []
     avoidances: list[str] = []
     pace: str | None = None
+    safety_routing: bool = True
 
 
 class ContextPacket(BaseModel):

@@ -176,9 +176,16 @@ class MainCompanionMessageController {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
       }
 
-      if (response.routeData != null) {
+      // Defensive filter: if the user toggled safety routing OFF, ignore any
+      // route_data the backend mistakenly returned. The contract is enforced
+      // server-side (Phase 2), but a stale backend or in-flight request could
+      // otherwise surprise the user with a SafeRoutePanel they opted out of.
+      if (response.routeData != null && ref.read(safetyRoutingProvider)) {
         ref.read(safeRouteDataProvider.notifier).state = response.routeData;
-        final primary = response.routeData!.primaryRoute.toRouteResult();
+        final primary = response.routeData!.primaryRoute.toRouteResult(
+          origin: response.routeData!.originLatLng,
+          destination: response.routeData!.destinationLatLng,
+        );
         if (primary.polylinePoints.isNotEmpty) {
           ref.read(activeRouteProvider.notifier).set(primary);
         }

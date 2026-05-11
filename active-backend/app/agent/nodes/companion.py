@@ -42,11 +42,26 @@ async def companion_node(state: ActiveState) -> dict:
     context = build_context_dict(packet, context_rules_output, memory_context=memory_context, location_name=location_name)
     system_prompt = build_system_prompt("companion", context)
 
+    # When the user has opted out of safety routing, block get_route_summary
+    # so the agent answers route questions conversationally instead of returning
+    # backend-scored routes. The contract: toggle OFF → no route_data ever.
+    safety_routing_enabled = (
+        packet.preferences is None or packet.preferences.safety_routing
+    )
+
     tool_results: list[dict] = []
 
     async def tool_executor(tool_name: str, args: dict) -> dict:
         if tool_name not in tools:
             return {"error": f"unknown tool: {tool_name}"}
+        if not safety_routing_enabled and tool_name == "get_route_summary":
+            log.AGENT.info(
+                "[COMPANION] Blocked get_route_summary — user opted out of safety routing"
+            )
+            return {
+                "error": "Route safety scoring is disabled for this user. "
+                "Answer the user's question conversationally without invoking route tools."
+            }
         result = await tools[tool_name].execute(args)
         tool_results.append({"tool": tool_name, "args": args, "result": result})
         return result

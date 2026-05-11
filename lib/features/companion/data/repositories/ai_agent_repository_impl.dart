@@ -54,8 +54,6 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       TravelPace.fast => 'Fast',
     };
 
-    final safetySensitivity = prefs.safetyRouting ? 'High' : 'Low';
-
     return {
       'interests': persona.interests.map((i) => i.label).toList(),
       'travel_pace': travelPace,
@@ -65,7 +63,9 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       'dietary_needs': prefs.dietPreferences.isEmpty
           ? null
           : prefs.dietPreferences,
-      'safety_sensitivity': safetySensitivity,
+      // Binary toggle (replaces the legacy 'safety_sensitivity' string).
+      // Backend gates SafetyNode routing and get_route_summary on this field.
+      'safety_routing': prefs.safetyRouting,
       'behavioral_settings': {'likes': beh.likes, 'dislikes': beh.dislikes},
     };
   }

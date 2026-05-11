@@ -11,11 +11,15 @@ class ISafetyReasoner(ABC):
     """
 
     @abstractmethod
-    async def evaluate(self, evaluation: RouteEvaluation) -> SafetyAssessment:
+    async def evaluate(
+        self, evaluation: RouteEvaluation, time_of_day: str | None = None
+    ) -> SafetyAssessment:
         """Assess the safety of a candidate route.
 
         Args:
             evaluation: Fully populated RouteEvaluation describing the route.
+            time_of_day: Optional ``HH:MM`` (24h) local time. When provided,
+                implementations should factor day/night context into scoring.
 
         Returns:
             SafetyAssessment with a 0–100 safety score, confidence level,

@@ -265,11 +265,17 @@ class _SafeRoutePanel extends ConsumerWidget {
           ),
           for (final segment in allSegments)
             SafeRouteCard(
-              route: segment.toRouteResult(),
+              route: segment.toRouteResult(
+                origin: routeData.originLatLng,
+                destination: routeData.destinationLatLng,
+              ),
               assessment: segment.toSafetyAssessment(),
               isSelected: selected?.encodedPolyline == segment.encodedPolyline,
               onSelect: () {
-                final result = segment.toRouteResult();
+                final result = segment.toRouteResult(
+                  origin: routeData.originLatLng,
+                  destination: routeData.destinationLatLng,
+                );
                 if (result.polylinePoints.isNotEmpty) {
                   ref.read(activeRouteProvider.notifier).set(result);
                 }

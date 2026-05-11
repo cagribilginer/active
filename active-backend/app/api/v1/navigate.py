@@ -19,6 +19,10 @@ class NavigateRequest(BaseModel):
     destination_coords: tuple[float, float] = Field(description="(latitude, longitude) of the destination")
     destination_name: str = ""
     mode: Literal["walk", "transit", "drive"] = "walk"
+    time_of_day: str | None = Field(
+        default=None,
+        description="Optional local time as HH:MM (24h). When provided, the SafetyAgent factors day/night into the score.",
+    )
 
 
 class NavigateResponse(BaseModel):
@@ -58,6 +62,7 @@ async def navigate(body: NavigateRequest, request: Request) -> NavigateResponse 
             api_key=api_key,
             redis=redis,
             safety_agent=safety_agent,
+            time_of_day=body.time_of_day,
         )
     except Exception as exc:
         processing_time_ms = int((time.monotonic() - start_ms) * 1000)

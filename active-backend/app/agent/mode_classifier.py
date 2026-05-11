@@ -41,8 +41,15 @@ def classify_mode(packet: ContextPacket) -> Literal["informational", "companion"
     text = packet.input.text.strip().lower()
     word_count = len(text.split())
 
-    # Rule 3: Safety-related keywords → safety
-    if any(kw in text for kw in _SAFETY_KEYWORDS):
+    # Toggle: when the user opted out of safety routing, never route to the
+    # SafetyNode. Safety-flavored questions are answered conversationally by
+    # CompanionAgent without scored routes or risk lectures.
+    safety_routing_enabled = (
+        packet.preferences is None or packet.preferences.safety_routing
+    )
+
+    # Rule 3: Safety-related keywords → safety (only if user opted in)
+    if safety_routing_enabled and any(kw in text for kw in _SAFETY_KEYWORDS):
         return "safety"
 
     # Rule 4: Recommendation/suggestion keywords → companion

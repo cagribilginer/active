@@ -72,12 +72,18 @@ class GetRouteSummaryTool(Tool):
         if mode not in ("walk", "transit", "drive"):
             mode = "walk"
 
+        # Optional internal key injected by the calling node — not exposed to
+        # the LLM via `parameters`. Lets SafetyNode forward `physical.time_of_day`
+        # so the safety scorer can factor day/night into the result.
+        time_of_day = args.get("_time_of_day")
+
         origin = (float(origin_lat), float(origin_lng))
         destination = (float(dest_lat), float(dest_lng))
 
         log.TOOLS.info(
             f"get_route_summary: ({origin[0]:.4f},{origin[1]:.4f}) → "
-            f"({destination[0]:.4f},{destination[1]:.4f}) mode={mode}"
+            f"({destination[0]:.4f},{destination[1]:.4f}) mode={mode} "
+            f"time_of_day={time_of_day or 'unknown'}"
         )
 
         result = await get_safe_routes(
@@ -87,6 +93,7 @@ class GetRouteSummaryTool(Tool):
             api_key=self._api_key,
             redis=self._redis,
             safety_agent=self._safety_agent,
+            time_of_day=time_of_day,
         )
 
         if result["primary_route"] is None:

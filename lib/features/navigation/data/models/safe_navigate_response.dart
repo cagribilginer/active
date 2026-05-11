@@ -37,11 +37,24 @@ class RouteSegmentModel {
   }
 
   /// Decode the encoded polyline and return a [RouteResult] with points.
-  RouteResult toRouteResult() {
-    List<LatLng> points = [];
-    try {
-      points = decodePolyline(encodedPolyline, precisionExponent: 5);
-    } catch (_) {}
+  ///
+  /// When [origin] and [destination] are provided, the decoder tries both
+  /// precision 5 and 6 and picks whichever yields endpoints closest to the
+  /// expected coordinates. This avoids drawing routes through buildings when
+  /// the backend returns a precision-6 polyline.
+  RouteResult toRouteResult({LatLng? origin, LatLng? destination}) {
+    List<LatLng> points = const [];
+    if (origin != null && destination != null) {
+      points = decodePolylineWithValidation(
+        encoded: encodedPolyline,
+        origin: origin,
+        destination: destination,
+      );
+    } else {
+      try {
+        points = decodePolyline(encodedPolyline, precisionExponent: 5);
+      } catch (_) {}
+    }
     return RouteResult(
       encodedPolyline: encodedPolyline,
       distanceMeters: distanceMeters,
@@ -96,6 +109,9 @@ class SafeNavigateResponse {
       processingTimeMs: json['processing_time_ms'] as int? ?? 0,
     );
   }
+
+  LatLng get originLatLng => LatLng(origin[0], origin[1]);
+  LatLng get destinationLatLng => LatLng(destination[0], destination[1]);
 }
 
 List<String> _parseStringList(dynamic raw) {

@@ -73,6 +73,7 @@
 | `preferences.interests` | string[] | ❌ | e.g. `["history", "street_food", "photography"]` |
 | `preferences.avoidances` | string[] | ❌ | e.g. `["crowded_places", "spicy_food"]` |
 | `preferences.pace` | string | ❌ | `relaxed`, `moderate`, or `fast` |
+| `preferences.safety_routing` | bool | ❌ | When `true` (default), the backend may route safety-related queries to the SafetyNode and surface scored routes via `route_data`. When `false`, safety routing is fully bypassed — safety questions are answered conversationally and `route_data` is never returned. The mobile client uses direct Google routing for the Navigate button in that case. |
 
 ---
 
