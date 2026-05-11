@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -304,35 +303,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _openChatPage(initialPlace: place);
   }
 
-  void _simulateArSphereTap() {
-    if (!mounted) return;
-    setState(() {
-      _poiCardExitDirection = 1.0;
-      _showPoiCard = true;
-      _loadingDetails = false;
-      _poiDetails = const PlaceDetails(
-        name: 'Mock POI Test Card',
-        types: ['restaurant', 'point_of_interest'],
-        rating: 4.6,
-        userRatingsTotal: 312,
-        isOpen: true,
-        placeId: 'mock-poi-id',
-        priceLevel: 2,
-        openingWeekdayText: [
-          'Monday: 9:00 AM - 10:00 PM',
-          'Tuesday: 9:00 AM - 10:00 PM',
-          'Wednesday: 9:00 AM - 10:00 PM',
-          'Thursday: 9:00 AM - 10:00 PM',
-          'Friday: 9:00 AM - 11:00 PM',
-          'Saturday: 10:00 AM - 11:00 PM',
-          'Sunday: 10:00 AM - 9:00 PM',
-        ],
-        crowdLevel: 'Moderate',
-        recommendedPath: 'Scenic route',
-      );
-    });
-  }
-
   Future<void> _pauseAr() async {
     await _arSessionService.pause();
     _pendingController = null;
@@ -475,19 +445,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-              if (kDebugMode)
-                Positioned(
-                  top: 12,
-                  left: 16,
-                  child: SafeArea(
-                    bottom: false,
-                    child: _NeoIconButton(
-                      icon: Icons.touch_app_rounded,
-                      onTap: _simulateArSphereTap,
-                    ),
-                  ),
-                ),
-
               // ── 2D mini-map — shown only while a navigation route is active
               // AND the polyline has been successfully parsed (non-empty).
               // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
@@ -615,63 +572,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 // ═══════════════════════════════════════════════════════════════════════════
 // Neo-Brutalist UI widgets for MainCompanionScreen
 // ═══════════════════════════════════════════════════════════════════════════
-
-/// Small square icon button with white background, black border, and hard
-/// shadow — used wherever a floating action button is needed on the main screen.
-class _NeoIconButton extends StatefulWidget {
-  const _NeoIconButton({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  State<_NeoIconButton> createState() => _NeoIconButtonState();
-}
-
-class _NeoIconButtonState extends State<_NeoIconButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        widget.onTap();
-      },
-      onTapCancel: () => setState(() => _pressed = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 80),
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: NeoColors.black, width: 2),
-          boxShadow: _pressed
-              ? const [
-                  BoxShadow(
-                    color: NeoColors.black,
-                    offset: Offset(1.5, 1.5),
-                    blurRadius: 0,
-                  ),
-                ]
-              : const [
-                  BoxShadow(
-                    color: NeoColors.black,
-                    offset: Offset(3, 3),
-                    blurRadius: 0,
-                  ),
-                ],
-        ),
-        transform: _pressed
-            ? Matrix4.translationValues(1.5, 1.5, 0)
-            : Matrix4.identity(),
-        child: Icon(widget.icon, size: 20, color: NeoColors.black),
-      ),
-    );
-  }
-}
 
 class _NeoProfileIconButton extends ConsumerStatefulWidget {
   const _NeoProfileIconButton({required this.size});
