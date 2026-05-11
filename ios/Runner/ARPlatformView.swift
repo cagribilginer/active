@@ -130,6 +130,42 @@ class ARPlatformView: NSObject,
   private var depthMaterialProperty: SCNMaterialProperty?
   private var currentDisplayTransform: SCNMatrix4 = SCNMatrix4Identity
 
+  // MARK: - Temporal depth filter state
+
+  /// Metal device used to allocate the temporal EMA texture.
+  private var metalDevice: MTLDevice?
+
+  /// GPU-side filtered depth texture that replaces the raw LiDAR map for both
+  /// shader occlusion sampling and CPU-side wall-snap depth probes.
+  private var temporalDepthTexture: MTLTexture?
+
+  /// CPU mirror of the EMA — read directly when sampling depth at an anchor's
+  /// screen position to decide whether to snap (Section 3 of the plan).
+  private var temporalDepthEMA: [Float] = []
+
+  /// Per-pixel "this looks like a moving blob" counter. When a pixel's delta
+  /// stays above `kTemporalDepthBlobDeltaMeters` for more than
+  /// `kTemporalDepthBlobMaxFrames` we accept the change as a real depth
+  /// transition and resume EMA updates.
+  private var temporalDepthBlobFrames: [UInt8] = []
+
+  /// True once `temporalDepthEMA` has at least one frame of data.
+  private var temporalDepthInitialised: Bool = false
+
+  // MARK: - Plane tracking + wall-snap state
+
+  /// Vertical ARPlaneAnchors we've seen, keyed by anchor identifier.
+  private var verticalPlanes: [UUID: ARPlaneAnchor] = [:]
+
+  /// Persistent per-POI snap state — kept across frames so a snapped anchor
+  /// stays put instead of yo-yo-ing back to its raw geospatial position.
+  private struct AnchorSnapState {
+    var snappedDelta: simd_float3 = .zero
+    var isSnapped: Bool = false
+    var lastEvaluatedFrame: Int = 0
+  }
+  private var anchorSnapStates: [String: AnchorSnapState] = [:]
+
   /// Bias (metres) applied before comparing billboard depth vs LiDAR depth.
   /// Wide enough to absorb GPS/VPS horizontal placement error in dense urban
   /// areas so a beacon placed slightly behind its true wall isn't immediately
@@ -138,6 +174,48 @@ class ARPlatformView: NSObject,
 
   /// LiDAR tops out ~5 m; cap at 8 m so far-field noise never clips a distant beacon.
   private static let kOcclusionMaxRangeMeters: Float = 8.0
+
+  // MARK: - Smart-occlusion tunables (soft ghost, temporal filter, wall snap)
+
+  /// Alpha multiplier applied to fragments occluded by real-world geometry.
+  /// 0.0 == hard cull (legacy behaviour). ~0.25 keeps a translucent ghost so
+  /// the user can still see the POI through trees/poles/people.
+  private static let kOcclusionGhostAlpha: Float = 0.25
+
+  /// Frame stride for the expensive per-anchor LiDAR/snap evaluation pass.
+  /// 12 frames ≈ 5 Hz at 60 fps — matches the user-facing "every 10-15 frames"
+  /// requirement and keeps battery cost negligible.
+  private static let kOcclusionStateUpdateStride: Int = 12
+
+  /// EMA blend factor for the temporal depth filter. Lower = stickier (better
+  /// at ignoring transient blobs, slower to react to real depth changes).
+  private static let kTemporalDepthEMAAlpha: Float = 0.15
+
+  /// Per-pixel delta above which a new depth sample is treated as a potential
+  /// moving blob and (temporarily) ignored by the EMA.
+  private static let kTemporalDepthBlobDeltaMeters: Float = 0.6
+
+  /// Number of consecutive "blob" frames after which we accept the new depth
+  /// as a real persistent change (so static furniture rearranged in-scene
+  /// is eventually adopted, not permanently masked).
+  private static let kTemporalDepthBlobMaxFrames: UInt8 = 10
+
+  /// Downsampled resolution of the temporal EMA depth texture. The raw LiDAR
+  /// depth is ~256x192; 64x48 is plenty for occlusion + saves CPU/GPU work.
+  private static let kTemporalDepthWidth:  Int = 64
+  private static let kTemporalDepthHeight: Int = 48
+
+  /// LiDAR-vs-anchor distance gap that triggers a wall snap (anchor sits this
+  /// far behind a real surface, in metres).
+  private static let kWallSnapThresholdMeters: Float = 0.5
+
+  /// Distance to push the snapped anchor in front of the detected wall so it
+  /// doesn't z-fight with the surface.
+  private static let kWallSnapOffsetMeters: Float = 0.15
+
+  /// Max distance from an anchor to a vertical plane that's still considered
+  /// a valid snap target.
+  private static let kWallSnapSearchRadiusMeters: Float = 4.0
 
   // MARK: - VPS pre-session check
 
@@ -194,6 +272,7 @@ class ARPlatformView: NSObject,
     applyDepthRange()
 
     if let device = arSCNView.device ?? MTLCreateSystemDefaultDevice() {
+      metalDevice = device
       var cache: CVMetalTextureCache?
       if CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess {
         depthTextureCache = cache
@@ -719,6 +798,7 @@ class ARPlatformView: NSObject,
                 .removeValue(forKey: placeId)?
                 .removeFromParentNode()
               self.terrainPoiNodes.removeValue(forKey: placeId)
+              self.anchorSnapStates.removeValue(forKey: placeId)
               self.unregisterOcclusionMaterials(for: placeId)
               print("[ARPlatformView] ❌ placeTerrainAnchor placeId=\(placeId) failed (state=\(terrainState.rawValue))")
             }
@@ -731,6 +811,7 @@ class ARPlatformView: NSObject,
       // Roll back the placeholder node + caches if submission throws.
       terrainAnchorNodes.removeValue(forKey: placeId)?.removeFromParentNode()
       terrainPoiNodes.removeValue(forKey: placeId)
+      anchorSnapStates.removeValue(forKey: placeId)
       unregisterOcclusionMaterials(for: placeId)
       print("[ARPlatformView] ❌ placeTerrainAnchor submit failed: \(error.localizedDescription)")
       result(FlutterError(code: "TERRAIN_ANCHOR_FAILED",
@@ -755,6 +836,7 @@ class ARPlatformView: NSObject,
       garSession?.remove(garAnchor)
       terrainAnchorNodes.removeValue(forKey: anchorId)?.removeFromParentNode()
       terrainPoiNodes.removeValue(forKey: anchorId)
+      anchorSnapStates.removeValue(forKey: anchorId)
       unregisterOcclusionMaterials(for: anchorId)
       print("[ARPlatformView] Removed terrain anchor id=\(anchorId)")
       result(nil)
@@ -764,6 +846,7 @@ class ARPlatformView: NSObject,
     if let pendingNode = terrainAnchorNodes.removeValue(forKey: anchorId) {
       pendingNode.removeFromParentNode()
       terrainPoiNodes.removeValue(forKey: anchorId)
+      anchorSnapStates.removeValue(forKey: anchorId)
       unregisterOcclusionMaterials(for: anchorId)
       print("[ARPlatformView] Removed pending terrain node id=\(anchorId)")
       result(nil)
@@ -938,8 +1021,26 @@ class ARPlatformView: NSObject,
         continue
       }
 
-      let cols      = live.transform.columns
-      let anchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
+      let cols       = live.transform.columns
+      let rawAnchorPos = simd_float3(cols.3.x, cols.3.y, cols.3.z)
+
+      // Wall-snap: re-evaluate every kOcclusionStateUpdateStride frames so the
+      // expensive LiDAR depth probe + plane search don't run per frame. The
+      // last-known snap delta persists in between evaluations so a snapped
+      // anchor stays glued to the wall instead of yo-yo-ing.
+      var snap = anchorSnapStates[placeId] ?? AnchorSnapState()
+      let dueForSnapEval =
+        (frameCount &- snap.lastEvaluatedFrame) >= Self.kOcclusionStateUpdateStride
+      if dueForSnapEval {
+        snap.lastEvaluatedFrame = frameCount
+        snap = evaluateWallSnap(placeId: placeId,
+                                rawAnchorPos: rawAnchorPos,
+                                cameraPos: cameraPos,
+                                previous: snap)
+        anchorSnapStates[placeId] = snap
+      }
+
+      let anchorPos = rawAnchorPos + snap.snappedDelta
       let dist      = simd_distance(cameraPos, anchorPos)
 
       // Hard cull beyond the visible radius — skip transform copy entirely
@@ -953,8 +1054,12 @@ class ARPlatformView: NSObject,
         continue
       }
 
-      // Within range — copy the live transform onto the container.
+      // Within range — copy the live transform onto the container, then apply
+      // the wall-snap translation in world space.
       node.simdTransform = live.transform
+      if snap.isSnapped {
+        node.simdWorldPosition = anchorPos
+      }
 
       // Distance-clamped scale applies to the sphere child only so the label
       // and icon planes keep their real-world size and stay readable. (The
@@ -974,6 +1079,150 @@ class ARPlatformView: NSObject,
         terrainPoiNodes[placeId] = poi
       }
     }
+  }
+
+  /// Decides whether `placeId`'s anchor should be magnetised onto the nearest
+  /// detected vertical wall. Runs only on the throttled stride (see caller).
+  ///
+  /// Logic:
+  ///   1. Project the raw geospatial anchor position to screen space.
+  ///   2. Sample the temporal-filtered LiDAR depth at that screen point.
+  ///   3. If LiDAR sees a wall closer to the camera than the anchor by more
+  ///      than `kWallSnapThresholdMeters`, the anchor is "inside" the building.
+  ///   4. Find the nearest vertical ARPlaneAnchor whose normal faces the
+  ///      camera and project the anchor onto its surface, offset outwards by
+  ///      `kWallSnapOffsetMeters`. If no plane qualifies within
+  ///      `kWallSnapSearchRadiusMeters`, fall back to a depth-only snap
+  ///      along the camera→anchor ray.
+  ///   5. Returns the previous snap state untouched if no correction is needed
+  ///      so the anchor doesn't yo-yo.
+  private func evaluateWallSnap(
+    placeId: String,
+    rawAnchorPos: simd_float3,
+    cameraPos: simd_float3,
+    previous: AnchorSnapState
+  ) -> AnchorSnapState {
+    guard sceneDepthSupported, sceneDepthOcclusionEnabled,
+          temporalDepthInitialised else {
+      return previous
+    }
+    let viewportSize = arSCNView.bounds.size
+    guard viewportSize.width > 0, viewportSize.height > 0 else { return previous }
+
+    let projected = arSCNView.projectPoint(SCNVector3(rawAnchorPos))
+    // Behind camera or off-screen — keep last decision.
+    guard projected.z >= 0, projected.z <= 1 else { return previous }
+    let screenUV = simd_float2(
+      Float(projected.x) / Float(viewportSize.width),
+      Float(projected.y) / Float(viewportSize.height)
+    )
+    guard screenUV.x >= 0, screenUV.x <= 1,
+          screenUV.y >= 0, screenUV.y <= 1 else { return previous }
+
+    // Map screen UV → depth UV using the same affine as the shader.
+    let m = currentDisplayTransform
+    let depthUV = simd_float2(
+      Float(m.m11) * screenUV.x + Float(m.m21) * screenUV.y + Float(m.m41),
+      Float(m.m12) * screenUV.x + Float(m.m22) * screenUV.y + Float(m.m42)
+    )
+
+    guard let lidarDepth = sampleTemporalDepth(uvX: depthUV.x, uvY: depthUV.y),
+          lidarDepth > 0,
+          lidarDepth < Self.kOcclusionMaxRangeMeters else {
+      // No reliable LiDAR reading — keep prior snap (or leave as raw).
+      return previous
+    }
+
+    let anchorDist = simd_distance(cameraPos, rawAnchorPos)
+    let gap = anchorDist - lidarDepth
+    if gap < Self.kWallSnapThresholdMeters {
+      // Anchor is in front of or coincident with the visible surface — release
+      // any previously-cached snap delta so the anchor returns to its real
+      // geospatial location.
+      var released = previous
+      released.snappedDelta = .zero
+      released.isSnapped    = false
+      return released
+    }
+
+    // Direction from camera to anchor (used both to project onto a plane and
+    // as the depth-only fallback ray).
+    let dir = rawAnchorPos - cameraPos
+    let dirLen = simd_length(dir)
+    guard dirLen > 0.001 else { return previous }
+    let dirNorm = dir / dirLen
+
+    // 1) Try to snap onto a real vertical plane near the anchor.
+    if let snapped = projectOntoNearestVerticalPlane(
+      anchorPos: rawAnchorPos,
+      cameraPos: cameraPos
+    ) {
+      var next = previous
+      next.snappedDelta = snapped - rawAnchorPos
+      next.isSnapped    = true
+      return next
+    }
+
+    // 2) Fallback — pull the anchor onto the LiDAR surface along the
+    //    camera→anchor ray (no plane was detected nearby).
+    let targetDist = lidarDepth - Self.kWallSnapOffsetMeters
+    if targetDist <= 0 { return previous }
+    let snappedPos = cameraPos + dirNorm * targetDist
+    var next = previous
+    next.snappedDelta = snappedPos - rawAnchorPos
+    next.isSnapped    = true
+    return next
+  }
+
+  /// Finds the closest vertical plane to `anchorPos` (within
+  /// `kWallSnapSearchRadiusMeters`) whose normal faces the camera, then
+  /// returns the projection of the anchor onto that plane offset outwards by
+  /// `kWallSnapOffsetMeters`.
+  private func projectOntoNearestVerticalPlane(
+    anchorPos: simd_float3,
+    cameraPos: simd_float3
+  ) -> simd_float3? {
+    guard !verticalPlanes.isEmpty else { return nil }
+
+    var bestDist: Float = Self.kWallSnapSearchRadiusMeters
+    var bestProjected: simd_float3? = nil
+
+    for plane in verticalPlanes.values {
+      // Plane origin in world space is the plane's anchor transform plus its
+      // local-space `center` offset rotated into world.
+      let planeXform   = plane.transform
+      let planeOrigin  = simd_float3(planeXform.columns.3.x,
+                                     planeXform.columns.3.y,
+                                     planeXform.columns.3.z)
+      let centerLocal  = simd_float4(plane.center.x, plane.center.y, plane.center.z, 0)
+      let centerWorld  = planeOrigin + simd_make_float3(planeXform * centerLocal)
+      // ARKit plane local +Y is the surface normal.
+      let normalCol    = planeXform.columns.1
+      var normal       = simd_float3(normalCol.x, normalCol.y, normalCol.z)
+      let nLen         = simd_length(normal)
+      guard nLen > 0.001 else { continue }
+      normal /= nLen
+
+      // Only consider planes whose front face is toward the camera.
+      let toCamera = cameraPos - centerWorld
+      let camSide  = simd_dot(toCamera, normal)
+      let signedNormal = camSide >= 0 ? normal : -normal
+
+      // Signed distance from anchor to plane along the (oriented) normal.
+      let anchorOffset = simd_dot(anchorPos - centerWorld, signedNormal)
+      // Footprint check: how far the projection lands from the plane center
+      // along the plane surface — reject if outside the snap search radius.
+      let projected = anchorPos - signedNormal * anchorOffset
+      let lateral   = simd_distance(projected, centerWorld)
+      if lateral > bestDist { continue }
+
+      if lateral < bestDist {
+        bestDist = lateral
+        bestProjected = projected + signedNormal * Self.kWallSnapOffsetMeters
+      }
+    }
+
+    return bestProjected
   }
 
   // MARK: - Session teardown
@@ -1018,6 +1267,14 @@ class ARPlatformView: NSObject,
     currentDisplayTransform = SCNMatrix4Identity
     if let cache = depthTextureCache { CVMetalTextureCacheFlush(cache, 0) }
 
+    // Reset smart-occlusion / wall-snap state so a re-`initSession` starts clean.
+    temporalDepthTexture       = nil
+    temporalDepthEMA           = []
+    temporalDepthBlobFrames    = []
+    temporalDepthInitialised   = false
+    verticalPlanes.removeAll()
+    anchorSnapStates.removeAll()
+
     print("[ARPlatformView] Session teardown complete")
   }
 
@@ -1028,6 +1285,24 @@ class ARPlatformView: NSObject,
       guard anchor is ARGeoAnchor else { return nil }
     }
     return makePoiSphereNode(name: nil, tint: .cyan, iconCodePoint: nil, iconFontFamily: nil).container
+  }
+
+  /// Captures newly-detected vertical planes into `verticalPlanes` so the
+  /// wall-snap pass can find a nearest-surface target for mis-placed anchors.
+  /// Horizontal planes are ignored — sidewalk fallback is out of scope.
+  func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
+    guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .vertical else { return }
+    verticalPlanes[plane.identifier] = plane
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+    guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .vertical else { return }
+    verticalPlanes[plane.identifier] = plane
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, didRemove node: SCNNode, for anchor: ARAnchor) {
+    guard let plane = anchor as? ARPlaneAnchor else { return }
+    verticalPlanes.removeValue(forKey: plane.identifier)
   }
 
   /// Applies standard (non-X-Ray) depth-testing defaults to a POI material.
@@ -1324,10 +1599,16 @@ class ARPlatformView: NSObject,
     material.setValue(NSValue(scnMatrix4: SCNMatrix4Identity), forKey: "u_displayTransform")
     material.setValue(NSNumber(value: Self.kOcclusionDepthBiasMeters), forKey: "u_occlusionBias")
     material.setValue(NSNumber(value: Self.kOcclusionMaxRangeMeters),  forKey: "u_occlusionMaxRange")
+    material.setValue(NSNumber(value: Self.kOcclusionGhostAlpha),      forKey: "u_occlusionGhostAlpha")
+    material.setValue(NSNumber(value: 0.0),              forKey: "u_occlusionHardCull")
   }
 
-  /// Fragment shader that discards POI fragments where LiDAR reports a closer
-  /// real-world surface — provides pixel-accurate building/wall occlusion.
+  /// Fragment shader that softens POI fragments where LiDAR reports a closer
+  /// real-world surface. Instead of hard-discarding (which made trees/people
+  /// completely hide the beacon and caused harsh flicker), the fragment's
+  /// alpha is multiplied by `u_occlusionGhostAlpha` so the user still sees a
+  /// translucent "ghost" of the POI through the obstacle. Set
+  /// `u_occlusionHardCull > 0.5` to fall back to legacy discard behaviour.
   private static let occlusionFragmentModifier: String = """
   #pragma arguments
   texture2d<float, access::sample> u_depthTex;
@@ -1335,6 +1616,8 @@ class ARPlatformView: NSObject,
   float u_occlusionEnabled;
   float u_occlusionBias;
   float u_occlusionMaxRange;
+  float u_occlusionGhostAlpha;
+  float u_occlusionHardCull;
 
   #pragma body
   if (u_occlusionEnabled > 0.5) {
@@ -1351,10 +1634,16 @@ class ARPlatformView: NSObject,
                                   address::clamp_to_edge);
               float realDepth = u_depthTex.sample(s, depthUV).r;
               float fragDepth = -_surface.position.z;
-              if (realDepth > 0.0 &&
-                  realDepth < u_occlusionMaxRange &&
-                  fragDepth > realDepth + u_occlusionBias) {
-                  discard_fragment();
+              if (realDepth > 0.0 && realDepth < u_occlusionMaxRange) {
+                  float delta = fragDepth - (realDepth + u_occlusionBias);
+                  if (delta > 0.0) {
+                      if (u_occlusionHardCull > 0.5) {
+                          discard_fragment();
+                      } else {
+                          _output.color.a   *= u_occlusionGhostAlpha;
+                          _output.color.rgb  = mix(_output.color.rgb, float3(1.0), 0.15);
+                      }
+                  }
               }
           }
       }
@@ -1384,23 +1673,16 @@ class ARPlatformView: NSObject,
     depthFrameCounter &+= 1
     guard depthFrameCounter % Self.kOcclusionUpdateStride == 0 else { return }
 
-    guard let cache = depthTextureCache,
-          let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
+    guard let sceneDepth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
-    let depthMap = sceneDepth.depthMap
-    let w = CVPixelBufferGetWidth(depthMap)
-    let h = CVPixelBufferGetHeight(depthMap)
-    var cvTex: CVMetalTexture?
-    guard CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, cache, depthMap, nil, .r32Float, w, h, 0, &cvTex
-          ) == kCVReturnSuccess,
-          let cvTex,
-          let mtlTex = CVMetalTextureGetTexture(cvTex) else { return }
-
-    // Drop the previous retain before reassigning so the texture cache can
-    // recycle the backing IOSurface immediately instead of leaking it.
-    currentDepthTextureRef = nil
-    currentDepthTextureRef = cvTex
+    // Run the temporal blob-rejection EMA on the raw LiDAR depth before binding
+    // it to the occlusion shader. This is what stops moving people/cars from
+    // making the AR beacon flicker — the EMA holds the stable wall depth while
+    // transient near-camera blobs (delta > kTemporalDepthBlobDeltaMeters) are
+    // rejected until they persist for kTemporalDepthBlobMaxFrames frames.
+    guard let filteredTex = updateTemporalDepth(from: sceneDepth.depthMap) else {
+      return
+    }
 
     let viewportSize = arSCNView.bounds.size
     if viewportSize.width > 0 && viewportSize.height > 0 {
@@ -1410,20 +1692,131 @@ class ARPlatformView: NSObject,
     }
 
     if depthMaterialProperty == nil {
-      depthMaterialProperty = SCNMaterialProperty(contents: mtlTex)
+      depthMaterialProperty = SCNMaterialProperty(contents: filteredTex)
     } else {
-      depthMaterialProperty?.contents = mtlTex
+      depthMaterialProperty?.contents = filteredTex
     }
     propagateOcclusionUniforms()
 
-    // `CVMetalTextureCacheCreateTextureFromImage` accumulates backing surfaces
-    // until the cache is flushed; without this periodic flush the cache grows
-    // unbounded for the entire AR session.
-    depthCacheFlushTick &+= 1
-    if depthCacheFlushTick >= Self.kOcclusionFlushEveryNStrides {
-      depthCacheFlushTick = 0
-      CVMetalTextureCacheFlush(cache, 0)
+    // Periodic Metal texture-cache flush prevents unbounded IOSurface growth.
+    if let cache = depthTextureCache {
+      depthCacheFlushTick &+= 1
+      if depthCacheFlushTick >= Self.kOcclusionFlushEveryNStrides {
+        depthCacheFlushTick = 0
+        CVMetalTextureCacheFlush(cache, 0)
+      }
     }
+  }
+
+  /// Downsamples the raw LiDAR depth buffer into a fixed-size CPU EMA, applies
+  /// moving-blob rejection per pixel, and uploads the result to a Metal texture
+  /// that's bound to the occlusion shader in place of the raw depth map.
+  ///
+  /// Returns nil if the Metal device or pixel buffer can't be locked.
+  private func updateTemporalDepth(from depthMap: CVPixelBuffer) -> MTLTexture? {
+    guard let device = metalDevice else { return nil }
+
+    let outW = Self.kTemporalDepthWidth
+    let outH = Self.kTemporalDepthHeight
+    let pixelCount = outW * outH
+
+    if temporalDepthTexture == nil {
+      let desc = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .r32Float,
+        width: outW, height: outH,
+        mipmapped: false
+      )
+      desc.usage = [.shaderRead]
+      desc.storageMode = .shared
+      temporalDepthTexture = device.makeTexture(descriptor: desc)
+    }
+    guard let texture = temporalDepthTexture else { return nil }
+
+    if temporalDepthEMA.count != pixelCount {
+      temporalDepthEMA       = Array(repeating: 0, count: pixelCount)
+      temporalDepthBlobFrames = Array(repeating: 0, count: pixelCount)
+      temporalDepthInitialised = false
+    }
+
+    CVPixelBufferLockBaseAddress(depthMap, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(depthMap, .readOnly) }
+
+    guard let base = CVPixelBufferGetBaseAddress(depthMap) else { return nil }
+    let inW       = CVPixelBufferGetWidth(depthMap)
+    let inH       = CVPixelBufferGetHeight(depthMap)
+    let rowStride = CVPixelBufferGetBytesPerRow(depthMap) / MemoryLayout<Float>.size
+
+    let alpha     = Self.kTemporalDepthEMAAlpha
+    let blobDelta = Self.kTemporalDepthBlobDeltaMeters
+    let blobMax   = Self.kTemporalDepthBlobMaxFrames
+    let firstFrame = !temporalDepthInitialised
+
+    temporalDepthEMA.withUnsafeMutableBufferPointer { emaBuf in
+      temporalDepthBlobFrames.withUnsafeMutableBufferPointer { blobBuf in
+        let src = base.assumingMemoryBound(to: Float.self)
+        for j in 0..<outH {
+          // Sample the centre of each downsampled cell for stability.
+          let sy = min(inH - 1, (j * inH + inH / 2) / outH)
+          let rowBase = sy * rowStride
+          let outRow  = j * outW
+          for i in 0..<outW {
+            let sx = min(inW - 1, (i * inW + inW / 2) / outW)
+            let sample = src[rowBase + sx]
+            let idx = outRow + i
+
+            if firstFrame || emaBuf[idx] <= 0 {
+              emaBuf[idx]  = sample
+              blobBuf[idx] = 0
+              continue
+            }
+            if sample <= 0 {
+              // Invalid LiDAR reading — leave EMA alone.
+              continue
+            }
+
+            let diff = abs(sample - emaBuf[idx])
+            if diff > blobDelta {
+              if blobBuf[idx] >= blobMax {
+                // Persistent change — accept as the new stable depth.
+                emaBuf[idx]  = sample
+                blobBuf[idx] = 0
+              } else {
+                blobBuf[idx] &+= 1
+              }
+            } else {
+              blobBuf[idx] = 0
+              emaBuf[idx]  = emaBuf[idx] + (sample - emaBuf[idx]) * alpha
+            }
+          }
+        }
+      }
+    }
+    temporalDepthInitialised = true
+
+    temporalDepthEMA.withUnsafeBytes { rawBuf in
+      guard let baseAddr = rawBuf.baseAddress else { return }
+      let region = MTLRegionMake2D(0, 0, outW, outH)
+      texture.replace(region: region,
+                      mipmapLevel: 0,
+                      withBytes: baseAddr,
+                      bytesPerRow: outW * MemoryLayout<Float>.size)
+    }
+
+    return texture
+  }
+
+  /// CPU-side sample of the temporal EMA depth buffer at a UV coordinate.
+  /// Returns nil if the EMA isn't ready, the UV is out of range, or the
+  /// sampled pixel is invalid (zero).
+  private func sampleTemporalDepth(uvX: Float, uvY: Float) -> Float? {
+    guard temporalDepthInitialised,
+          uvX >= 0, uvX <= 1, uvY >= 0, uvY <= 1 else { return nil }
+    let w = Self.kTemporalDepthWidth
+    let h = Self.kTemporalDepthHeight
+    let x = min(w - 1, max(0, Int(uvX * Float(w))))
+    let y = min(h - 1, max(0, Int(uvY * Float(h))))
+    let v = temporalDepthEMA[y * w + x]
+    return v > 0 ? v : nil
   }
 
   private func propagateOcclusionUniforms() {
@@ -1435,6 +1828,8 @@ class ARPlatformView: NSObject,
     let xformVal   = NSValue(scnMatrix4: currentDisplayTransform)
     let biasNum    = NSNumber(value: Self.kOcclusionDepthBiasMeters)
     let rangeNum   = NSNumber(value: Self.kOcclusionMaxRangeMeters)
+    let ghostNum   = NSNumber(value: Self.kOcclusionGhostAlpha)
+    let hardCullNum = NSNumber(value: 0.0)
 
     for mat in occlusionMaterialsCache {
       if let depthProp { mat.setValue(depthProp, forKey: "u_depthTex") }
@@ -1442,6 +1837,8 @@ class ARPlatformView: NSObject,
       mat.setValue(enabledNum, forKey: "u_occlusionEnabled")
       mat.setValue(biasNum,    forKey: "u_occlusionBias")
       mat.setValue(rangeNum,   forKey: "u_occlusionMaxRange")
+      mat.setValue(ghostNum,   forKey: "u_occlusionGhostAlpha")
+      mat.setValue(hardCullNum, forKey: "u_occlusionHardCull")
     }
   }
 
