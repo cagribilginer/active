@@ -58,7 +58,7 @@ check_required_env() {
 check_required_env "AR_GEOSPATIAL_API_KEY" "$AR_GEOSPATIAL_API_KEY"
 check_required_env "BASE_URL" "$BASE_URL"
 check_required_env "GOOGLE_CLOUD_STT_API_KEY" "$GOOGLE_CLOUD_STT_API_KEY"
-check_required_env "GOOGLE_TTS_API_KEY" "$GOOGLE_TTS_API_KEY"
+check_required_env "LATEST_GEMINI_TTS_API_KEY" "$LATEST_GEMINI_TTS_API_KEY"
 check_required_env "STADIA_MAPS_API_KEY" "$STADIA_MAPS_API_KEY"
 check_required_env "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
 check_required_env "SUPABASE_URL" "$SUPABASE_URL"
@@ -68,15 +68,11 @@ if [ -s "$MISSING_ENV_TMP" ]; then
     rm -f "$MISSING_ENV_TMP"
     exit 1
 fi
-cd "$REPO_ROOT"
-
-echo "[CI] --- Step 2: Checking Environment Variables ---"
-echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
-# pubspec.yaml declares assets/keys/ — the directory MUST exist or Flutter's
-# asset bundler will fail during the Run Script build phase (PhaseScriptExecution).
 rm -f "$MISSING_ENV_TMP"
 
 echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
+# pubspec.yaml declares assets/keys/ — the directory MUST exist or Flutter's
+# asset bundler will fail during the Run Script build phase (PhaseScriptExecution).
 mkdir -p assets/keys
 if [ -n "$GCP_SERVICE_ACCOUNT_JSON" ]; then
     echo "$GCP_SERVICE_ACCOUNT_JSON" > assets/keys/gcp_credentials.json
@@ -93,6 +89,7 @@ echo "[CI] --- Step 2.6: Creating .env for Flutter asset bundler ---"
 cat > "$REPO_ROOT/.env" << EOF
 BASE_URL=${BASE_URL:-}
 GOOGLE_TTS_API_KEY=${GOOGLE_TTS_API_KEY:-}
+LATEST_GEMINI_TTS_API_KEY=${LATEST_GEMINI_TTS_API_KEY:-}
 GOOGLE_CLOUD_STT_API_KEY=${GOOGLE_CLOUD_STT_API_KEY:-}
 AR_GEOSPATIAL_API_KEY=${AR_GEOSPATIAL_API_KEY:-}
 STADIA_MAPS_API_KEY=${STADIA_MAPS_API_KEY:-}
@@ -109,7 +106,7 @@ if [ -f "$APP_ENV_PATH" ]; then
     sed -i '' "s|SUPABASE_ANON_KEY_PLACEHOLDER|$SUPABASE_ANON_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Anon Key Injected (SUPABASE_ANON_KEY_PLACEHOLDER)"
     sed -i '' "s|BASE_URL_PLACEHOLDER|$BASE_URL|g" "$APP_ENV_PATH" && echo "[CI] ✅ BASE_URL Injected (BASE_URL_PLACEHOLDER)"
     sed -i '' "s|STT_KEY_PLACEHOLDER|$GOOGLE_CLOUD_STT_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ STT Key Injected (STT_KEY_PLACEHOLDER)"
-    sed -i '' "s|TTS_KEY_PLACEHOLDER|$GOOGLE_TTS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ TTS Key Injected (TTS_KEY_PLACEHOLDER)"
+    sed -i '' "s|LATEST_GEMINI_TTS_API_KEY_PLACEHOLDER|$LATEST_GEMINI_TTS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Gemini TTS key injected (LATEST_GEMINI_TTS_API_KEY → app_env)"
     sed -i '' "s|STADIA_KEY_PLACEHOLDER|$STADIA_MAPS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Stadia Key Injected (STADIA_KEY_PLACEHOLDER)"
     sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ AR Geospatial Key Injected (AR_GEOSPATIAL_PLACEHOLDER)"
     sed -i '' "s|PLACES_KEY_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Places Key Injected (PLACES_KEY_PLACEHOLDER)"
@@ -118,7 +115,7 @@ if [ -f "$APP_ENV_PATH" ]; then
     echo "[CI] ✅ Dart app_env placeholders updated."
 
     # Quick verification: surface any placeholders still present after injection.
-    if grep -nE "SUPABASE_URL_PLACEHOLDER|SUPABASE_ANON_KEY_PLACEHOLDER|BASE_URL_PLACEHOLDER|STT_KEY_PLACEHOLDER|TTS_KEY_PLACEHOLDER|STADIA_KEY_PLACEHOLDER|AR_GEOSPATIAL_PLACEHOLDER|PLACES_KEY_PLACEHOLDER|ROUTES_KEY_PLACEHOLDER" "$APP_ENV_PATH"; then
+    if grep -nE "SUPABASE_URL_PLACEHOLDER|SUPABASE_ANON_KEY_PLACEHOLDER|BASE_URL_PLACEHOLDER|STT_KEY_PLACEHOLDER|TTS_KEY_PLACEHOLDER|LATEST_GEMINI_TTS_API_KEY_PLACEHOLDER|STADIA_KEY_PLACEHOLDER|AR_GEOSPATIAL_PLACEHOLDER|PLACES_KEY_PLACEHOLDER|ROUTES_KEY_PLACEHOLDER" "$APP_ENV_PATH"; then
         echo "[CI] ⚠️ Above placeholders are STILL present (likely missing env vars in Xcode Cloud)."
     else
         echo "[CI] ✅ No placeholders remain in $APP_ENV_PATH."

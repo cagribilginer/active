@@ -9,7 +9,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
-import 'package:active/features/voice/data/repositories/google_cloud_tts_repository_impl.dart';
+import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
+import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
@@ -274,18 +275,14 @@ void _setupHttpClient() {
   getIt.registerSingleton<http.Client>(http.Client());
 }
 
-/// Register Google Cloud TTS (gRPC SynthesizeSpeech, MP3 file playback) + repository.
-///
-/// Service account JSON: `assets/keys/gcp_credentials.json`.
+/// Register Gemini 3.1 Flash TTS (Google AI Studio REST) + [GeminiTtsRepositoryImpl].
 void _setupCloudTts() {
-  getIt.registerLazySingleton<GoogleCloudTtsRepositoryImpl>(
-    () => GoogleCloudTtsRepositoryImpl(httpClient: getIt<http.Client>()),
-  );
-
   getIt.registerLazySingleton<TtsRepository>(
-    () => getIt<GoogleCloudTtsRepositoryImpl>(),
+    () => GeminiTtsRepositoryImpl(
+      datasource: GeminiTtsDatasource(client: getIt<http.Client>()),
+    ),
   );
-  debugPrint('✅ [DI] GoogleCloudTtsRepository (SynthesizeSpeech MP3) registered');
+  debugPrint('✅ [DI] GeminiTtsRepository (gemini-3.1-flash-tts-preview) registered');
 }
 
 /// Register Voice / STT feature repositories.

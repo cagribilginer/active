@@ -15,7 +15,11 @@ abstract class TtsRepository {
   /// No-ops when [isConfigured] is `false` or [text] is blank.
   /// Throws [GeminiTtsException] (or a subtype) on API errors so callers
   /// may surface the error in the UI via [TtsState.error].
-  Future<void> speak(String text, {GeminiVoice voice});
+  Future<void> speak(
+    String text, {
+    GeminiVoice voice = GeminiVoice.defaultVoice,
+    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
+  });
 
   /// Stops any in-progress audio playback immediately.
   Future<void> stop();

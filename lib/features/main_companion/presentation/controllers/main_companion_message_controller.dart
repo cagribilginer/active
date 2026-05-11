@@ -16,7 +16,6 @@ import 'package:active/features/navigation/presentation/controllers/active_route
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 import 'package:active/features/navigation/presentation/controllers/safe_route_data_provider.dart';
-import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
 
 /// Single entry point for sending a chat turn through the ACTIVE backend.
@@ -185,7 +184,7 @@ class MainCompanionMessageController {
         }
       }
 
-      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
+      if (response.ttsText.isNotEmpty) {
         unawaited(ref.read(ttsProvider.notifier).speak(response.ttsText));
       }
 
