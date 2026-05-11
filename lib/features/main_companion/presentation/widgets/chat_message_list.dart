@@ -333,10 +333,12 @@ class _AiBubble extends StatelessWidget {
               ],
             ),
 
-            // Embedded place result cards
+            // Embedded place result cards.
+            // Show 1 card when replying to a specific place mention,
+            // up to 3 cards for general nearby / search results.
             if (message.mapPins.isNotEmpty)
               ...message.mapPins
-                  .take(3)
+                  .take(message.placeId != null ? 1 : 3)
                   .map((pin) => _InlinePlaceCard(pin: pin)),
           ],
         ),

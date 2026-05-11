@@ -115,6 +115,7 @@ class MainCompanionMessageController {
       String value, {
       required bool isStreaming,
       List<MapPinEntity> mapPins = const [],
+      String? replyToPlaceId,
     }) {
       final current = ref.read(chatMessagesProvider);
       final idx = current.indexWhere((m) => m.id == placeholderId);
@@ -124,6 +125,7 @@ class MainCompanionMessageController {
         text: value,
         isStreaming: isStreaming,
         mapPins: mapPins.isNotEmpty ? mapPins : null,
+        placeId: replyToPlaceId,
       );
       ref.read(chatMessagesProvider.notifier).state = updated;
     }
@@ -167,6 +169,7 @@ class MainCompanionMessageController {
         response.messageText,
         isStreaming: false,
         mapPins: response.mapPins,
+        replyToPlaceId: placeId,
       );
       debugPrint('[Controller] ✅ Got response from backend');
 
