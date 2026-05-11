@@ -295,7 +295,7 @@ String resolveBackendApiKey() {
 /// Read from `.env` `STADIA_MAPS_API_KEY` or
 /// `--dart-define=STADIA_MAPS_API_KEY=...`.
 String resolveStadiaMapsApiKey() {
-  const injectedValue = 'dummy';
+  const injectedValue = 'STADIA_KEY_PLACEHOLDER';
   const placeholderSentinel =
       'STADIA_KEY'
       '_PLACEHOLDER';

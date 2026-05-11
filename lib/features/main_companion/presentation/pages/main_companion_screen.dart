@@ -404,6 +404,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               ),
 
               // Overlay a placeholder when the camera is not active.
+              // The mini-map (later in the Stack) renders on top of this
+              // placeholder so it stays fully visible and usable.
               if (!_isArActive)
                 _permissionDenied
                     ? _PermissionStateView(
@@ -413,7 +415,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                           await openAppSettings();
                         },
                       )
-                    : _CameraOffPlaceholder(onEnableAr: _resumeAr),
+                    : const _CameraOffPlaceholder(),
 
               const Positioned(
                 top: 0,
@@ -445,10 +447,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-              // ── 2D mini-map — shown only while a navigation route is active
+              // ── 2D mini-map — shown whenever a navigation route is active
               // AND the polyline has been successfully parsed (non-empty).
-              // Guarding on polylinePoints.isNotEmpty prevents the 'first-go-no-map'
-              // flash where activeRouteProvider is set before geometry arrives.
+              // Guarding on polylinePoints.isNotEmpty prevents the
+              // 'first-go-no-map' flash where activeRouteProvider is set
+              // before geometry arrives.
               if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
                   false))
                 const Positioned(
@@ -1091,13 +1094,10 @@ class _ArInitializingPill extends StatelessWidget {
 
 /// Camera-off state for the Main Companion Screen.
 ///
-/// Displays a neo-brutalist card centred on a dark background with an
-/// "Enable AR Camera" CTA in [NeoColors.pastelmint], matching the Figma
-/// spec exactly.  The button fires [onEnableAr] to start AR.
+/// Displays a neo-brutalist card centred on a dark background. Use the
+/// AR toggle in the nav bar to re-enable the camera feed.
 class _CameraOffPlaceholder extends StatelessWidget {
-  const _CameraOffPlaceholder({required this.onEnableAr});
-
-  final VoidCallback onEnableAr;
+  const _CameraOffPlaceholder();
 
   @override
   Widget build(BuildContext context) {
@@ -1161,9 +1161,6 @@ class _CameraOffPlaceholder extends StatelessWidget {
                 height: 1.45,
               ),
             ),
-            const SizedBox(height: 26),
-            // ── Enable AR Camera — PASTEL MINT button ────────────────────
-            _EnableArButton(onTap: onEnableAr),
           ],
         ),
       ),
@@ -1171,72 +1168,3 @@ class _CameraOffPlaceholder extends StatelessWidget {
   }
 }
 
-class _EnableArButton extends StatefulWidget {
-  const _EnableArButton({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  State<_EnableArButton> createState() => _EnableArButtonState();
-}
-
-class _EnableArButtonState extends State<_EnableArButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) {
-        setState(() => _pressed = false);
-        widget.onTap();
-      },
-      onTapCancel: () => setState(() => _pressed = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 80),
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-        decoration: BoxDecoration(
-          color: NeoColors.pastelmint,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: NeoColors.black, width: 2),
-          boxShadow: _pressed
-              ? const [
-                  BoxShadow(
-                    color: NeoColors.black,
-                    offset: Offset(1.5, 1.5),
-                    blurRadius: 0,
-                  ),
-                ]
-              : const [
-                  BoxShadow(
-                    color: NeoColors.black,
-                    offset: Offset(4, 4),
-                    blurRadius: 0,
-                  ),
-                ],
-        ),
-        transform: _pressed
-            ? Matrix4.translationValues(2.5, 2.5, 0)
-            : Matrix4.identity(),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.camera_alt_rounded,
-              color: NeoColors.black,
-              size: 18,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Enable AR Camera',
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: NeoColors.black,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

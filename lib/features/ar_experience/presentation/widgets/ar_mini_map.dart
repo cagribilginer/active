@@ -406,10 +406,17 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
               fit: StackFit.expand,
               children: [
                 // Map rotates beneath the fixed upward arrow.
+                // Oversized by √2 so rotating corners never expose the background.
                 Transform.rotate(
                   angle: -headingRad,
                   child: IgnorePointer(
-                    child: FlutterMap(
+                    child: OverflowBox(
+                      maxWidth: widget.size * math.sqrt2,
+                      maxHeight: widget.size * math.sqrt2,
+                      child: SizedBox(
+                        width: widget.size * math.sqrt2,
+                        height: widget.size * math.sqrt2,
+                        child: FlutterMap(
                       mapController: _mapController,
                       options: MapOptions(
                         initialCenter: center,
@@ -479,12 +486,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                             ],
                           ),
                       ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-
-                // Radar grid (concentric rings + crosshair), does not rotate.
-                IgnorePointer(child: CustomPaint(painter: _RadarGridPainter())),
 
                 // Fixed upward-pointing user arrow at the centre.
                 const Center(
@@ -672,40 +678,6 @@ class _NeoCloseButtonState extends State<_NeoCloseButton> {
   }
 }
 
-class _RadarGridPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final maxRadius = size.shortestSide / 2;
-
-    final ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = Colors.white.withValues(alpha: 0.18);
-
-    for (final f in const [0.33, 0.66, 1.0]) {
-      canvas.drawCircle(center, maxRadius * f, ringPaint);
-    }
-
-    final crossPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = Colors.white.withValues(alpha: 0.12);
-    canvas.drawLine(
-      Offset(center.dx, 0),
-      Offset(center.dx, size.height),
-      crossPaint,
-    );
-    canvas.drawLine(
-      Offset(0, center.dy),
-      Offset(size.width, center.dy),
-      crossPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _RadarGridPainter oldDelegate) => false;
-}
 
 class _UserArrowPainter extends CustomPainter {
   const _UserArrowPainter();

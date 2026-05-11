@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/ar_experience/data/models/opening_status.dart';
@@ -11,6 +12,7 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/navigation/presentation/controllers/start_route_action.dart';
 import 'package:active/features/places/domain/place_category.dart';
+import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 
 /// Modal bottom sheet that lists every POI discovered within the Places
 /// fetch radius (~500 m), hosting the global category filter chips at the
@@ -246,6 +248,41 @@ class _PoiTile extends ConsumerWidget {
     return n.toString();
   }
 
+  void _showGuestWarning(BuildContext context) {
+    final overlay = Overlay.of(context, rootOverlay: true);
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (ctx) => Positioned(
+        top: MediaQuery.of(ctx).padding.top + 16,
+        left: 24,
+        right: 24,
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: NeoColors.black,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: NeoColors.limeYellow, width: 1.5),
+            ),
+            child: Text(
+              'Please log in to use this feature.',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: NeoColors.white,
+                letterSpacing: 0.1,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      ),
+    );
+    overlay.insert(entry);
+    Future.delayed(const Duration(seconds: 4), entry.remove);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final category = poi.category;
@@ -341,6 +378,10 @@ class _PoiTile extends ConsumerWidget {
           ],
           FilledButton(
             onPressed: () {
+              if (ref.read(isGuestProvider)) {
+                _showGuestWarning(context);
+                return;
+              }
               Navigator.of(context).pop();
               final initialPlace = PlaceDetails(
                 name: poi.name,
@@ -381,6 +422,10 @@ class _PoiTile extends ConsumerWidget {
           const SizedBox(width: 8),
           FilledButton(
             onPressed: () {
+              if (ref.read(isGuestProvider)) {
+                _showGuestWarning(context);
+                return;
+              }
               // Dismiss immediately; route fetch is fire-and-forget and
               // publishes its result via activeRouteProvider.
               Navigator.of(context).pop();
