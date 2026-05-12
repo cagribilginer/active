@@ -228,6 +228,54 @@ class ARPlatformView: NSObject,
   /// 30 s gives ARCore enough time to receive its first VPS network response.
   private static let vpsCheckTimeoutSeconds = 30
 
+  // MARK: - Watchdog & recovery
+
+  /// 1 Hz watchdog evaluating Geospatial init / localization progress.
+  private var watchdogTimer: Timer?
+  private var watchdogInitElapsed: Int = 0
+  private var watchdogLocalizedElapsed: Int = 0
+  private var lastHorizontalAccuracy: Double = 0
+  private var hAccStableTicks: Int = 0
+  private var softResetInProgress: Bool = false
+  private var backgroundedAt: Date?
+  private var observersRegistered: Bool = false
+  private var lastInitArgs: [String: Any]?
+
+  private static let kWatchdogInitTimeoutSeconds          = 10
+  private static let kWatchdogLocalizedNoAnchorSeconds    = 5
+  private static let kHAccStableDeltaMeters: Double       = 1.0
+  private static let kHAccStableTicksRequired: Int        = 3
+  private static let kForegroundStaleSeconds: TimeInterval = 30.0
+
+  // MARK: - Placement retry queue
+
+  /// Record of a Flutter-issued placement that may be replayed across a soft
+  /// reset. Persists until the anchor is successfully submitted to ARKit /
+  /// ARCore or explicitly removed via `removeAnchor`.
+  private struct PlacementRecord {
+    let placeId: String
+    let kind: Kind
+    let lat: Double
+    let lng: Double
+    let altitude: Double?
+    let altitudeAboveTerrain: Double
+    let displayName: String?
+    let tintHex: String?
+    let iconCodePoint: Int?
+    let iconFontFamily: String?
+    var attempts: Int
+    var lastAttempt: Date?
+
+    enum Kind { case terrain, geoAnchor }
+  }
+  private var pendingPlacements: [PlacementRecord] = []
+  private var placementRecords:  [String: PlacementRecord] = [:]
+  private var retryTimer: Timer?
+  private var lastSkipReason: String = ""
+
+  private static let kRetryIntervalSeconds: TimeInterval   = 2.0
+  private static let kMinHorizontalAccuracyMeters: Double  = 5.0
+
   // MARK: - Init
 
   init(frame: CGRect, viewId: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
@@ -244,10 +292,13 @@ class ARPlatformView: NSObject,
     setupLocationManager()
     setupGARSession()
     setupMethodChannel(messenger: messenger)
+    registerLifecycleObservers()
     verifyBundledFonts()
   }
 
   deinit {
+    unregisterLifecycleObservers()
+    clearPersistedPlacements()
     teardownSession()
     locationManager.stopUpdatingLocation()
     locationManager.stopUpdatingHeading()
@@ -256,6 +307,195 @@ class ARPlatformView: NSObject,
     methodChannel = nil
     arSCNView.delegate = nil
     arSCNView.session.delegate = nil
+  }
+
+  // MARK: - Lifecycle observers
+
+  private func registerLifecycleObservers() {
+    guard !observersRegistered else { return }
+    observersRegistered = true
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appWillEnterForeground),
+      name: UIApplication.willEnterForegroundNotification,
+      object: nil
+    )
+  }
+
+  private func unregisterLifecycleObservers() {
+    guard observersRegistered else { return }
+    observersRegistered = false
+    NotificationCenter.default.removeObserver(
+      self, name: UIApplication.didEnterBackgroundNotification, object: nil
+    )
+    NotificationCenter.default.removeObserver(
+      self, name: UIApplication.willEnterForegroundNotification, object: nil
+    )
+  }
+
+  @objc private func appDidEnterBackground() {
+    backgroundedAt = Date()
+    watchdogTimer?.invalidate()
+    watchdogTimer = nil
+    print("[ARPlatformView][Watchdog] App backgrounded — watchdog paused")
+  }
+
+  @objc private func appWillEnterForeground() {
+    print("[ARPlatformView][Watchdog] App foregrounded — running health check")
+    performHealthCheck()
+  }
+
+  /// On foreground, decide whether the existing session is healthy enough to
+  /// resume or whether a soft reset is required.
+  private func performHealthCheck() {
+    let backgroundedFor = backgroundedAt.map { Date().timeIntervalSince($0) } ?? 0
+    backgroundedAt = nil
+
+    var stale = false
+    var reason = ""
+
+    if garSession == nil {
+      stale = true; reason = "garSession_nil"
+    } else if backgroundedFor > Self.kForegroundStaleSeconds {
+      stale = true; reason = "backgrounded_too_long(\(Int(backgroundedFor))s)"
+    } else if let camera = arSCNView.session.currentFrame?.camera {
+      switch camera.trackingState {
+      case .notAvailable:
+        stale = true; reason = "tracking_not_available"
+      case .limited(let why):
+        if case .relocalizing = why {
+          stale = true; reason = "relocalizing"
+        }
+      default:
+        break
+      }
+    } else {
+      stale = true; reason = "no_current_frame"
+    }
+
+    if stale {
+      print("[ARPlatformView][Watchdog] Health check failed (\(reason)) — soft reset")
+      performSoftReset(reason: "foreground_stale:\(reason)")
+    } else {
+      print("[ARPlatformView][Watchdog] Health check passed — resuming watchdog")
+      startWatchdog()
+    }
+  }
+
+  // MARK: - Watchdog
+
+  private func startWatchdog() {
+    watchdogTimer?.invalidate()
+    watchdogInitElapsed = 0
+    watchdogLocalizedElapsed = 0
+    hAccStableTicks = 0
+    lastHorizontalAccuracy = 0
+
+    watchdogTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+      guard let self else { timer.invalidate(); return }
+      self.tickWatchdog()
+    }
+    print("[ARPlatformView][Watchdog] Started (initTimeout=\(Self.kWatchdogInitTimeoutSeconds)s, "
+          + "localizedNoAnchorTimeout=\(Self.kWatchdogLocalizedNoAnchorSeconds)s)")
+  }
+
+  private func tickWatchdog() {
+    guard !softResetInProgress else { return }
+
+    var hAcc: Double = 0
+    var earthEnabled = false
+    var earthTracking = false
+
+    if let garSess = garSession,
+       let frame   = arSCNView.session.currentFrame {
+      do {
+        let garFrame = try garSess.update(frame)
+        if let earth = garFrame.earth {
+          earthEnabled  = (earth.earthState == .enabled)
+          earthTracking = (earth.trackingState == .tracking)
+          if let geo = earth.cameraGeospatialTransform {
+            hAcc = geo.horizontalAccuracy
+          }
+        }
+      } catch {
+        // Non-fatal — fall through with default (not-tracking) values.
+      }
+    }
+
+    // 1) Initialization timeout — earth never reached .enabled.
+    if !earthEnabled {
+      watchdogInitElapsed += 1
+      if watchdogInitElapsed >= Self.kWatchdogInitTimeoutSeconds {
+        print("[ARPlatformView][Watchdog] Init timeout — earth not enabled after "
+              + "\(watchdogInitElapsed)s, forcing soft reset")
+        performSoftReset(reason: "init_timeout")
+      }
+      return
+    }
+    watchdogInitElapsed = 0
+
+    // 2) Localized but no anchors materializing — track hAcc stability.
+    if hAcc > 0 {
+      let delta = abs(hAcc - lastHorizontalAccuracy)
+      if lastHorizontalAccuracy > 0, delta < Self.kHAccStableDeltaMeters {
+        hAccStableTicks += 1
+      } else {
+        hAccStableTicks = 0
+      }
+      lastHorizontalAccuracy = hAcc
+
+      let stable = hAccStableTicks >= Self.kHAccStableTicksRequired
+      let hasPendingWork = !pendingPlacements.isEmpty
+      let noAnchorsRendered = terrainAnchorMap.isEmpty && anchorMap.isEmpty
+      if earthTracking, stable, hasPendingWork, noAnchorsRendered {
+        watchdogLocalizedElapsed += 1
+        if watchdogLocalizedElapsed >= Self.kWatchdogLocalizedNoAnchorSeconds {
+          print("[ARPlatformView][Watchdog] Localized \(watchdogLocalizedElapsed)s with hAcc=\(hAcc)m "
+                + "but no anchors rendered — forcing soft reset")
+          performSoftReset(reason: "no_anchors_localized")
+        }
+      } else {
+        watchdogLocalizedElapsed = 0
+      }
+    }
+  }
+
+  // MARK: - Soft reset
+
+  /// Tears down + rebuilds the AR/GAR sessions while preserving the placement
+  /// queue so all known anchors are replayed once accuracy recovers.
+  private func performSoftReset(reason: String) {
+    guard !softResetInProgress else { return }
+    softResetInProgress = true
+    lastSkipReason = "Reset: \(reason)"
+    print("[ARPlatformView][Watchdog] performSoftReset reason=\(reason)")
+
+    methodChannel?.invokeMethod("sessionReset", arguments: ["reason": reason])
+
+    // Snapshot persisted placements + dump any in-flight runtime queue, then
+    // re-enqueue every known record so the new session replays them.
+    let toReplay = Array(placementRecords.values)
+    pendingPlacements.removeAll()
+
+    teardownSession()
+    setupGARSession()
+    runARConfig(skipVpsCheck: (lastInitArgs?["skipVpsCheck"] as? Bool) ?? false)
+
+    pendingPlacements = toReplay
+    if !pendingPlacements.isEmpty {
+      startRetryTimer()
+    }
+
+    // Absorb back-to-back triggers (e.g. watchdog firing while we tear down).
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      self?.softResetInProgress = false
+    }
   }
 
   // MARK: - FlutterPlatformView
@@ -459,8 +699,11 @@ class ARPlatformView: NSObject,
   // MARK: - pauseSession
 
   /// Stops ARKit/GAR session activity and camera capture while keeping the
-  /// platform view alive for a fast next `initSession`.
+  /// platform view alive for a fast next `initSession`. Unlike a watchdog
+  /// soft reset, this is a user-driven stop, so we also drop the persisted
+  /// placement queue.
   private func pauseSession(result: FlutterResult) {
+    clearPersistedPlacements()
     teardownSession()
     result(nil)
   }
@@ -468,14 +711,22 @@ class ARPlatformView: NSObject,
   // MARK: - initSession
 
   private func initSession(call: FlutterMethodCall, result: FlutterResult) {
-    let args        = call.arguments as? [String: Any]
+    let args         = call.arguments as? [String: Any]
     let skipVpsCheck = args?["skipVpsCheck"] as? Bool ?? false
+    lastInitArgs = args ?? [:]
 
-    // Ensure any previous run is fully stopped before re-starting.
     teardownSession()
-    // `teardownSession` clears `garSession`; recreate it before ARKit runs again.
     setupGARSession()
+    runARConfig(skipVpsCheck: skipVpsCheck)
+    if !pendingPlacements.isEmpty { startRetryTimer() }
+    result(nil)
+  }
 
+  /// Configures + runs the underlying ARKit configuration and kicks off the
+  /// VPS pre-session check, frame feed, and watchdog. Extracted so soft
+  /// resets can reuse the exact same setup without going through the Flutter
+  /// MethodCall path.
+  private func runARConfig(skipVpsCheck: Bool) {
     let config: ARConfiguration
 
     if #available(iOS 14.0, *), ARGeoTrackingConfiguration.isSupported {
@@ -493,10 +744,6 @@ class ARPlatformView: NSObject,
       print("[ARPlatformView] Starting ARWorldTrackingConfiguration (gravity+heading fallback)")
     }
 
-    // Request LiDAR smoothedSceneDepth on supported hardware (iPhone 12 Pro+).
-    // This enables per-pixel building/wall occlusion via the fragment shader.
-    // People are NOT segmented out — the full depth map is used, so people
-    // near a POI can momentarily occlude it (natural, non-distracting behaviour).
     let wantedSemantics: ARConfiguration.FrameSemantics = [.smoothedSceneDepth]
     if type(of: config).supportsFrameSemantics(wantedSemantics) {
       config.frameSemantics.insert(.smoothedSceneDepth)
@@ -514,7 +761,7 @@ class ARPlatformView: NSObject,
     } else {
       print("[ARPlatformView] VPS pre-session check skipped (local test mode)")
     }
-    result(nil)
+    startWatchdog()
   }
 
   // MARK: - Local test sphere
@@ -664,7 +911,9 @@ class ARPlatformView: NSObject,
   // MARK: - placeAnchor
 
   /// Places an ARGeoAnchor at the given WGS-84 coordinate and renders it as
-  /// a billboard sphere.  Returns {"anchorId": String} to Flutter.
+  /// a billboard sphere. Returns {"anchorId": String} to Flutter immediately;
+  /// the actual ARKit anchor is submitted via the retry queue once accuracy
+  /// is high enough.
   private func placeAnchor(call: FlutterMethodCall, result: FlutterResult) {
     guard
       let args = call.arguments as? [String: Any],
@@ -677,9 +926,6 @@ class ARPlatformView: NSObject,
       return
     }
 
-    let altitude = args["altitude"] as? Double
-    let coord    = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-
     guard #available(iOS 14.0, *) else {
       result(FlutterError(code: "IOS_VERSION",
                           message: "ARGeoAnchor requires iOS 14+",
@@ -687,19 +933,27 @@ class ARPlatformView: NSObject,
       return
     }
 
-    let anchor: ARGeoAnchor
-    if let alt = altitude {
-      anchor = ARGeoAnchor(coordinate: coord, altitude: alt)
-    } else {
-      anchor = ARGeoAnchor(coordinate: coord)   // terrain-relative
-    }
-
-    arSCNView.session.add(anchor: anchor)
-
+    let altitude = args["altitude"] as? Double
     let anchorId = UUID().uuidString
-    anchorMap[anchorId] = anchor
-    let altDesc = altitude.map { String($0) } ?? "terrain"
-    print("[ARPlatformView] ✅ placeAnchor id=\(anchorId) lat=\(lat) lng=\(lng) alt=\(altDesc)")
+    let record = PlacementRecord(
+      placeId: anchorId,
+      kind: .geoAnchor,
+      lat: lat,
+      lng: lng,
+      altitude: altitude,
+      altitudeAboveTerrain: 0,
+      displayName: nil,
+      tintHex: nil,
+      iconCodePoint: nil,
+      iconFontFamily: nil,
+      attempts: 0,
+      lastAttempt: nil
+    )
+    placementRecords[anchorId] = record
+    pendingPlacements.append(record)
+    print("[ARPlatformView] placeAnchor queued id=\(anchorId) lat=\(lat) lng=\(lng) alt=\(altitude.map { String($0) } ?? "terrain")")
+    startRetryTimer()
+    drainPendingPlacements()
     result(["anchorId": anchorId])
   }
 
@@ -730,61 +984,165 @@ class ARPlatformView: NSObject,
     }
 
     let altitudeAboveTerrain = args["altitudeAboveTerrain"] as? Double ?? 2.5
-    let displayName         = args["name"] as? String
-    let tintColor           = (args["colorHex"] as? String).flatMap(UIColor.fromHex) ?? .cyan
-    // Category-Driven Discovery: Flutter forwards IconData.codePoint + fontFamily
-    // so the native billboard can draw the Material Icon glyph on top of the
-    // tinted disc. Nil-safe — omitting both falls back to the plain tinted
-    // circle used by the legacy path.
-    let iconCodePoint   = args["iconCodePoint"] as? Int
-    let iconFontFamily  = args["iconFontFamily"] as? String ?? "MaterialIcons"
+    let displayName    = args["name"] as? String
+    let tintHex        = args["colorHex"] as? String
+    let iconCodePoint  = args["iconCodePoint"] as? Int
+    let iconFontFamily = args["iconFontFamily"] as? String ?? "MaterialIcons"
 
-    // Diagnostic: confirm icon parameters arrived from Flutter intact.
     if let cp = iconCodePoint {
       print("[ARPlatformView] placeTerrainAnchor '\(placeId)' "
             + "— iconCodePoint=0x\(String(cp, radix: 16)) "
-            + "fontFamily='\(iconFontFamily)' "
-            + "colorHex='\(args["colorHex"] as? String ?? "nil")'")
+            + "fontFamily='\(iconFontFamily)' colorHex='\(tintHex ?? "nil")'")
     } else {
       print("[ARPlatformView] placeTerrainAnchor '\(placeId)' "
             + "— no iconCodePoint received (plain disc will be rendered)")
     }
 
-    guard let garSess = garSession else {
-      result(FlutterError(code: "GAR_NOT_READY",
-                          message: "GARSession is not initialised",
-                          details: nil))
+    let record = PlacementRecord(
+      placeId: placeId,
+      kind: .terrain,
+      lat: lat,
+      lng: lng,
+      altitude: nil,
+      altitudeAboveTerrain: altitudeAboveTerrain,
+      displayName: displayName,
+      tintHex: tintHex,
+      iconCodePoint: iconCodePoint,
+      iconFontFamily: iconFontFamily,
+      attempts: 0,
+      lastAttempt: nil
+    )
+    placementRecords[placeId] = record
+    pendingPlacements.append(record)
+    startRetryTimer()
+    drainPendingPlacements()
+    result(["anchorId": placeId])
+  }
+
+  // MARK: - Retry queue
+
+  /// (Re)starts the 2 s drain timer. Self-invalidates when the queue empties.
+  private func startRetryTimer() {
+    guard retryTimer == nil, !pendingPlacements.isEmpty else { return }
+    retryTimer = Timer.scheduledTimer(
+      withTimeInterval: Self.kRetryIntervalSeconds, repeats: true
+    ) { [weak self] timer in
+      guard let self else { timer.invalidate(); return }
+      if self.pendingPlacements.isEmpty {
+        timer.invalidate()
+        self.retryTimer = nil
+        return
+      }
+      self.drainPendingPlacements()
+    }
+    print("[ARPlatformView][Watchdog] Retry timer started (interval=\(Self.kRetryIntervalSeconds)s)")
+  }
+
+  /// Reads the current GARSession accuracy/earth state and submits queued
+  /// placements that pass the confidence gate. Updates `lastSkipReason` for
+  /// any record that's left waiting.
+  private func drainPendingPlacements() {
+    guard !pendingPlacements.isEmpty else { return }
+
+    // Sample the current geospatial state once per drain pass.
+    var hAcc: Double = 0
+    var earthEnabled = false
+    var earthTracking = false
+    if let garSess = garSession,
+       let frame   = arSCNView.session.currentFrame {
+      do {
+        let garFrame = try garSess.update(frame)
+        if let earth = garFrame.earth {
+          earthEnabled  = (earth.earthState == .enabled)
+          earthTracking = (earth.trackingState == .tracking)
+          if let geo = earth.cameraGeospatialTransform {
+            hAcc = geo.horizontalAccuracy
+          }
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    if garSession == nil {
+      lastSkipReason = "Skip: Session Not Ready"
+      print("[ARPlatformView][Watchdog] drain skipped — \(lastSkipReason)")
+      return
+    }
+    if !earthEnabled {
+      lastSkipReason = "Skip: earth not enabled"
+      print("[ARPlatformView][Watchdog] drain skipped — \(lastSkipReason)")
+      return
+    }
+    if vpsAvailability == "Unavailable" {
+      lastSkipReason = "Skip: VPS unavailable"
+      print("[ARPlatformView][Watchdog] drain skipped — \(lastSkipReason)")
+      return
+    }
+    if !earthTracking || hAcc <= 0 || hAcc > Self.kMinHorizontalAccuracyMeters {
+      lastSkipReason = String(format: "Skip: Low Accuracy (hAcc=%.2fm)", hAcc)
+      print("[ARPlatformView][Watchdog] drain skipped — \(lastSkipReason)")
       return
     }
 
-    // Pre-spawn the POI sphere so we have something to update each frame
-    // once the terrain resolution completes.  Hidden until first tracking pose.
-    let built = makePoiSphereNode(
-      name: displayName,
-      tint: tintColor,
-      iconCodePoint: iconCodePoint,
-      iconFontFamily: iconFontFamily
-    )
-    let node = built.container
-    node.name     = placeId
-    node.isHidden = true
-    arSCNView.scene.rootNode.addChildNode(node)
-    terrainAnchorNodes[placeId] = node
-    terrainPoiNodes[placeId] = PoiNodes(
-      container: node,
-      sphere:    built.sphere,
-      label:     built.label,
-      icon:      built.icon
-    )
-    registerOcclusionMaterials(for: placeId, container: node)
+    let snapshot = pendingPlacements
+    pendingPlacements.removeAll()
+    for var record in snapshot {
+      record.attempts += 1
+      record.lastAttempt = Date()
+      placementRecords[record.placeId] = record
 
-    let coord  = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+      let submitted: Bool
+      switch record.kind {
+      case .terrain:   submitted = submitTerrainPlacement(record)
+      case .geoAnchor: submitted = submitGeoAnchorPlacement(record)
+      }
+      if !submitted {
+        pendingPlacements.append(record)
+      } else {
+        lastSkipReason = "Submitted: \(record.placeId)"
+      }
+    }
+    if pendingPlacements.isEmpty {
+      retryTimer?.invalidate()
+      retryTimer = nil
+    }
+  }
+
+  /// Builds the placeholder POI node and submits the terrain anchor to ARCore.
+  /// Returns true if submission succeeded (record can be dropped from queue).
+  private func submitTerrainPlacement(_ record: PlacementRecord) -> Bool {
+    guard let garSess = garSession else { return false }
+
+    let placeId = record.placeId
+    // Avoid duplicate node/anchor if a previous attempt already created them.
+    if terrainAnchorNodes[placeId] == nil {
+      let tintColor = record.tintHex.flatMap(UIColor.fromHex) ?? .cyan
+      let built = makePoiSphereNode(
+        name: record.displayName,
+        tint: tintColor,
+        iconCodePoint: record.iconCodePoint,
+        iconFontFamily: record.iconFontFamily
+      )
+      let node = built.container
+      node.name     = placeId
+      node.isHidden = true
+      arSCNView.scene.rootNode.addChildNode(node)
+      terrainAnchorNodes[placeId] = node
+      terrainPoiNodes[placeId] = PoiNodes(
+        container: node,
+        sphere:    built.sphere,
+        label:     built.label,
+        icon:      built.icon
+      )
+      registerOcclusionMaterials(for: placeId, container: node)
+    }
+
+    let coord = CLLocationCoordinate2D(latitude: record.lat, longitude: record.lng)
     let identityRot = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
 
     do {
       _ = try garSess.createAnchorOnTerrain(
         coordinate: coord,
-        altitudeAboveTerrain: altitudeAboveTerrain,
+        altitudeAboveTerrain: record.altitudeAboveTerrain,
         eastUpSouthQAnchor: identityRot,
         completionHandler: { [weak self] anchor, terrainState in
           guard let self else { return }
@@ -793,31 +1151,59 @@ class ARPlatformView: NSObject,
               self.terrainAnchorMap[placeId] = anchor
               print("[ARPlatformView] ✅ placeTerrainAnchor placeId=\(placeId) resolved (state=\(terrainState.rawValue))")
             } else {
-              // Resolution failed — drop the placeholder node + caches.
+              // Resolution failed — drop the placeholder node + caches and
+              // re-queue so the next confidence-gated pass retries it.
               self.terrainAnchorNodes
                 .removeValue(forKey: placeId)?
                 .removeFromParentNode()
               self.terrainPoiNodes.removeValue(forKey: placeId)
               self.anchorSnapStates.removeValue(forKey: placeId)
               self.unregisterOcclusionMaterials(for: placeId)
-              print("[ARPlatformView] ❌ placeTerrainAnchor placeId=\(placeId) failed (state=\(terrainState.rawValue))")
+              if let rec = self.placementRecords[placeId] {
+                self.pendingPlacements.append(rec)
+                self.startRetryTimer()
+              }
+              self.lastSkipReason = "Skip: terrain resolve failed(\(terrainState.rawValue))"
+              print("[ARPlatformView] ❌ placeTerrainAnchor placeId=\(placeId) failed (state=\(terrainState.rawValue)) — re-queued")
             }
           }
         }
       )
-      print("[ARPlatformView] placeTerrainAnchor placeId=\(placeId) lat=\(lat) lng=\(lng) altAbove=\(altitudeAboveTerrain) submitted")
-      result(["anchorId": placeId])
+      print("[ARPlatformView] placeTerrainAnchor placeId=\(placeId) lat=\(record.lat) lng=\(record.lng) altAbove=\(record.altitudeAboveTerrain) submitted (attempt #\(record.attempts))")
+      return true
     } catch {
-      // Roll back the placeholder node + caches if submission throws.
       terrainAnchorNodes.removeValue(forKey: placeId)?.removeFromParentNode()
       terrainPoiNodes.removeValue(forKey: placeId)
       anchorSnapStates.removeValue(forKey: placeId)
       unregisterOcclusionMaterials(for: placeId)
-      print("[ARPlatformView] ❌ placeTerrainAnchor submit failed: \(error.localizedDescription)")
-      result(FlutterError(code: "TERRAIN_ANCHOR_FAILED",
-                          message: error.localizedDescription,
-                          details: nil))
+      lastSkipReason = "Skip: terrain submit threw (\(error.localizedDescription))"
+      print("[ARPlatformView] ❌ placeTerrainAnchor submit failed: \(error.localizedDescription) — will retry")
+      return false
     }
+  }
+
+  /// Submits an ARGeoAnchor for an iOS 14+ VPS-backed placement record.
+  private func submitGeoAnchorPlacement(_ record: PlacementRecord) -> Bool {
+    guard #available(iOS 14.0, *) else { return false }
+    let coord = CLLocationCoordinate2D(latitude: record.lat, longitude: record.lng)
+    let anchor: ARGeoAnchor
+    if let alt = record.altitude {
+      anchor = ARGeoAnchor(coordinate: coord, altitude: alt)
+    } else {
+      anchor = ARGeoAnchor(coordinate: coord)
+    }
+    arSCNView.session.add(anchor: anchor)
+    anchorMap[record.placeId] = anchor
+    let altDesc = record.altitude.map { String($0) } ?? "terrain"
+    print("[ARPlatformView] ✅ placeAnchor submitted id=\(record.placeId) lat=\(record.lat) lng=\(record.lng) alt=\(altDesc) (attempt #\(record.attempts))")
+    return true
+  }
+
+  private func clearPersistedPlacements() {
+    placementRecords.removeAll()
+    pendingPlacements.removeAll()
+    retryTimer?.invalidate()
+    retryTimer = nil
   }
 
   // MARK: - removeAnchor
@@ -830,6 +1216,10 @@ class ARPlatformView: NSObject,
       result(FlutterError(code: "BAD_ARGS", message: "anchorId is required", details: nil))
       return
     }
+
+    // Drop any pending placement record so the retry queue won't resurrect it.
+    placementRecords.removeValue(forKey: anchorId)
+    pendingPlacements.removeAll { $0.placeId == anchorId }
 
     // Terrain anchor path — owned by GARSession + a manually-placed SCNNode.
     if let garAnchor = terrainAnchorMap.removeValue(forKey: anchorId) {
@@ -1228,22 +1618,31 @@ class ARPlatformView: NSObject,
   // MARK: - Session teardown
 
   /// Fully stops timers and ARKit state so a fresh session can be created.
+  /// Preserves `placementRecords` + `pendingPlacements` so a watchdog-driven
+  /// soft reset can replay them after the new session comes up. Use
+  /// `clearPersistedPlacements()` for user-driven stops.
   private func teardownSession() {
     arFrameTimer?.invalidate()
     arFrameTimer = nil
     vpsCheckTimer?.invalidate()
     vpsCheckTimer = nil
+    watchdogTimer?.invalidate()
+    watchdogTimer = nil
     vpsCheckElapsed = 0
     frameCount = 0
+    watchdogInitElapsed = 0
+    watchdogLocalizedElapsed = 0
+    hAccStableTicks = 0
+    lastHorizontalAccuracy = 0
 
-    if let anchors = arSCNView.session.currentFrame?.anchors {
-      for anchor in anchors {
-        arSCNView.session.remove(anchor: anchor)
-      }
+    // Explicitly remove every ARGeoAnchor we tracked — currentFrame.anchors
+    // can be nil during a session interruption, which would otherwise leak
+    // stale anchors into the next session.
+    for (_, anchor) in anchorMap {
+      arSCNView.session.remove(anchor: anchor)
     }
     anchorMap.removeAll()
 
-    // Drop any in-flight terrain anchors and their billboards.
     for node in terrainAnchorNodes.values {
       node.removeFromParentNode()
     }
@@ -1265,7 +1664,18 @@ class ARPlatformView: NSObject,
     currentDepthTextureRef = nil
     depthMaterialProperty = nil
     currentDisplayTransform = SCNMatrix4Identity
+
+    // Fully recreate the Metal texture cache. A bare `flush` doesn't release
+    // the IOSurface backing of previously-vended textures, which has been
+    // observed to corrupt subsequent depth uploads after a soft reset.
     if let cache = depthTextureCache { CVMetalTextureCacheFlush(cache, 0) }
+    depthTextureCache = nil
+    if let device = metalDevice {
+      var cache: CVMetalTextureCache?
+      if CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess {
+        depthTextureCache = cache
+      }
+    }
 
     // Reset smart-occlusion / wall-snap state so a re-`initSession` starts clean.
     temporalDepthTexture       = nil
@@ -1275,7 +1685,12 @@ class ARPlatformView: NSObject,
     verticalPlanes.removeAll()
     anchorSnapStates.removeAll()
 
-    print("[ARPlatformView] Session teardown complete")
+    // Drop runtime-only retry timer; the queue and records themselves are
+    // preserved for soft-reset replay.
+    retryTimer?.invalidate()
+    retryTimer = nil
+
+    print("[ARPlatformView] Session teardown complete (pending=\(pendingPlacements.count), persisted=\(placementRecords.count))")
   }
 
   // MARK: - ARSCNViewDelegate — sphere rendering
@@ -1987,6 +2402,8 @@ class ARPlatformView: NSObject,
       "vpsAvailability"     : vpsAvailability,
       "earthState"          : earthState,
       "sceneDepthSupported" : sceneDepthSupported,
+      "lastSkipReason"      : lastSkipReason,
+      "pendingPlacements"   : pendingPlacements.count,
     ] as [String: Any])
   }
 
