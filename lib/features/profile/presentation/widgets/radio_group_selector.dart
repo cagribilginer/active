@@ -16,18 +16,20 @@ class RadioGroupSelector<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: options.map((option) {
-        return RadioListTile<T>(
-          value: option,
-          groupValue: value,
-          onChanged: (next) {
-            if (next != null) onChanged(next);
-          },
-          title: Text(labelFor(option)),
-          contentPadding: EdgeInsets.zero,
-        );
-      }).toList(growable: false),
+    return RadioGroup<T>(
+      groupValue: value,
+      onChanged: (next) {
+        if (next != null) onChanged(next);
+      },
+      child: Column(
+        children: options.map((option) {
+          return RadioListTile<T>(
+            value: option,
+            title: Text(labelFor(option)),
+            contentPadding: EdgeInsets.zero,
+          );
+        }).toList(growable: false),
+      ),
     );
   }
 }
