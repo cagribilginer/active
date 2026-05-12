@@ -161,10 +161,15 @@ class ARPlatformView: NSObject,
   /// stays put instead of yo-yo-ing back to its raw geospatial position.
   private struct AnchorSnapState {
     var snappedDelta: simd_float3 = .zero
+    var targetDelta: simd_float3 = .zero
     var isSnapped: Bool = false
     var lastEvaluatedFrame: Int = 0
+    var lerpStartTime: CFTimeInterval = 0
   }
   private var anchorSnapStates: [String: AnchorSnapState] = [:]
+
+  /// Tracks when each vertical plane was first observed (for persistence filter).
+  private var planeFirstSeenTime: [UUID: CFTimeInterval] = [:]
 
   /// Bias (metres) applied before comparing billboard depth vs LiDAR depth.
   /// Wide enough to absorb GPS/VPS horizontal placement error in dense urban
@@ -216,6 +221,21 @@ class ARPlatformView: NSObject,
   /// Max distance from an anchor to a vertical plane that's still considered
   /// a valid snap target.
   private static let kWallSnapSearchRadiusMeters: Float = 4.0
+
+  /// Max snap distance — anchor never moves more than this from its original
+  /// geospatial position regardless of detected surfaces.
+  private static let kWallSnapMaxDeltaMeters: Float = 2.5
+
+  /// Camera safety zone — ignore LiDAR/plane surfaces closer than this to the
+  /// camera (filters out passing cars, pedestrians, held objects).
+  private static let kCameraSafetyZoneMeters: Float = 3.5
+
+  /// Minimum seconds a vertical plane must persist before it qualifies as a
+  /// snap target.
+  private static let kPlaneMinPersistenceSeconds: CFTimeInterval = 2.0
+
+  /// Duration (seconds) over which a snap delta lerps to its target position.
+  private static let kSnapLerpDuration: CFTimeInterval = 0.5
 
   // MARK: - VPS pre-session check
 
@@ -1430,8 +1450,24 @@ class ARPlatformView: NSObject,
         anchorSnapStates[placeId] = snap
       }
 
+      // Smooth lerp: interpolate snappedDelta toward targetDelta over kSnapLerpDuration.
+      if snap.isSnapped {
+        let elapsed = CACurrentMediaTime() - snap.lerpStartTime
+        let t = Float(min(elapsed / Self.kSnapLerpDuration, 1.0))
+        snap.snappedDelta = simd_mix(snap.snappedDelta, snap.targetDelta, simd_float3(repeating: t))
+        anchorSnapStates[placeId] = snap
+      } else if simd_length(snap.snappedDelta) > 0.001 {
+        // Lerp back to zero when releasing snap.
+        let elapsed = CACurrentMediaTime() - snap.lerpStartTime
+        let t = Float(min(elapsed / Self.kSnapLerpDuration, 1.0))
+        snap.snappedDelta = simd_mix(snap.snappedDelta, .zero, simd_float3(repeating: t))
+        anchorSnapStates[placeId] = snap
+      }
+
       let anchorPos = rawAnchorPos + snap.snappedDelta
-      let dist      = simd_distance(cameraPos, anchorPos)
+      // Scale uses the original geospatial distance, not snapped distance, to
+      // prevent anchors from appearing oversized when snapped to close surfaces.
+      let dist      = simd_distance(cameraPos, rawAnchorPos)
 
       // Hard cull beyond the visible radius — skip transform copy entirely
       // so distant anchors pay zero per-frame cost.
@@ -1447,7 +1483,7 @@ class ARPlatformView: NSObject,
       // Within range — copy the live transform onto the container, then apply
       // the wall-snap translation in world space.
       node.simdTransform = live.transform
-      if snap.isSnapped {
+      if snap.isSnapped || simd_length(snap.snappedDelta) > 0.001 {
         node.simdWorldPosition = anchorPos
       }
 
@@ -1519,48 +1555,74 @@ class ARPlatformView: NSObject,
     guard let lidarDepth = sampleTemporalDepth(uvX: depthUV.x, uvY: depthUV.y),
           lidarDepth > 0,
           lidarDepth < Self.kOcclusionMaxRangeMeters else {
-      // No reliable LiDAR reading — keep prior snap (or leave as raw).
       return previous
+    }
+
+    // Camera safety zone: ignore surfaces too close to the user.
+    if lidarDepth < Self.kCameraSafetyZoneMeters {
+      var released = previous
+      released.targetDelta  = .zero
+      released.isSnapped    = false
+      released.lerpStartTime = CACurrentMediaTime()
+      return released
     }
 
     let anchorDist = simd_distance(cameraPos, rawAnchorPos)
     let gap = anchorDist - lidarDepth
     if gap < Self.kWallSnapThresholdMeters {
-      // Anchor is in front of or coincident with the visible surface — release
-      // any previously-cached snap delta so the anchor returns to its real
-      // geospatial location.
       var released = previous
-      released.snappedDelta = .zero
+      released.targetDelta  = .zero
       released.isSnapped    = false
+      released.lerpStartTime = CACurrentMediaTime()
       return released
     }
 
-    // Direction from camera to anchor (used both to project onto a plane and
-    // as the depth-only fallback ray).
     let dir = rawAnchorPos - cameraPos
     let dirLen = simd_length(dir)
     guard dirLen > 0.001 else { return previous }
     let dirNorm = dir / dirLen
 
-    // 1) Try to snap onto a real vertical plane near the anchor.
+    var candidateDelta: simd_float3 = .zero
+    var found = false
+
+    // 1) Try to snap onto a persistent, classified .wall plane.
     if let snapped = projectOntoNearestVerticalPlane(
       anchorPos: rawAnchorPos,
       cameraPos: cameraPos
     ) {
-      var next = previous
-      next.snappedDelta = snapped - rawAnchorPos
-      next.isSnapped    = true
-      return next
+      candidateDelta = snapped - rawAnchorPos
+      found = true
     }
 
-    // 2) Fallback — pull the anchor onto the LiDAR surface along the
-    //    camera→anchor ray (no plane was detected nearby).
-    let targetDist = lidarDepth - Self.kWallSnapOffsetMeters
-    if targetDist <= 0 { return previous }
-    let snappedPos = cameraPos + dirNorm * targetDist
+    // 2) Fallback — pull along camera→anchor ray to LiDAR surface.
+    if !found {
+      let targetDist = lidarDepth - Self.kWallSnapOffsetMeters
+      if targetDist <= 0 { return previous }
+      let snappedPos = cameraPos + dirNorm * targetDist
+      candidateDelta = snappedPos - rawAnchorPos
+      found = true
+    }
+
+    // Max snap distance: clamp the delta so the anchor never jumps too far.
+    let deltaLen = simd_length(candidateDelta)
+    if deltaLen > Self.kWallSnapMaxDeltaMeters {
+      candidateDelta = simd_normalize(candidateDelta) * Self.kWallSnapMaxDeltaMeters
+    }
+
+    // Also reject if the snapped position would land inside the camera safety zone.
+    let snappedWorldPos = rawAnchorPos + candidateDelta
+    if simd_distance(cameraPos, snappedWorldPos) < Self.kCameraSafetyZoneMeters {
+      var released = previous
+      released.targetDelta   = .zero
+      released.isSnapped     = false
+      released.lerpStartTime = CACurrentMediaTime()
+      return released
+    }
+
     var next = previous
-    next.snappedDelta = snappedPos - rawAnchorPos
-    next.isSnapped    = true
+    next.targetDelta   = candidateDelta
+    next.isSnapped     = true
+    next.lerpStartTime = CACurrentMediaTime()
     return next
   }
 
@@ -1577,31 +1639,34 @@ class ARPlatformView: NSObject,
     var bestDist: Float = Self.kWallSnapSearchRadiusMeters
     var bestProjected: simd_float3? = nil
 
+    let now = CACurrentMediaTime()
+
     for plane in verticalPlanes.values {
-      // Plane origin in world space is the plane's anchor transform plus its
-      // local-space `center` offset rotated into world.
+      // Confidence filter: only snap to planes classified as .wall that have
+      // persisted for at least kPlaneMinPersistenceSeconds.
+      if plane.classification != .wall { continue }
+      if let firstSeen = planeFirstSeenTime[plane.identifier],
+         (now - firstSeen) < Self.kPlaneMinPersistenceSeconds {
+        continue
+      }
+
       let planeXform   = plane.transform
       let planeOrigin  = simd_float3(planeXform.columns.3.x,
                                      planeXform.columns.3.y,
                                      planeXform.columns.3.z)
       let centerLocal  = simd_float4(plane.center.x, plane.center.y, plane.center.z, 0)
       let centerWorld  = planeOrigin + simd_make_float3(planeXform * centerLocal)
-      // ARKit plane local +Y is the surface normal.
       let normalCol    = planeXform.columns.1
       var normal       = simd_float3(normalCol.x, normalCol.y, normalCol.z)
       let nLen         = simd_length(normal)
       guard nLen > 0.001 else { continue }
       normal /= nLen
 
-      // Only consider planes whose front face is toward the camera.
       let toCamera = cameraPos - centerWorld
       let camSide  = simd_dot(toCamera, normal)
       let signedNormal = camSide >= 0 ? normal : -normal
 
-      // Signed distance from anchor to plane along the (oriented) normal.
       let anchorOffset = simd_dot(anchorPos - centerWorld, signedNormal)
-      // Footprint check: how far the projection lands from the plane center
-      // along the plane surface — reject if outside the snap search radius.
       let projected = anchorPos - signedNormal * anchorOffset
       let lateral   = simd_distance(projected, centerWorld)
       if lateral > bestDist { continue }
@@ -1683,6 +1748,7 @@ class ARPlatformView: NSObject,
     temporalDepthBlobFrames    = []
     temporalDepthInitialised   = false
     verticalPlanes.removeAll()
+    planeFirstSeenTime.removeAll()
     anchorSnapStates.removeAll()
 
     // Drop runtime-only retry timer; the queue and records themselves are
@@ -1708,6 +1774,9 @@ class ARPlatformView: NSObject,
   func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
     guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .vertical else { return }
     verticalPlanes[plane.identifier] = plane
+    if planeFirstSeenTime[plane.identifier] == nil {
+      planeFirstSeenTime[plane.identifier] = CACurrentMediaTime()
+    }
   }
 
   func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
@@ -1718,6 +1787,7 @@ class ARPlatformView: NSObject,
   func renderer(_ renderer: SCNSceneRenderer, didRemove node: SCNNode, for anchor: ARAnchor) {
     guard let plane = anchor as? ARPlaneAnchor else { return }
     verticalPlanes.removeValue(forKey: plane.identifier)
+    planeFirstSeenTime.removeValue(forKey: plane.identifier)
   }
 
   /// Applies standard (non-X-Ray) depth-testing defaults to a POI material.
