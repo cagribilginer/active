@@ -31,6 +31,7 @@ class CompanionInputBar extends ConsumerStatefulWidget {
     this.chatMode = false,
     this.onDismiss,
     this.singleTapMic = false,
+    this.onMicActivated,
   });
 
   final TextEditingController controller;
@@ -41,6 +42,10 @@ class CompanionInputBar extends ConsumerStatefulWidget {
   final bool chatMode;
   final VoidCallback? onDismiss;
   final bool singleTapMic;
+
+  /// Called synchronously when the AR-bar mic is pressed (before STT starts).
+  /// Use this to inject a place mention into the text field.
+  final VoidCallback? onMicActivated;
 
   @override
   ConsumerState<CompanionInputBar> createState() => _CompanionInputBarState();
@@ -178,9 +183,12 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
               singleTapMic: widget.singleTapMic,
               onTapDown: aiInProgress
                   ? () {}
-                  : () => ref
-                        .read(voiceControllerNotifierProvider.notifier)
-                        .startHoldToTalk(),
+                  : () {
+                      widget.onMicActivated?.call();
+                      ref
+                          .read(voiceControllerNotifierProvider.notifier)
+                          .startHoldToTalk();
+                    },
               onTapUp: aiInProgress
                   ? () {}
                   : () => ref
@@ -301,9 +309,12 @@ class _CompanionInputBarState extends ConsumerState<CompanionInputBar> {
                   singleTapMic: false,
                   onTapDown: aiInProgress
                       ? () {}
-                      : () => ref
-                            .read(voiceControllerNotifierProvider.notifier)
-                            .startHoldToTalk(),
+                      : () {
+                          widget.onMicActivated?.call();
+                          ref
+                              .read(voiceControllerNotifierProvider.notifier)
+                              .startHoldToTalk();
+                        },
                   onTapUp: aiInProgress
                       ? () {}
                       : () => ref

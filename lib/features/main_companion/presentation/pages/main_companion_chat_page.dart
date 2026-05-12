@@ -11,6 +11,7 @@ import 'package:active/features/main_companion/presentation/controllers/main_com
 import 'package:active/features/main_companion/presentation/utils/poi_suggestion_generator.dart';
 import 'package:active/features/main_companion/presentation/widgets/chat_message_list.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/main_companion/presentation/widgets/mention_text_editing_controller.dart';
 import 'package:active/features/main_companion/presentation/widgets/safe_route_card.dart';
 import 'package:active/features/navigation/data/models/safe_navigate_response.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
@@ -32,7 +33,7 @@ class MainCompanionChatPage extends ConsumerStatefulWidget {
 }
 
 class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
-  late final _MentionTextEditingController _inputController;
+  late final MentionTextEditingController _inputController;
   Timer? _autoSendTimer;
   late final dynamic _voiceNotifier;
 
@@ -50,7 +51,7 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
 
     final place = widget.initialPlace;
     final mention = place != null ? '@${place.name} ' : null;
-    _inputController = _MentionTextEditingController(mention: mention);
+    _inputController = MentionTextEditingController(mention: mention);
     if (place != null) {
       _initialPlaceId = place.placeId;
       debugPrint(
@@ -122,7 +123,10 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
       if (next is VoiceStateTranscribed) {
         debugPrint('[CHAT] VoiceStateTranscribed received — text="${next.transcript.text}"');
-        _inputController.text = next.transcript.text;
+        final existingMention = _inputController.mention;
+        _inputController.text = existingMention != null
+            ? '$existingMention${next.transcript.text}'
+            : next.transcript.text;
         _inputController.selection = TextSelection.fromPosition(
           TextPosition(offset: _inputController.text.length),
         );
@@ -278,40 +282,6 @@ class _SafeRoutePanel extends ConsumerWidget {
           const SizedBox(height: 8),
         ],
       ),
-    );
-  }
-}
-
-class _MentionTextEditingController extends TextEditingController {
-  _MentionTextEditingController({this.mention});
-
-  final String? mention;
-
-  @override
-  TextSpan buildTextSpan({
-    required BuildContext context,
-    TextStyle? style,
-    required bool withComposing,
-  }) {
-    final baseStyle = style ?? const TextStyle();
-    final currentText = text;
-    final mentionText = mention;
-
-    if (mentionText == null ||
-        mentionText.isEmpty ||
-        !currentText.startsWith(mentionText)) {
-      return TextSpan(text: currentText, style: baseStyle);
-    }
-
-    return TextSpan(
-      style: baseStyle,
-      children: [
-        TextSpan(
-          text: mentionText,
-          style: baseStyle.copyWith(color: Colors.blue),
-        ),
-        TextSpan(text: currentText.substring(mentionText.length)),
-      ],
     );
   }
 }

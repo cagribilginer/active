@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -12,6 +14,7 @@ import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial
 import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
+import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
@@ -22,6 +25,7 @@ import 'package:active/features/navigation/presentation/controllers/active_route
 import 'package:active/features/main_companion/presentation/pages/main_companion_chat_page.dart';
 import 'package:active/features/main_companion/presentation/widgets/ar_overlay_wrapper.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
+import 'package:active/features/main_companion/presentation/widgets/mention_text_editing_controller.dart';
 import 'package:active/features/main_companion/presentation/widgets/status_bar_pill.dart';
 import 'package:active/features/places/presentation/widgets/nearby_places_sheet.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
@@ -51,7 +55,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   StreamSubscription<String>? _nodeTapSub;
   StreamSubscription<VpsStatusEvent>? _vpsBlockSub;
-  late final TextEditingController _mainComposerController;
+  late final MentionTextEditingController _mainComposerController;
   bool _showMainComposer = false;
 
   // True while the chat page is on top of the Navigator stack. Used to prevent
@@ -86,7 +90,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     super.initState();
     _arSessionService = GetIt.instance<ArSessionService>();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
-    _mainComposerController = TextEditingController();
+    _mainComposerController = MentionTextEditingController();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestCameraAndStartAr();
@@ -115,9 +119,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Future<void> _handleMainComposerSend(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final mention = _mainComposerController.mention;
+    final placeId = (mention != null && trimmed.startsWith(mention.trimRight()))
+        ? _mainComposerController.placeId
+        : null;
     _mainComposerController.clear();
+    _mainComposerController.clearMention();
     if (mounted) setState(() => _showMainComposer = false);
-    await MainCompanionMessageController.sendMessage(ref: ref, text: trimmed);
+    await MainCompanionMessageController.sendMessage(
+      ref: ref,
+      text: trimmed,
+      mention: mention,
+      placeId: placeId,
+    );
   }
 
   // ── AR node tap → fetch + show card ──────────────────────���───────────────
@@ -147,6 +161,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         crowdLevel: livePoi.estimatedCrowdLevel,
       );
     });
+    ref.read(activePOICardProvider.notifier).state = _poiDetails;
   }
 
   void _closePoiCard() {
@@ -155,6 +170,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       _poiDetails = null;
       _loadingDetails = false;
     });
+    ref.read(activePOICardProvider.notifier).state = null;
   }
 
   Future<void> _requestCameraAndStartAr() async {
@@ -294,7 +310,19 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       _showGuestWarning();
       return;
     }
+    _injectActivePOIMention();
     ref.read(voiceControllerNotifierProvider.notifier).startTapToTalk();
+  }
+
+  void _injectActivePOIMention() {
+    final activePoi = ref.read(activePOICardProvider);
+    if (activePoi != null) {
+      _mainComposerController.setMention(
+        '@${activePoi.name} ',
+        id: activePoi.placeId ?? '',
+      );
+      if (mounted) setState(() => _showMainComposer = true);
+    }
   }
 
   void _onAskAIFromPoiCard() {
@@ -351,7 +379,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       if (next is VoiceStateTranscribed && !_isChatPageOpen) {
         final transcript = next.transcript.text.trim();
         if (transcript.isEmpty) return;
-        _mainComposerController.text = transcript;
+        final existingMention = _mainComposerController.mention;
+        _mainComposerController.text = existingMention != null
+            ? '$existingMention$transcript'
+            : transcript;
         _mainComposerController.selection = TextSelection.fromPosition(
           TextPosition(offset: _mainComposerController.text.length),
         );
@@ -483,9 +514,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                                   ref,
                                 ),
                             chatMode: true,
+                            onMicActivated: _injectActivePOIMention,
                             onDismiss: () {
                               FocusScope.of(context).unfocus();
                               _mainComposerController.clear();
+                              _mainComposerController.clearMention();
                               if (mounted) {
                                 setState(() => _showMainComposer = false);
                               }
@@ -526,6 +559,62 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     child: Padding(
                       padding: EdgeInsets.only(top: 56),
                       child: _ArInitializingPill(),
+                    ),
+                  ),
+                ),
+
+              // ── Debug: mock POI button (kDebugMode only) ──────────────────
+              if (kDebugMode)
+                Positioned(
+                  bottom: 160,
+                  right: 16,
+                  child: SafeArea(
+                    top: false,
+                    child: GestureDetector(
+                      onTap: () {
+                        const mock = PlaceDetails(
+                          name: 'Mock Café',
+                          placeId: 'mock_place_id_001',
+                          types: ['cafe'],
+                        );
+                        setState(() {
+                          _showPoiCard = true;
+                          _loadingDetails = false;
+                          _poiDetails = mock;
+                        });
+                        ref.read(activePOICardProvider.notifier).state = mock;
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(color: Colors.black, width: 2),
+                          borderRadius: BorderRadius.circular(8),
+                          boxShadow: const [
+                            BoxShadow(
+                              offset: Offset(3, 3),
+                              color: Colors.black,
+                            ),
+                          ],
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.bug_report, size: 14),
+                            SizedBox(width: 4),
+                            Text(
+                              'MOCK POI',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

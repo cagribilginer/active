@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/data/services/nearby_poi_service.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/poi_category_filter_provider.dart';
 
 /// Reactive mirror of [ArSessionService.activePoisStream].
@@ -79,3 +80,9 @@ final filteredDiscoveredPoisProvider =
     });
   return List<ArPoi>.unmodifiable(filtered);
 });
+
+/// The [PlaceDetails] of the POI card currently open on screen, or null when
+/// no card is showing. Written by [MainCompanionScreen] whenever the card
+/// appears or is dismissed, so any widget (notably the mic button flow) can
+/// read the focused place without prop-drilling.
+final activePOICardProvider = StateProvider<PlaceDetails?>((ref) => null);
