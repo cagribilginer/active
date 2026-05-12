@@ -40,12 +40,18 @@ async def companion_node(state: ActiveState) -> dict:
         memory_context = "none"
 
     location_name: str = state.get("location_name", "")  # type: ignore[assignment]
-    context = build_context_dict(packet, context_rules_output, memory_context=memory_context, location_name=location_name)
+    profile = state.get("user_profile")  # type: ignore[call-overload]
+    context = build_context_dict(
+        packet, context_rules_output,
+        memory_context=memory_context, location_name=location_name, profile=profile,
+    )
     system_prompt = build_system_prompt("companion", context)
 
     # When the user has opted out of safety routing, block get_route_summary
     # so the agent answers route questions conversationally instead of returning
     # backend-scored routes. The contract: toggle OFF → no route_data ever.
+    # ``safety_routing`` stays on the packet (Phase C decision) so toggling
+    # the setting takes effect on the very next request, no cache wait.
     safety_routing_enabled = (
         packet.preferences is None or packet.preferences.safety_routing
     )
@@ -102,7 +108,10 @@ async def companion_node(state: ActiveState) -> dict:
 
     reply_text, tts_text = extract_tts_text(raw_reply)
     map_pins = extract_map_pins(reply_text, tool_results)
-    tts_profile = derive_tts_profile("companion", context_rules_output, packet.preferences)
+    voice_override = profile.voice if profile is not None else (
+        packet.preferences.voice if packet.preferences else None
+    )
+    tts_profile = derive_tts_profile("companion", context_rules_output, voice_override)
 
     log.AGENT.info(
         f"[COMPANION] Completed — memories={len(memories)} map_pins={len(map_pins)} voice={tts_profile.voice}"

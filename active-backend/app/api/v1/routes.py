@@ -93,8 +93,9 @@ async def process_request(
         )
 
     try:
-        # ── Pre-graph: context rules + reverse geocode (parallel) ────────────
+        # ── Pre-graph: context rules + geocode + profile (parallel) ──────────
         context_rules_tool = request.app.state.tools["evaluate_context_rules"]
+        supabase = request.app.state.supabase
         context_rules_coro = context_rules_tool.execute({
             "step_count": packet.physical.step_count,
             "time_of_day": packet.physical.time_of_day,
@@ -104,9 +105,23 @@ async def process_request(
             "longitude": packet.location.longitude,
         })
         geocode_coro = reverse_geocode(packet.location.latitude, packet.location.longitude)
-        context_rules_output, location_name = await asyncio.gather(
-            context_rules_coro, geocode_coro
+        profile_coro = supabase.get_user_profile_cached(packet.user_id, redis)
+        # Suppress profile errors so a Supabase blip doesn't take the request
+        # down — nodes degrade gracefully to packet.preferences when profile
+        # is None.
+        context_rules_output, location_name, user_profile_result = await asyncio.gather(
+            context_rules_coro, geocode_coro, profile_coro, return_exceptions=True
         )
+        if isinstance(context_rules_output, BaseException):
+            raise context_rules_output
+        if isinstance(location_name, BaseException):
+            log.API.warning(f"reverse_geocode failed: {location_name}")
+            location_name = ""
+        if isinstance(user_profile_result, BaseException):
+            log.API.warning(f"profile fetch failed: {user_profile_result}")
+            user_profile = None
+        else:
+            user_profile = user_profile_result
 
         # ── Graph invocation ──────────────────────────────────────────────────
         final_state = await active_graph.ainvoke({
@@ -117,6 +132,7 @@ async def process_request(
             "safety_agent": request.app.state.safety_agent,
             "context_rules_output": context_rules_output,
             "location_name": location_name,
+            "user_profile": user_profile,
             "mode": "",
             "memory_context": "none",
             "system_prompt": "",

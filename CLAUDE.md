@@ -171,7 +171,20 @@ Schema lives in [`CONTEXT_PACKET.md`](CONTEXT_PACKET.md). The Pydantic model is
 `request_id`, `timestamp`, `input{modality,text,language,ar_tap?}`,
 `location{lat,lng,accuracy?,heading?,speed?}`, `physical{step_count?,
 time_of_day, weather?, battery?}`, `history?`, `preferences?{interests?,
-avoidances?, pace?, safety_routing?}`.
+avoidances?, pace?, safety_routing?, voice?}`.
+
+**Phase C — profile source of truth shift.** The Flutter profile (interests,
+avoidances, pace, health conditions, dietary needs, likes/dislikes, voice)
+lives in Supabase `profiles.profile_data` JSON. The backend fetches it
+server-side in the pre-graph parallel stage (Redis-cached 10 min) via
+`SupabaseClient.get_user_profile_cached` and threads it into the LangGraph
+`ActiveState` as `user_profile: UserProfileRow | None`. All four agent
+nodes pass `profile` into `build_context_dict`. The packet's `preferences`
+block is **only authoritative for `safety_routing`** (which needs per-request
+freshness); the rest is deprecated read-side and only consulted as a
+defensive fallback when Supabase is unreachable. Updates flow back through
+`SupabaseClient.upsert_user_profile(user_id, patch)` which deep-merges into
+the JSON column and invalidates the cache.
 
 **Hard rule:** the schema doc and the Pydantic model **must stay in sync**. Do
 not modify one without updating the other — the mobile team depends on this

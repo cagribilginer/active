@@ -1,6 +1,7 @@
 import re
 
 from app.models.context_packet import ContextPacket
+from app.models.db_models import UserProfileRow
 
 _PLACE_ID_RE = re.compile(r"\bCh[IJ][A-Za-z0-9_\-]{10,}\b")
 _MAX_RECENT_PLACE_IDS = 8
@@ -61,6 +62,10 @@ Current context (injected at runtime):
 - User interests: {interests}
 - User avoidances: {avoidances}
 - Pace preference: {pace}
+- Health conditions: {health_conditions}
+- Dietary needs: {dietary_needs}
+- User likes / favorites: {likes}
+- User dislikes / things to avoid: {dislikes}
 - Places already mentioned this session: {recently_mentioned_place_ids}
 - Relevant memories from past sessions: {memory_context}
 
@@ -182,11 +187,35 @@ def build_context_dict(
     context_rules_output: dict,
     memory_context: str = "none",
     location_name: str = "",
+    profile: UserProfileRow | None = None,
 ) -> dict:
-    """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting."""
+    """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting.
+
+    Phase C: profile data comes from Supabase (``profiles.profile_data``,
+    fetched pre-graph). The packet's ``preferences`` block is only consulted
+    as a defensive fallback when ``profile`` is ``None`` (e.g. Supabase
+    blip) — the canonical source is the server-side profile.
+    """
     weather = packet.physical.weather
-    prefs = packet.preferences
     recent_ids = extract_recently_mentioned_place_ids(packet)
+
+    if profile is not None:
+        interests = profile.interests
+        avoidances = profile.avoidances
+        pace = profile.pace_preference
+        health_conditions = profile.health_conditions
+        dietary_needs = profile.dietary_needs
+        likes = profile.likes
+        dislikes = profile.dislikes
+    else:
+        prefs = packet.preferences
+        interests = list(prefs.interests) if (prefs and prefs.interests) else []
+        avoidances = list(prefs.avoidances) if (prefs and prefs.avoidances) else []
+        pace = (prefs.pace if (prefs and prefs.pace) else "moderate")
+        health_conditions = []
+        dietary_needs = []
+        likes = []
+        dislikes = []
 
     return {
         "latitude": packet.location.latitude,
@@ -198,9 +227,13 @@ def build_context_dict(
         "step_count": packet.physical.step_count if packet.physical.step_count is not None else "unknown",
         "fatigue_level": context_rules_output.get("fatigue_level", "unknown"),
         "safety_note": context_rules_output.get("safety_note", "none"),
-        "interests": ", ".join(prefs.interests) if (prefs and prefs.interests) else "not specified",
-        "avoidances": ", ".join(prefs.avoidances) if (prefs and prefs.avoidances) else "none",
-        "pace": prefs.pace if (prefs and prefs.pace) else "moderate",
+        "interests": ", ".join(interests) if interests else "not specified",
+        "avoidances": ", ".join(avoidances) if avoidances else "none",
+        "pace": pace,
+        "health_conditions": ", ".join(health_conditions) if health_conditions else "none",
+        "dietary_needs": ", ".join(dietary_needs) if dietary_needs else "none",
+        "likes": ", ".join(likes) if likes else "none",
+        "dislikes": ", ".join(dislikes) if dislikes else "none",
         "recently_mentioned_place_ids": ", ".join(recent_ids) if recent_ids else "none",
         "memory_context": memory_context,
     }

@@ -5,6 +5,7 @@ from typing_extensions import TypedDict
 
 from app.models.agent_response import MapPin
 from app.models.context_packet import ContextPacket
+from app.models.db_models import UserProfileRow
 
 
 class ActiveState(TypedDict):
@@ -18,6 +19,7 @@ class ActiveState(TypedDict):
     # ── Pre-computed in route handler ─────────────────────────────────────────
     context_rules_output: dict  # from evaluate_context_rules (fatigue, safety, weather)
     location_name: str          # reverse-geocoded place name for system prompt
+    user_profile: UserProfileRow | None  # fetched from profiles.profile_data, cached in Redis
 
     # ── Computed (filled by nodes) ─────────────────────────────────────────────
     mode: str             # "companion" | "informational" | "monitor" | "safety"

@@ -16,7 +16,10 @@ async def monitor_node(state: ActiveState) -> dict:
     monitor_tools = {k: v for k, v in all_tools.items() if k in _MONITOR_TOOLS}
 
     location_name: str = state.get("location_name", "")  # type: ignore[assignment]
-    context = build_context_dict(packet, context_rules_output, location_name=location_name)
+    profile = state.get("user_profile")  # type: ignore[call-overload]
+    context = build_context_dict(
+        packet, context_rules_output, location_name=location_name, profile=profile,
+    )
     system_prompt = build_system_prompt("monitor", context)
     history = build_conversation_history(packet)
     user_message = _build_user_message(packet)
@@ -42,7 +45,10 @@ async def monitor_node(state: ActiveState) -> dict:
 
     reply_text, tts_text = extract_tts_text(raw_reply)
     map_pins = extract_map_pins(reply_text, tool_results)
-    tts_profile = derive_tts_profile("monitor", context_rules_output, packet.preferences)
+    voice_override = profile.voice if profile is not None else (
+        packet.preferences.voice if packet.preferences else None
+    )
+    tts_profile = derive_tts_profile("monitor", context_rules_output, voice_override)
 
     log.AGENT.info(f"[MONITOR] Completed — reply={reply_text[:60]!r} voice={tts_profile.voice}")
     return {

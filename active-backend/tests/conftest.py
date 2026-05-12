@@ -80,17 +80,51 @@ class FakeRedis:
 
 
 class FakeSupabase:
-    """In-memory Supabase replacement."""
+    """In-memory Supabase replacement.
+
+    Phase C: profiles are stored as Flutter-shape JSON in ``self._profile_data``
+    (mirroring the real ``profiles.profile_data`` column). The adapter runs
+    on read so tests exercise the full code path. Writes accept the new flat
+    patch dict API.
+    """
 
     def __init__(self) -> None:
-        self._profiles: dict[str, UserProfileRow] = {}
+        self._profile_data: dict[str, dict] = {}
         self._chat_history: list = []
 
     async def get_user_profile(self, user_id: str) -> UserProfileRow | None:
-        return self._profiles.get(user_id)
+        from app.services.profile_adapter import profile_data_to_row
+        raw = self._profile_data.get(user_id)
+        if raw is None:
+            return None
+        return profile_data_to_row(raw, user_id)
 
-    async def upsert_user_profile(self, profile: UserProfileRow) -> None:
-        self._profiles[profile.user_id] = profile
+    async def get_user_profile_cached(
+        self, user_id: str, redis: object, ttl_seconds: int = 600,
+    ) -> UserProfileRow | None:
+        # Tests that don't specifically exercise caching just delegate.
+        return await self.get_user_profile(user_id)
+
+    async def upsert_user_profile(
+        self, user_id: str, patch: dict, redis: object | None = None,
+    ) -> None:
+        from app.services.profile_adapter import deep_merge, row_patch_to_json_patch
+        if not patch:
+            return
+        json_patch = row_patch_to_json_patch(patch)
+        existing = self._profile_data.get(user_id) or {}
+        self._profile_data[user_id] = deep_merge(existing, json_patch)
+        if redis is not None:
+            try:
+                await redis.delete_cached(f"profile:{user_id}")  # type: ignore[attr-defined]
+            except Exception:
+                pass
+
+    # ── Test helpers ──────────────────────────────────────────────────────────
+
+    def seed_profile_data(self, user_id: str, profile_data: dict) -> None:
+        """Pre-populate the JSON blob for a user. Matches Flutter's wire shape."""
+        self._profile_data[user_id] = dict(profile_data)
 
     async def insert_chat_turn(self, row: object) -> None:
         self._chat_history.append(row)
@@ -219,8 +253,8 @@ def client(
     async def mock_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         context_rules_tool = ContextRulesTool()
         places_tool = PlacesTool(mock_redis, "test_api_key")  # type: ignore[arg-type]
-        user_profile_tool = UserProfileTool(mock_supabase)  # type: ignore[arg-type]
-        update_profile_tool = UpdateUserProfileTool(mock_supabase)  # type: ignore[arg-type]
+        user_profile_tool = UserProfileTool(mock_supabase, mock_redis)  # type: ignore[arg-type]
+        update_profile_tool = UpdateUserProfileTool(mock_supabase, mock_redis)  # type: ignore[arg-type]
 
         tools = {
             context_rules_tool.name: context_rules_tool,

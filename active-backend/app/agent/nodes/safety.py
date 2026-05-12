@@ -33,7 +33,10 @@ async def safety_node(state: ActiveState) -> dict:
             log.AGENT.warning(f"[SAFETY] SafetyAgent call failed: {exc}")
 
     location_name: str = state.get("location_name", "")  # type: ignore[assignment]
-    context_dict = build_context_dict(packet, context_rules_output, location_name=location_name)
+    profile = state.get("user_profile")  # type: ignore[call-overload]
+    context_dict = build_context_dict(
+        packet, context_rules_output, location_name=location_name, profile=profile,
+    )
     system_prompt = build_system_prompt("safety", context_dict)
     history = build_conversation_history(packet)
 
@@ -73,7 +76,10 @@ async def safety_node(state: ActiveState) -> dict:
 
     reply_text, tts_text = extract_tts_text(raw_reply)
     map_pins = extract_map_pins(reply_text, tool_results)
-    tts_profile = derive_tts_profile("safety", context_rules_output, packet.preferences)
+    voice_override = profile.voice if profile is not None else (
+        packet.preferences.voice if packet.preferences else None
+    )
+    tts_profile = derive_tts_profile("safety", context_rules_output, voice_override)
 
     route_data = _extract_route_data(tool_results)
 

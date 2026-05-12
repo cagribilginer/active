@@ -12,8 +12,6 @@ Pure, no I/O — safe to call from any node.
 from dataclasses import dataclass
 from typing import Literal
 
-from app.models.context_packet import UserPreferences
-
 Mode = Literal["informational", "companion", "monitor", "safety"]
 
 DEFAULT_VOICE: str = "Callirrhoe"
@@ -48,22 +46,25 @@ class TtsProfile:
 def derive_tts_profile(
     mode: str,
     context_rules: dict | None,
-    preferences: UserPreferences | None,
+    voice_override: str | None = None,
 ) -> TtsProfile:
     """Combine a per-mode base prompt with context modulation and resolve voice.
 
-    Voice resolution: `preferences.voice` (if non-empty) wins; otherwise the
-    project default (Callirrhoe). The backend does not enforce a closed enum —
-    the Flutter `GeminiVoice.fromBackend` parser tolerates unknown names and
-    falls back client-side.
+    Voice resolution: ``voice_override`` (if non-empty) wins; otherwise the
+    project default (Callirrhoe). Caller is responsible for sourcing the
+    override — Phase C nodes read it from the server-fetched
+    ``UserProfileRow.voice``; pre-Phase C the packet's
+    ``preferences.voice`` was used directly. The backend does not enforce a
+    closed enum — the Flutter ``GeminiVoice.fromBackend`` parser tolerates
+    unknown names and falls back client-side.
     """
     base = _BASE_PROMPTS.get(mode, _BASE_PROMPTS["companion"])
     modulation = _context_modulation(context_rules or {})
     prompt = base if not modulation else f"{base}{modulation}"
 
     voice = DEFAULT_VOICE
-    if preferences is not None and preferences.voice:
-        candidate = preferences.voice.strip()
+    if voice_override:
+        candidate = voice_override.strip()
         if candidate:
             voice = candidate
 

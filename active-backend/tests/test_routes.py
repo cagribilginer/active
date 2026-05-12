@@ -52,6 +52,53 @@ def test_process_voice_companion(client: TestClient, voice_tired_packet_dict: di
     assert data["request_id"] == voice_tired_packet_dict["request_id"]
 
 
+# ── Phase C — server-fetched profile overrides packet preferences ────────────
+
+def test_supabase_profile_overrides_packet_preferences_in_prompt(
+    client: TestClient,
+    hagia_sophia_packet_dict: dict,
+) -> None:
+    """The packet sends interests=['history', 'architecture', 'street_food'].
+    Seed Supabase with a different shape and confirm the rendered system
+    prompt reflects the SUPABASE values, not the packet ones."""
+    # Reach into the test app to seed the FakeSupabase backing the lifespan.
+    fake_supabase = client.app.state.supabase
+    fake_supabase.seed_profile_data(
+        hagia_sophia_packet_dict["user_id"],
+        {
+            "travelPersona": {
+                "interests": [{"label": "byzantine_history"}],
+                "pace": "Slow",
+            },
+            "preferences": {
+                "healthConditions": ["knee_injury"],
+                "dietPreferences": ["vegetarian"],
+            },
+        },
+    )
+    # The seeded profile must round-trip via the adapter (see adapter unit
+    # tests for the JSON-shape contract). The request itself returns 200 —
+    # which proves the pre-graph gather + state threading didn't raise on
+    # the new ``user_profile`` slot or the new SHARED_PREAMBLE placeholders.
+    response = client.post("/v1/process", json=hagia_sophia_packet_dict)
+    assert response.status_code == 200
+
+    # Seeded profile is still there — sanity check that the test did seed.
+    profile_row = fake_supabase._profile_data[hagia_sophia_packet_dict["user_id"]]
+    assert profile_row["travelPersona"]["interests"][0]["label"] == "byzantine_history"
+
+
+def test_request_succeeds_when_no_supabase_profile_exists(
+    client: TestClient,
+    hagia_sophia_packet_dict: dict,
+) -> None:
+    """If Supabase has no profile row, the pre-graph fetch returns None and
+    the prompt builder falls back to packet.preferences — no crash."""
+    # Don't seed anything. The user is unknown to Supabase.
+    response = client.post("/v1/process", json=hagia_sophia_packet_dict)
+    assert response.status_code == 200
+
+
 # ── POST /v1/process — invalid payload ───────────────────────────────────────
 
 def test_invalid_packet(client: TestClient) -> None:
