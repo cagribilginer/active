@@ -50,11 +50,16 @@ class SupabaseClient:
     # ── profiles ──────────────────────────────────────────────────────────────
 
     async def _fetch_raw_profile_data(self, user_id: str) -> dict | None:
-        """Internal: return the raw ``profile_data`` dict or ``None`` if no row."""
+        """Internal: return the raw ``profile_data`` dict or ``None`` if no row.
+
+        Supabase convention: the ``profiles`` table's primary key column is
+        ``id`` (a FK to ``auth.users.id``), not ``user_id``. We pass the
+        authenticated ``sub`` claim as the lookup value.
+        """
         fn = partial(
             self._client.table("profiles")
             .select("profile_data, updated_at")
-            .eq("user_id", user_id)
+            .eq("id", user_id)
             .maybe_single()
             .execute
         )
@@ -120,11 +125,12 @@ class SupabaseClient:
         existing = await self._fetch_raw_profile_data(user_id)
         merged = deep_merge(existing or {}, json_patch) if existing else json_patch
 
-        payload = {"user_id": user_id, "profile_data": merged}
+        # Supabase's profiles table PK is ``id`` (FK → auth.users.id).
+        payload = {"id": user_id, "profile_data": merged}
 
         fn = partial(
             self._client.table("profiles")
-            .upsert(payload, on_conflict="user_id")
+            .upsert(payload, on_conflict="id")
             .execute
         )
         await asyncio.get_event_loop().run_in_executor(None, fn)
