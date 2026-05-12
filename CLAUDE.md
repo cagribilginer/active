@@ -186,7 +186,7 @@ Pydantic model in `app/models/agent_response.py`. Fields:
 | `request_id` | echoes the inbound packet for tracing |
 | `mode` | `"informational" \| "companion" \| "monitor" \| "safety"` |
 | `reply_text` | full assistant message (markdown allowed) |
-| `tts_text` | speakable variant — markdown stripped, ≤ 3 sentences, ≤ 300 chars, abbreviations expanded |
+| `tts_text` | speakable variant of `reply_text` — markdown / URLs / emoji stripped, abbreviations expanded, Gemini emotion tags preserved (e.g. `[laughs]`). Length matches `reply_text` 1:1 — no truncation. |
 | `map_pins[]` | `{place_id, label, latitude?, longitude?}` for the map / AR layer |
 | `route_data?` | scored route (primary + alternatives) when `safety_routing` is enabled and a route was computed |
 | `route_intent?` | destination-only hint when the user opted out of safety routing — the client draws a plain Google route itself |
@@ -229,8 +229,12 @@ server-side (companion node) and defensively client-side (controller).
 
 The backend's `runner.clean_for_tts()` strips markdown / URLs / emoji / filler
 phrases, expands abbreviations (`Blvd.` → `Boulevard`, `min.` → `minutes`, …),
-forces terminal punctuation, and truncates to ≤ 3 sentences / ≤ 300 chars.
-The result is the `tts_text` field. The Flutter `GeminiTtsRepositoryImpl`
+forces terminal punctuation, and preserves whitelisted Gemini emotion tags
+(`[laughs]`, `[sighs]`, …) so the synthesizer renders them as audio cues. The
+companion-side `extract_tts_text()` returns the same text in `reply_text` with
+emotion tags stripped — so chat shows clean prose while speech keeps the cues.
+**No length truncation:** `tts_text` matches `reply_text` 1:1 (any difference
+is from the cleaning passes alone). The Flutter `GeminiTtsRepositoryImpl`
 takes it from there: punctuation-based chunking, parallel REST synthesis,
 playback through a `ConcatenatingAudioSource` while later chunks still fetch,
 mute via volume (not stop), `audio_session` configured for speech with

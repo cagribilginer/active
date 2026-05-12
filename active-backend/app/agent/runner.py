@@ -54,11 +54,22 @@ _EMOJI_RE = re.compile(
     r"]+",
 )
 
-_MAX_TTS_SENTENCES = 3
-_MAX_TTS_CHARS = 300
+# Gemini-documented audio cue tags
+# (https://ai.google.dev/gemini-api/docs/speech-generation#audio-tags).
+# The LLM may embed these inline in its reply. They survive into tts_text
+# (Gemini renders them as non-verbal sounds) but are stripped from reply_text
+# so the chat bubble shows clean prose.
+EMOTION_TAGS: frozenset[str] = frozenset({
+    "amazed", "crying", "curious", "excited", "sighs", "gasp",
+    "giggles", "laughs", "mischievously", "panicked", "sarcastic",
+    "serious", "shouting", "tired", "trembling", "whispers",
+})
 
-# Matches a <tts>...</tts> block (case-insensitive, DOTALL — spans newlines).
-_TTS_TAG_RE = re.compile(r"<tts>\s*(.*?)\s*</tts>", re.IGNORECASE | re.DOTALL)
+# Matches a short lowercase bracket token like [laughs]. Deliberately narrow
+# so place-name brackets ([Sultanahmet, Istanbul]) and price brackets
+# ([50 TL]) survive — capitals, commas, digits, and spaces are not in the
+# character class.
+_BRACKET_TAG_RE = re.compile(r"\[([a-z_]{1,20})\]", re.IGNORECASE)
 
 
 class AgentRunner:
@@ -155,36 +166,57 @@ def _build_user_message(packet: ContextPacket) -> str:
 
 
 def extract_tts_text(raw_reply: str) -> tuple[str, str]:
-    """Pull a `<tts>...</tts>` block out of an LLM reply.
+    """Split an LLM reply into ``(reply_text, tts_text)``.
 
-    Returns ``(reply_text_without_tag, tts_text)``. When the LLM emits the
-    block we use its content verbatim (after a light finalize pass for length
-    and punctuation safety). When the block is missing we fall back to
-    ``clean_for_tts(reply_text)`` so the surface contract holds even if the
-    model ignores the instruction.
+    Both halves are derived from the same source — there is no length or
+    content divergence. The only differences are:
 
-    Bracketed emotion markers like ``[laughs]`` inside the block are preserved
-    — `_finalize_tts_text` only strips emoji and trims whitespace/length, it
-    does not touch square brackets.
+    * ``reply_text`` strips whitelisted Gemini emotion tags (``[laughs]``,
+      ``[sighs]``, ...) so the chat bubble shows clean prose.
+    * ``tts_text`` strips markdown / URLs / emoji / filler / non-whitelisted
+      brackets, but preserves whitelisted emotion tags so Gemini renders them
+      as audio cues.
     """
-    match = _TTS_TAG_RE.search(raw_reply)
-    if match:
-        spoken_raw = match.group(1)
-        # Strip the tag from the visible reply.
-        visible = (raw_reply[: match.start()] + raw_reply[match.end():]).strip()
-        return visible, _finalize_tts_text(spoken_raw)
-    cleaned = raw_reply.strip()
-    return cleaned, clean_for_tts(cleaned)
+    raw = raw_reply.strip()
+    return _strip_emotion_tags(raw), clean_for_tts(raw)
+
+
+def _strip_emotion_tags(text: str) -> str:
+    """Remove whitelisted Gemini emotion tags from text (used for reply_text)."""
+    def repl(m: re.Match[str]) -> str:
+        return "" if m.group(1).lower() in EMOTION_TAGS else m.group(0)
+    cleaned = _BRACKET_TAG_RE.sub(repl, text)
+    # Collapse double-spaces left behind where a tag was removed mid-sentence.
+    cleaned = re.sub(r" {2,}", " ", cleaned)
+    # Tighten spacing around punctuation: "wild! [laughs] Anyway" → "wild! Anyway"
+    cleaned = re.sub(r" +([.,!?;:])", r"\1", cleaned)
+    return cleaned.strip()
+
+
+def _strip_unknown_brackets(text: str) -> str:
+    """Remove non-whitelisted bracket tokens (used inside ``clean_for_tts``).
+
+    Gemini reads unrecognized short bracket tokens like ``[grins]`` literally,
+    which is jarring. We keep whitelisted tags so the audio cue still fires.
+    """
+    def repl(m: re.Match[str]) -> str:
+        return m.group(0) if m.group(1).lower() in EMOTION_TAGS else ""
+    return _BRACKET_TAG_RE.sub(repl, text)
 
 
 def clean_for_tts(text: str) -> str:
-    """Strip markdown, filler, and excess length so the text is concise for TTS.
+    """Strip markdown, filler, and emoji so the text is suitable for TTS.
 
-    Used as the fallback when the LLM does not provide a ``<tts>`` block.
+    The output preserves whitelisted Gemini emotion tags (e.g. ``[laughs]``)
+    so the synthesizer can render them as non-verbal audio cues. No length
+    truncation — tts_text matches reply_text in length up to the cleaning
+    differences (markdown, URLs, emoji).
     """
     # Remove markdown images
     text = re.sub(r"!\[.*?\]\(.*?\)", "", text)
-    # Remove markdown links — keep the display text
+    # Remove markdown links — keep the display text. This regex requires
+    # `(url)` after the brackets, so bare emotion tags like `[laughs]` are
+    # not affected.
     text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
     # Remove bold and italic (**text**, *text*, __text__, _text_)
     text = re.sub(r"\*{1,2}([^*]+)\*{1,2}", r"\1", text)
@@ -210,11 +242,13 @@ def clean_for_tts(text: str) -> str:
     # Expand abbreviations
     for pattern, replacement in _ABBREVIATIONS:
         text = re.sub(pattern, replacement, text)
+    # Drop non-whitelisted short bracket tokens so Gemini doesn't read them out.
+    text = _strip_unknown_brackets(text)
     return _finalize_tts_text(text)
 
 
 def _finalize_tts_text(text: str) -> str:
-    """Common tail: emoji + whitespace + terminal-punctuation + length caps."""
+    """Emoji strip + whitespace collapse + terminal-punctuation. No length cap."""
     text = _EMOJI_RE.sub("", text)
     text = re.sub(r"\n+", " ", text)
     text = re.sub(r" {2,}", " ", text)
@@ -223,18 +257,6 @@ def _finalize_tts_text(text: str) -> str:
         return ""
     if text[-1] not in (".", "!", "?"):
         text += "."
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    if len(sentences) > _MAX_TTS_SENTENCES:
-        text = " ".join(sentences[:_MAX_TTS_SENTENCES])
-        if text and text[-1] not in (".", "!", "?"):
-            text += "."
-    if len(text) > _MAX_TTS_CHARS:
-        truncated = text[:_MAX_TTS_CHARS]
-        last_end = max(truncated.rfind("."), truncated.rfind("!"), truncated.rfind("?"))
-        if last_end > 0:
-            text = truncated[: last_end + 1]
-        else:
-            text = truncated.rstrip() + "."
     return text
 
 

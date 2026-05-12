@@ -5,22 +5,27 @@ from app.models.context_packet import ContextPacket
 _PLACE_ID_RE = re.compile(r"\bCh[IJ][A-Za-z0-9_\-]{10,}\b")
 _MAX_RECENT_PLACE_IDS = 8
 
-# Appended to every mode-specific system prompt. Asks the LLM to emit a
-# dedicated spoken variant inline; runner.extract_tts_text parses it out.
-TTS_BLOCK_INSTRUCTION = """SPOKEN-VARIANT REQUIREMENT (mandatory):
+# Appended only to companion and monitor system prompts. Invites the LLM to
+# embed Gemini-documented audio cue tags inline. Backend strips these from
+# reply_text but preserves them in tts_text so the synthesizer renders them
+# as non-verbal sounds. See app/agent/runner.py EMOTION_TAGS for the
+# whitelist (must stay in sync with the list below).
+EMOTION_TAG_INSTRUCTION = """SPOKEN EXPRESSIVITY (optional, use sparingly):
 
-After your full natural-language response, append a separate spoken version wrapped in <tts>...</tts> tags. The spoken version is what the user hears via Gemini text-to-speech:
+To make your reply sound more natural when spoken aloud, you MAY embed audio-cue tags inline in your text. The text-to-speech engine renders these as non-verbal sounds (a laugh, a sigh) rather than reading them literally. The chat bubble shown to the user has these tags stripped automatically — so the same single response covers both display and audio.
 
-- Keep it conversational — 1 to 3 sentences, ≤ 300 characters.
-- Strip markdown, bullet points, numbered lists, and URLs.
-- Expand abbreviations ("Blvd." → "Boulevard", "min." → "minutes").
-- Write numbers and units as words where natural ("five hundred metres", "two euros").
-- If your response is already short and speakable, you may repeat it inside the tags.
-- If you have nothing to say (e.g. monitor mode returning __no_message__), omit the tags entirely.
+ALLOWED TAGS (use ONLY these — anything else will be stripped before synthesis):
+  [amazed]   [crying]    [curious]    [excited]
+  [sighs]    [gasp]      [giggles]    [laughs]
+  [mischievously]  [panicked]  [sarcastic]  [serious]
+  [shouting] [tired]     [trembling]  [whispers]
 
-Example:
-The Hagia Sophia is right ahead — built in 537 AD as a cathedral, it's one of the most architecturally important buildings in the world. The dome alone held the record for largest in the world for nearly a thousand years.
-<tts>The Hagia Sophia is right ahead. Built in 537 AD, its dome held the world record for nearly a thousand years.</tts>"""
+Rules:
+- At most one or two tags per reply. They are seasoning, not punctuation.
+- Place a tag adjacent to the words it colors, e.g. "That's wild! [laughs] You should have seen the line."
+- Do not narrate the tag in surrounding prose ("I laughed [laughs]" is redundant — pick one).
+- Skip tags entirely when the moment doesn't call for one. Neutral replies are fine.
+- Never put tags inside lists, place names, code, or quoted speech."""
 
 
 # ── Shared preamble ───────────────────────────────────────────────────────────
@@ -216,7 +221,13 @@ def extract_recently_mentioned_place_ids(packet: ContextPacket) -> list[str]:
 
 
 def build_system_prompt(mode: str, context: dict) -> str:
-    """Combine shared preamble with the mode-specific block."""
+    """Combine shared preamble with the mode-specific block.
+
+    Companion and monitor modes get the EMOTION_TAG_INSTRUCTION appended;
+    informational and safety modes do not, to avoid Gemini classifier
+    false-rejections on serious/factual content and to keep those replies
+    tonally neutral.
+    """
     preamble = SHARED_PREAMBLE.format(**context)
     if mode == "informational":
         mode_block = INFORMATIONAL_BLOCK
@@ -226,7 +237,8 @@ def build_system_prompt(mode: str, context: dict) -> str:
         mode_block = SAFETY_BLOCK
     else:
         mode_block = COMPANION_BLOCK
-    return f"{preamble}\n\n{mode_block}\n\n{TTS_BLOCK_INSTRUCTION}"
+    suffix = f"\n\n{EMOTION_TAG_INSTRUCTION}" if mode in ("companion", "monitor") else ""
+    return f"{preamble}\n\n{mode_block}{suffix}"
 
 
 def build_conversation_history(packet: ContextPacket) -> list[dict]:

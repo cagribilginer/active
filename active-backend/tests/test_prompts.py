@@ -12,6 +12,7 @@ import pytest
 
 from app.agent.prompts import (
     COMPANION_BLOCK,
+    EMOTION_TAG_INSTRUCTION,
     INFORMATIONAL_BLOCK,
     SHARED_PREAMBLE,
     build_context_dict,
@@ -315,3 +316,55 @@ def test_context_dict_includes_recently_mentioned(
 ) -> None:
     ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
     assert "recently_mentioned_place_ids" in ctx
+
+
+# ── EMOTION_TAG_INSTRUCTION — Phase B mode gating ────────────────────────────
+
+_TAG_MARKER = "[laughs]"  # appears in EMOTION_TAG_INSTRUCTION; cheap identifier
+
+
+def test_emotion_tag_instruction_appended_in_companion_prompt(
+    voice_tired_packet: ContextPacket,
+    voice_tired_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(voice_tired_packet, voice_tired_context_rules)
+    prompt = build_system_prompt("companion", ctx)
+    assert _TAG_MARKER in prompt
+    assert "SPOKEN EXPRESSIVITY" in prompt
+
+
+def test_emotion_tag_instruction_appended_in_monitor_prompt(
+    voice_tired_packet: ContextPacket,
+    voice_tired_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(voice_tired_packet, voice_tired_context_rules)
+    prompt = build_system_prompt("monitor", ctx)
+    assert _TAG_MARKER in prompt
+    assert "SPOKEN EXPRESSIVITY" in prompt
+
+
+def test_emotion_tag_instruction_absent_in_informational_prompt(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
+    prompt = build_system_prompt("informational", ctx)
+    assert _TAG_MARKER not in prompt
+    assert "SPOKEN EXPRESSIVITY" not in prompt
+
+
+def test_emotion_tag_instruction_absent_in_safety_prompt(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
+    prompt = build_system_prompt("safety", ctx)
+    assert _TAG_MARKER not in prompt
+    assert "SPOKEN EXPRESSIVITY" not in prompt
+
+
+def test_emotion_tag_instruction_lists_all_sixteen_whitelisted_tags() -> None:
+    # Keep the prompt whitelist in sync with EMOTION_TAGS in runner.py.
+    from app.agent.runner import EMOTION_TAGS
+    for tag in EMOTION_TAGS:
+        assert f"[{tag}]" in EMOTION_TAG_INSTRUCTION, f"missing [{tag}] in instruction"

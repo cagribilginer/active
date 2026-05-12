@@ -7,13 +7,12 @@ AgentRunner.run() integration is covered in test_routes.py (Prompt 12).
 import pytest
 
 from app.agent.runner import (
-    _MAX_TTS_CHARS,
     clean_for_tts,
     extract_map_pins,
     extract_tts_text,
     unwrap_json_reply,
 )
-from app.models.agent_response import MapPin
+from app.models.agent_response import MapPin  # noqa: F401
 
 
 # ── clean_for_tts — markdown stripping ───────────────────────────────────────
@@ -282,90 +281,94 @@ def test_clean_for_tts_removes_emoji() -> None:
     assert "Welcome to Istanbul" in result
 
 
-def test_clean_for_tts_truncates_to_three_sentences() -> None:
+# ── Length parity — tts_text must match reply_text length ────────────────────
+
+def test_clean_for_tts_keeps_five_sentences() -> None:
     text = "Sentence one. Sentence two. Sentence three. Sentence four. Sentence five."
     result = clean_for_tts(text)
-    assert "Sentence four" not in result
-    assert "Sentence three" in result
+    # Phase B: no truncation — all five sentences must survive.
+    assert "Sentence four" in result
+    assert "Sentence five" in result
 
 
-def test_clean_for_tts_respects_character_limit() -> None:
+def test_clean_for_tts_does_not_cap_long_text() -> None:
     long = "A" * 150 + ". " + "B" * 150 + ". " + "C" * 150 + "."
     result = clean_for_tts(long)
-    assert len(result) <= _MAX_TTS_CHARS + 1
+    # Phase B: no character cap. Result should be close to the input length
+    # (minor whitespace tweaks aside) and contain all three blocks.
+    assert "A" * 150 in result
+    assert "B" * 150 in result
+    assert "C" * 150 in result
 
 
-# ── extract_tts_text ─────────────────────────────────────────────────────────
+# ── extract_tts_text — Phase B: emotion tags + length parity ─────────────────
 
 
-def test_extract_tts_text_parses_inline_block() -> None:
-    raw = (
-        "The Hagia Sophia was built in 537 AD as a cathedral. The dome held "
-        "the record for largest in the world for nearly a thousand years.\n"
-        "<tts>The Hagia Sophia, built in 537 AD, held the record for "
-        "world's largest dome for nearly a thousand years.</tts>"
-    )
-    reply_text, tts_text = extract_tts_text(raw)
-    assert "<tts>" not in reply_text
-    assert "</tts>" not in reply_text
-    assert "Hagia Sophia" in reply_text
-    assert "dome" in tts_text
-    assert "<tts>" not in tts_text
+def test_extract_tts_text_strips_whitelisted_emotion_tag_from_reply() -> None:
+    raw = "That's wild! [laughs] You should have seen the line."
+    reply_text, _ = extract_tts_text(raw)
+    assert "[laughs]" not in reply_text
+    assert "That's wild!" in reply_text
+    assert "You should have seen the line." in reply_text
 
 
-def test_extract_tts_text_falls_back_to_clean_for_tts_when_no_block() -> None:
-    raw = "Visit [Hagia Sophia](https://example.com) — it's stunning."
-    reply_text, tts_text = extract_tts_text(raw)
-    assert reply_text == raw.strip()
-    # Falls back through clean_for_tts: link text kept, URL stripped, em-dash replaced
-    assert "Hagia Sophia" in tts_text
-    assert "https://" not in tts_text
-    assert "—" not in tts_text
-
-
-def test_extract_tts_text_handles_multiline_block() -> None:
-    raw = (
-        "Long visible reply here.\n"
-        "<tts>First spoken line.\nSecond spoken line.</tts>"
-    )
-    reply_text, tts_text = extract_tts_text(raw)
-    assert reply_text == "Long visible reply here."
-    # Multi-line content collapses to single-line, two sentences preserved
-    assert "First spoken line" in tts_text
-    assert "Second spoken line" in tts_text
-    assert "\n" not in tts_text
-
-
-def test_extract_tts_text_preserves_bracketed_emotion_markers() -> None:
-    # Phase B: backend doesn't emit these yet, but the extractor must not eat them.
-    raw = (
-        "Welcome to Istanbul.\n"
-        "<tts>[warmly] Welcome to Istanbul. [softly] It's good to have you here.</tts>"
-    )
+def test_extract_tts_text_preserves_emotion_tag_in_tts_text() -> None:
+    raw = "That's wild! [laughs] You should have seen the line."
     _, tts_text = extract_tts_text(raw)
-    assert "[warmly]" in tts_text
-    assert "[softly]" in tts_text
+    assert "[laughs]" in tts_text
 
 
-def test_extract_tts_text_caps_oversized_block_to_three_sentences() -> None:
-    raw = (
-        "Visible reply.\n"
-        "<tts>One. Two. Three. Four. Five.</tts>"
-    )
-    _, tts_text = extract_tts_text(raw)
-    # _finalize_tts_text enforces _MAX_TTS_SENTENCES = 3
-    assert "Four" not in tts_text
-    assert "Three" in tts_text
-
-
-def test_extract_tts_text_empty_block_falls_back_gracefully() -> None:
-    raw = "Visible reply. <tts></tts>"
+def test_extract_tts_text_leaves_complex_brackets_alone() -> None:
+    # Bracketed content with capitals/commas/spaces is NOT an emotion tag and
+    # must survive in both reply and tts streams.
+    raw = "Meet me at [Sultanahmet, Istanbul] tomorrow."
     reply_text, tts_text = extract_tts_text(raw)
-    assert "<tts>" not in reply_text
-    assert tts_text == ""
+    assert "[Sultanahmet, Istanbul]" in reply_text
+    assert "[Sultanahmet, Istanbul]" in tts_text
 
 
-def test_extract_tts_text_case_insensitive_tag() -> None:
-    raw = "Visible. <TTS>Spoken version.</TTS>"
-    _, tts_text = extract_tts_text(raw)
-    assert "Spoken version" in tts_text
+def test_extract_tts_text_strips_non_whitelisted_bracket_from_tts() -> None:
+    # Short lowercase bracket tokens that aren't whitelisted get stripped from
+    # tts_text (Gemini would read them out literally). They remain in reply_text
+    # because the LLM may have meant them as visible content.
+    raw = "Hello [zaza] there."
+    reply_text, tts_text = extract_tts_text(raw)
+    assert "[zaza]" in reply_text
+    assert "[zaza]" not in tts_text
+    assert "Hello" in tts_text
+    assert "there" in tts_text
+
+
+def test_extract_tts_text_preserves_multiple_whitelisted_tags() -> None:
+    raw = "What a day [sighs]. But honestly [laughs] I loved it."
+    reply_text, tts_text = extract_tts_text(raw)
+    assert "[sighs]" not in reply_text
+    assert "[laughs]" not in reply_text
+    assert "[sighs]" in tts_text
+    assert "[laughs]" in tts_text
+
+
+def test_clean_for_tts_preserves_whitelisted_emotion_tags() -> None:
+    text = "That was unexpected [gasp]. I need a moment."
+    result = clean_for_tts(text)
+    assert "[gasp]" in result
+
+
+def test_extract_tts_text_length_parity_for_plain_reply() -> None:
+    # A plain reply with no markdown / URLs / emoji / tags must round-trip with
+    # near-identical length in both reply_text and tts_text. Crucially, the
+    # 300-char pre-Phase-B cap must NOT apply — the reply is longer than that.
+    raw = (
+        "Sultanahmet is the historic heart of Istanbul, with the Blue Mosque, "
+        "Hagia Sophia, and Topkapi Palace all clustered within a short walk. "
+        "If you have a couple of hours, start at the Hippodrome and work your "
+        "way north — the route is mostly pedestrian and well signposted. "
+        "Watch the cobblestones if you're tired; they get slick after rain."
+    )
+    reply_text, tts_text = extract_tts_text(raw)
+    # Reply is ~340 chars; pre-Phase-B truncation would have capped tts at ~300.
+    assert len(tts_text) > 320, f"tts_text was truncated: {len(tts_text)} chars"
+    # The only mid-text differences are: em-dash → comma (same width). So the
+    # two strings differ by at most a couple of trailing chars (terminal period
+    # injection / whitespace strip).
+    assert abs(len(reply_text) - len(tts_text)) <= 5
