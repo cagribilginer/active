@@ -57,6 +57,9 @@ _EMOJI_RE = re.compile(
 _MAX_TTS_SENTENCES = 3
 _MAX_TTS_CHARS = 300
 
+# Matches a <tts>...</tts> block (case-insensitive, DOTALL — spans newlines).
+_TTS_TAG_RE = re.compile(r"<tts>\s*(.*?)\s*</tts>", re.IGNORECASE | re.DOTALL)
+
 
 class AgentRunner:
     def __init__(self, llm_client: BedrockClient, tools: dict[str, Tool]) -> None:
@@ -90,15 +93,15 @@ class AgentRunner:
                 tool_results.append({"tool": tool_name, "args": args, "result": error})
                 return error
 
-        reply_text = await self._llm.generate_with_tool_loop(
+        raw_reply = await self._llm.generate_with_tool_loop(
             system_prompt=system_prompt,
             user_message=user_message,
             history=history,
             tool_executor=tool_executor,
         )
-        reply_text = unwrap_json_reply(reply_text)
+        raw_reply = unwrap_json_reply(raw_reply)
 
-        tts_text = clean_for_tts(reply_text)
+        reply_text, tts_text = extract_tts_text(raw_reply)
         map_pins = extract_map_pins(reply_text, tool_results)
 
         agent_response = AgentResponse(
@@ -148,10 +151,37 @@ def _build_user_message(packet: ContextPacket) -> str:
     return text
 
 
-# ── TTS cleaner ───────────────────────────────────────────────────────────────
+# ── TTS extractor + cleaner ───────────────────────────────────────────────────
+
+
+def extract_tts_text(raw_reply: str) -> tuple[str, str]:
+    """Pull a `<tts>...</tts>` block out of an LLM reply.
+
+    Returns ``(reply_text_without_tag, tts_text)``. When the LLM emits the
+    block we use its content verbatim (after a light finalize pass for length
+    and punctuation safety). When the block is missing we fall back to
+    ``clean_for_tts(reply_text)`` so the surface contract holds even if the
+    model ignores the instruction.
+
+    Bracketed emotion markers like ``[laughs]`` inside the block are preserved
+    — `_finalize_tts_text` only strips emoji and trims whitespace/length, it
+    does not touch square brackets.
+    """
+    match = _TTS_TAG_RE.search(raw_reply)
+    if match:
+        spoken_raw = match.group(1)
+        # Strip the tag from the visible reply.
+        visible = (raw_reply[: match.start()] + raw_reply[match.end():]).strip()
+        return visible, _finalize_tts_text(spoken_raw)
+    cleaned = raw_reply.strip()
+    return cleaned, clean_for_tts(cleaned)
+
 
 def clean_for_tts(text: str) -> str:
-    """Strip markdown, filler, and excess length so the text is concise for TTS."""
+    """Strip markdown, filler, and excess length so the text is concise for TTS.
+
+    Used as the fallback when the LLM does not provide a ``<tts>`` block.
+    """
     # Remove markdown images
     text = re.sub(r"!\[.*?\]\(.*?\)", "", text)
     # Remove markdown links — keep the display text
@@ -177,21 +207,22 @@ def clean_for_tts(text: str) -> str:
     # Strip filler phrases
     for filler in _FILLER_PHRASES:
         text = re.sub(filler, "", text, flags=re.IGNORECASE)
-    # Remove emoji
-    text = _EMOJI_RE.sub("", text)
     # Expand abbreviations
     for pattern, replacement in _ABBREVIATIONS:
         text = re.sub(pattern, replacement, text)
-    # Collapse multiple newlines to a single space
+    return _finalize_tts_text(text)
+
+
+def _finalize_tts_text(text: str) -> str:
+    """Common tail: emoji + whitespace + terminal-punctuation + length caps."""
+    text = _EMOJI_RE.sub("", text)
     text = re.sub(r"\n+", " ", text)
-    # Collapse multiple spaces
     text = re.sub(r" {2,}", " ", text)
-    # Strip leading/trailing whitespace
     text = text.strip()
-    # Ensure text ends with proper punctuation
-    if text and text[-1] not in (".", "!", "?"):
+    if not text:
+        return ""
+    if text[-1] not in (".", "!", "?"):
         text += "."
-    # Truncate to concise spoken length
     sentences = re.split(r"(?<=[.!?])\s+", text)
     if len(sentences) > _MAX_TTS_SENTENCES:
         text = " ".join(sentences[:_MAX_TTS_SENTENCES])

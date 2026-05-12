@@ -61,6 +61,7 @@ class UserPreferences(BaseModel):
     avoidances: list[str] = []
     pace: str | None = None
     safety_routing: bool = True
+    voice: str | None = None
 
 
 class ContextPacket(BaseModel):

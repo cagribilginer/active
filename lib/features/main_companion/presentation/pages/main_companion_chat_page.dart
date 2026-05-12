@@ -12,7 +12,6 @@ import 'package:active/features/main_companion/presentation/utils/poi_suggestion
 import 'package:active/features/main_companion/presentation/widgets/chat_message_list.dart';
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/safe_route_card.dart';
-import 'package:active/features/navigation/data/models/safe_navigate_response.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/safe_route_data_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';

@@ -74,6 +74,7 @@
 | `preferences.avoidances` | string[] | ❌ | e.g. `["crowded_places", "spicy_food"]` |
 | `preferences.pace` | string | ❌ | `relaxed`, `moderate`, or `fast` |
 | `preferences.safety_routing` | bool | ❌ | When `true` (default), the backend may route safety-related queries to the SafetyNode and surface scored routes via `route_data`. When `false`, safety routing is fully bypassed — safety questions are answered conversationally and `route_data` is never returned. The mobile client uses direct Google routing for the Navigate button in that case. |
+| `preferences.voice` | string | ❌ | Optional Gemini 3.1 Flash TTS speaker override (e.g. `"Callirrhoe"`, `"Kore"`). When unset, the backend defaults to `Callirrhoe`. The value flows through to `AgentResponse.voice` after per-turn tone derivation. Unknown names are tolerated by the frontend parser. |
 
 ---
 

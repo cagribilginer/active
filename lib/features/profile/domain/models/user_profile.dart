@@ -246,6 +246,7 @@ class Preferences {
     required this.dietPreferences,
     required this.budget,
     required this.safetyRouting,
+    this.voice,
   });
 
   factory Preferences.empty() {
@@ -264,12 +265,18 @@ class Preferences {
   final BudgetLevel budget;
   final bool safetyRouting;
 
+  /// Optional Gemini TTS voice override (e.g. "Callirrhoe", "Kore"). Null/empty
+  /// means use the backend default. The backend echoes the resolved choice
+  /// back via [CompanionResponseEntity.voice].
+  final String? voice;
+
   Preferences copyWith({
     String? healthConditions,
     String? accessibilityNeeds,
     String? dietPreferences,
     BudgetLevel? budget,
     bool? safetyRouting,
+    String? voice,
   }) {
     return Preferences(
       healthConditions: healthConditions ?? this.healthConditions,
@@ -277,6 +284,7 @@ class Preferences {
       dietPreferences: dietPreferences ?? this.dietPreferences,
       budget: budget ?? this.budget,
       safetyRouting: safetyRouting ?? this.safetyRouting,
+      voice: voice ?? this.voice,
     );
   }
 
@@ -286,6 +294,7 @@ class Preferences {
         'dietPreferences': dietPreferences,
         'budget': budget.name,
         'safetyRouting': safetyRouting,
+        if (voice != null && voice!.isNotEmpty) 'voice': voice,
       };
 
   factory Preferences.fromJson(Map<String, dynamic> json) {
@@ -301,6 +310,9 @@ class Preferences {
       safetyRouting: json.containsKey('safetyRouting')
           ? json['safetyRouting'] == true
           : (json['safetySensitivity']?.toString() ?? 'medium') != 'low',
+      voice: (json['voice']?.toString().trim().isNotEmpty ?? false)
+          ? json['voice'].toString().trim()
+          : null,
     );
   }
 }

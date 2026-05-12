@@ -119,10 +119,14 @@ class FakeMemoryService:
 class FakeSafetyAgent:
     """No-op SafetyAgent for tests — always returns safe."""
 
-    async def check_current_location_safety(self, location: tuple, context: dict) -> dict:
+    async def check_current_location_safety(
+        self, location: tuple, context: dict, time_of_day: str | None = None
+    ) -> dict:
         return {"alert": False}
 
-    async def evaluate_route_safety(self, routes: list[dict]) -> dict:
+    async def evaluate_route_safety(
+        self, routes: list[dict], time_of_day: str | None = None
+    ) -> dict:
         return {
             "primary_route": routes[0] if routes else {},
             "primary_assessment": {"safety_score": 75, "confidence": 80, "reasoning": "Test.", "risk_factors": [], "positive_factors": []},

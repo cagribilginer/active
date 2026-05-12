@@ -54,6 +54,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       TravelPace.fast => 'Fast',
     };
 
+    final voice = prefs.voice?.trim();
     return {
       'interests': persona.interests.map((i) => i.label).toList(),
       'travel_pace': travelPace,
@@ -66,6 +67,9 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       // Binary toggle (replaces the legacy 'safety_sensitivity' string).
       // Backend gates SafetyNode routing and get_route_summary on this field.
       'safety_routing': prefs.safetyRouting,
+      // Optional Gemini TTS voice override; backend defaults to Callirrhoe
+      // when omitted.
+      if (voice != null && voice.isNotEmpty) 'voice': voice,
       'behavioral_settings': {'likes': beh.likes, 'dislikes': beh.dislikes},
     };
   }
@@ -225,6 +229,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       messageText: _cleanReplyText(model.replyText),
       ttsText: model.ttsText,
       voice: model.voice,
+      performancePrompt: model.performancePrompt,
       mode: model.mode,
       mapPins: model.mapPins
           .map(

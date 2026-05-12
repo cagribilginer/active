@@ -859,55 +859,6 @@ class _NeoTextArea extends StatelessWidget {
   }
 }
 
-/// Toggle row with title + subtitle + custom neo toggle.
-class _NeoToggleRow extends StatelessWidget {
-  const _NeoToggleRow({
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: NeoColors.black,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: NeoColors.textSecondary,
-                  height: 1.35,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        _NeoToggle(value: value, onChanged: onChanged),
-      ],
-    );
-  }
-}
-
 /// Safety routing toggle card — matches NeoPreferenceCard visual style.
 class _SafeRoutingToggleCard extends StatelessWidget {
   const _SafeRoutingToggleCard({required this.value, required this.onChanged});

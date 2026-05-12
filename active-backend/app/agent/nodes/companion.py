@@ -2,7 +2,8 @@ import asyncio
 
 from app.agent.graph import ActiveState
 from app.agent.prompts import build_context_dict, build_conversation_history, build_system_prompt
-from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins, unwrap_json_reply
+from app.agent.runner import _build_user_message, extract_map_pins, extract_tts_text, unwrap_json_reply
+from app.agent.tts_profile import derive_tts_profile
 from app.utils import logging as log
 
 
@@ -90,24 +91,27 @@ async def companion_node(state: ActiveState) -> dict:
         tool_results.append({"tool": tool_name, "args": args, "result": result})
         return result
 
-    reply_text = await llm.generate_with_tool_loop(
+    raw_reply = await llm.generate_with_tool_loop(
         system_prompt=system_prompt,
         user_message=user_message,
         history=history,
         tool_executor=tool_executor,
         model_tier="quality",
     )
-    reply_text = unwrap_json_reply(reply_text)
+    raw_reply = unwrap_json_reply(raw_reply)
 
-    tts_text = clean_for_tts(reply_text)
+    reply_text, tts_text = extract_tts_text(raw_reply)
     map_pins = extract_map_pins(reply_text, tool_results)
+    tts_profile = derive_tts_profile("companion", context_rules_output, packet.preferences)
 
     log.AGENT.info(
-        f"[COMPANION] Completed — memories={len(memories)} map_pins={len(map_pins)}"
+        f"[COMPANION] Completed — memories={len(memories)} map_pins={len(map_pins)} voice={tts_profile.voice}"
     )
     return {
         "reply_text": reply_text,
         "tts_text": tts_text,
+        "voice": tts_profile.voice,
+        "performance_prompt": tts_profile.performance_prompt,
         "map_pins": map_pins,
         "tool_results": tool_results,
         "system_prompt": system_prompt,

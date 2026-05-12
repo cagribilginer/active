@@ -6,7 +6,13 @@ AgentRunner.run() integration is covered in test_routes.py (Prompt 12).
 """
 import pytest
 
-from app.agent.runner import _MAX_TTS_CHARS, clean_for_tts, extract_map_pins, unwrap_json_reply
+from app.agent.runner import (
+    _MAX_TTS_CHARS,
+    clean_for_tts,
+    extract_map_pins,
+    extract_tts_text,
+    unwrap_json_reply,
+)
 from app.models.agent_response import MapPin
 
 
@@ -287,3 +293,79 @@ def test_clean_for_tts_respects_character_limit() -> None:
     long = "A" * 150 + ". " + "B" * 150 + ". " + "C" * 150 + "."
     result = clean_for_tts(long)
     assert len(result) <= _MAX_TTS_CHARS + 1
+
+
+# ── extract_tts_text ─────────────────────────────────────────────────────────
+
+
+def test_extract_tts_text_parses_inline_block() -> None:
+    raw = (
+        "The Hagia Sophia was built in 537 AD as a cathedral. The dome held "
+        "the record for largest in the world for nearly a thousand years.\n"
+        "<tts>The Hagia Sophia, built in 537 AD, held the record for "
+        "world's largest dome for nearly a thousand years.</tts>"
+    )
+    reply_text, tts_text = extract_tts_text(raw)
+    assert "<tts>" not in reply_text
+    assert "</tts>" not in reply_text
+    assert "Hagia Sophia" in reply_text
+    assert "dome" in tts_text
+    assert "<tts>" not in tts_text
+
+
+def test_extract_tts_text_falls_back_to_clean_for_tts_when_no_block() -> None:
+    raw = "Visit [Hagia Sophia](https://example.com) — it's stunning."
+    reply_text, tts_text = extract_tts_text(raw)
+    assert reply_text == raw.strip()
+    # Falls back through clean_for_tts: link text kept, URL stripped, em-dash replaced
+    assert "Hagia Sophia" in tts_text
+    assert "https://" not in tts_text
+    assert "—" not in tts_text
+
+
+def test_extract_tts_text_handles_multiline_block() -> None:
+    raw = (
+        "Long visible reply here.\n"
+        "<tts>First spoken line.\nSecond spoken line.</tts>"
+    )
+    reply_text, tts_text = extract_tts_text(raw)
+    assert reply_text == "Long visible reply here."
+    # Multi-line content collapses to single-line, two sentences preserved
+    assert "First spoken line" in tts_text
+    assert "Second spoken line" in tts_text
+    assert "\n" not in tts_text
+
+
+def test_extract_tts_text_preserves_bracketed_emotion_markers() -> None:
+    # Phase B: backend doesn't emit these yet, but the extractor must not eat them.
+    raw = (
+        "Welcome to Istanbul.\n"
+        "<tts>[warmly] Welcome to Istanbul. [softly] It's good to have you here.</tts>"
+    )
+    _, tts_text = extract_tts_text(raw)
+    assert "[warmly]" in tts_text
+    assert "[softly]" in tts_text
+
+
+def test_extract_tts_text_caps_oversized_block_to_three_sentences() -> None:
+    raw = (
+        "Visible reply.\n"
+        "<tts>One. Two. Three. Four. Five.</tts>"
+    )
+    _, tts_text = extract_tts_text(raw)
+    # _finalize_tts_text enforces _MAX_TTS_SENTENCES = 3
+    assert "Four" not in tts_text
+    assert "Three" in tts_text
+
+
+def test_extract_tts_text_empty_block_falls_back_gracefully() -> None:
+    raw = "Visible reply. <tts></tts>"
+    reply_text, tts_text = extract_tts_text(raw)
+    assert "<tts>" not in reply_text
+    assert tts_text == ""
+
+
+def test_extract_tts_text_case_insensitive_tag() -> None:
+    raw = "Visible. <TTS>Spoken version.</TTS>"
+    _, tts_text = extract_tts_text(raw)
+    assert "Spoken version" in tts_text

@@ -123,6 +123,8 @@ async def process_request(
             "tool_results": [],
             "reply_text": "",
             "tts_text": "",
+            "voice": None,
+            "performance_prompt": None,
             "map_pins": [],
             "route_data": None,
             "route_intent": None,
@@ -131,6 +133,8 @@ async def process_request(
         mode = final_state["mode"]
         reply_text = final_state["reply_text"]
         tts_text = final_state["tts_text"]
+        voice = final_state.get("voice")
+        performance_prompt = final_state.get("performance_prompt")
         map_pins = final_state["map_pins"]
         tool_results = final_state["tool_results"]
         route_data_raw = final_state.get("route_data")
@@ -148,6 +152,8 @@ async def process_request(
             mode=mode,  # type: ignore[arg-type]
             reply_text=reply_text,
             tts_text=tts_text,
+            voice=voice,
+            performance_prompt=performance_prompt,
             map_pins=map_pins,
             route_data=route_data,
             route_intent=route_intent,

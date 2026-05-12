@@ -5,6 +5,24 @@ from app.models.context_packet import ContextPacket
 _PLACE_ID_RE = re.compile(r"\bCh[IJ][A-Za-z0-9_\-]{10,}\b")
 _MAX_RECENT_PLACE_IDS = 8
 
+# Appended to every mode-specific system prompt. Asks the LLM to emit a
+# dedicated spoken variant inline; runner.extract_tts_text parses it out.
+TTS_BLOCK_INSTRUCTION = """SPOKEN-VARIANT REQUIREMENT (mandatory):
+
+After your full natural-language response, append a separate spoken version wrapped in <tts>...</tts> tags. The spoken version is what the user hears via Gemini text-to-speech:
+
+- Keep it conversational — 1 to 3 sentences, ≤ 300 characters.
+- Strip markdown, bullet points, numbered lists, and URLs.
+- Expand abbreviations ("Blvd." → "Boulevard", "min." → "minutes").
+- Write numbers and units as words where natural ("five hundred metres", "two euros").
+- If your response is already short and speakable, you may repeat it inside the tags.
+- If you have nothing to say (e.g. monitor mode returning __no_message__), omit the tags entirely.
+
+Example:
+The Hagia Sophia is right ahead — built in 537 AD as a cathedral, it's one of the most architecturally important buildings in the world. The dome alone held the record for largest in the world for nearly a thousand years.
+<tts>The Hagia Sophia is right ahead. Built in 537 AD, its dome held the world record for nearly a thousand years.</tts>"""
+
+
 # ── Shared preamble ───────────────────────────────────────────────────────────
 
 SHARED_PREAMBLE = """You are A.C.T.I.V.E. — Adaptive Context-aware Travel Intelligent Virtual Explorer — a personal travel companion for solo urban travelers.
@@ -208,7 +226,7 @@ def build_system_prompt(mode: str, context: dict) -> str:
         mode_block = SAFETY_BLOCK
     else:
         mode_block = COMPANION_BLOCK
-    return f"{preamble}\n\n{mode_block}"
+    return f"{preamble}\n\n{mode_block}\n\n{TTS_BLOCK_INSTRUCTION}"
 
 
 def build_conversation_history(packet: ContextPacket) -> list[dict]:

@@ -48,6 +48,8 @@ class AgentResponse(BaseModel):
     mode: Literal["informational", "companion", "monitor", "safety"]
     reply_text: str
     tts_text: str
+    voice: str | None = None
+    performance_prompt: str | None = None
     map_pins: list[MapPin] = []
     route_data: RouteData | None = None
     route_intent: RouteIntent | None = None

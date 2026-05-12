@@ -1,0 +1,83 @@
+"""Per-utterance TTS voice + tone derivation.
+
+Maps `mode` + `ContextRulesTool` signals + (optional) user preference to a
+`TtsProfile` carrying a Gemini speaker name and a natural-language
+`performance_prompt`. The frontend (Flutter) passes the prompt to Gemini 3.1
+Flash TTS prefixed to the spoken text, and the speaker into
+`prebuiltVoiceConfig.voiceName`.
+
+Pure, no I/O — safe to call from any node.
+"""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from app.models.context_packet import UserPreferences
+
+Mode = Literal["informational", "companion", "monitor", "safety"]
+
+DEFAULT_VOICE: str = "Callirrhoe"
+
+# Base tone prompts per mode (promoted from human-readable hints in prompts.py).
+_BASE_PROMPTS: dict[str, str] = {
+    "companion": (
+        "You are a warm, slightly playful solo-travel companion. "
+        "Speak with expressive intonation and a moderate, engaged pace."
+    ),
+    "informational": (
+        "Speak in a confident, measured pace with calm authority. "
+        "Concise and grounded — like a friend giving the quick version."
+    ),
+    "monitor": (
+        "Speak gently and unhurried. Low energy, considerate — "
+        "like a friend tapping you on the shoulder."
+    ),
+    "safety": (
+        "Speak steadily and reassuringly. Serious but not alarming — "
+        "a trusted friend giving honest advice."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class TtsProfile:
+    voice: str
+    performance_prompt: str
+
+
+def derive_tts_profile(
+    mode: str,
+    context_rules: dict | None,
+    preferences: UserPreferences | None,
+) -> TtsProfile:
+    """Combine a per-mode base prompt with context modulation and resolve voice.
+
+    Voice resolution: `preferences.voice` (if non-empty) wins; otherwise the
+    project default (Callirrhoe). The backend does not enforce a closed enum —
+    the Flutter `GeminiVoice.fromBackend` parser tolerates unknown names and
+    falls back client-side.
+    """
+    base = _BASE_PROMPTS.get(mode, _BASE_PROMPTS["companion"])
+    modulation = _context_modulation(context_rules or {})
+    prompt = base if not modulation else f"{base}{modulation}"
+
+    voice = DEFAULT_VOICE
+    if preferences is not None and preferences.voice:
+        candidate = preferences.voice.strip()
+        if candidate:
+            voice = candidate
+
+    return TtsProfile(voice=voice, performance_prompt=prompt)
+
+
+def _context_modulation(context_rules: dict) -> str:
+    """Additive clauses appended to the base prompt based on situational signals."""
+    parts: list[str] = []
+    if context_rules.get("fatigue_level") == "high":
+        parts.append(" The traveller is tired — soften your delivery.")
+    if context_rules.get("time_period") == "night":
+        parts.append(" It is late — keep your voice quieter and unhurried.")
+    advisory = context_rules.get("weather_advisory")
+    if advisory in {"stay_warm", "stay_dry"}:
+        parts.append(" The weather is rough — sound grounded and protective.")
+    return "".join(parts)
