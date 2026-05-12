@@ -10,7 +10,7 @@
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `user_id` | string | ✅ | Unique identifier for the user. Used to look up profile and persist history. |
+| `user_id` | string | ✅ | Unique identifier for the user. **MUST equal the `sub` claim of the JWT in `Authorization: Bearer ...`** — the backend rejects mismatched requests with `403 user_id_mismatch` (Phase D identity binding). The legacy API-key auth path treats this field as informational only; it is never used to bind identity. |
 | `session_id` | string | ✅ | Identifies a continuous usage session (one walk, one exploration). Resets when the user explicitly starts a new session or after 2h of inactivity. Used for conversation history grouping. |
 | `request_id` | string | ✅ | UUID for this specific request. Used for logging, deduplication, and tracing. |
 | `timestamp` | string (ISO 8601) | ✅ | When the mobile client created this packet. UTC. |

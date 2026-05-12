@@ -30,6 +30,7 @@ class ActiveState(TypedDict):
     tts_text: str
     voice: str | None             # Gemini speaker name (e.g. "Callirrhoe")
     performance_prompt: str | None  # Tone instruction prepended to spoken text by the Flutter client
+    suppress: bool               # Phase D — monitor mode no-op signal; route handler skips persistence when True
     map_pins: list[MapPin]
     route_data: dict | None  # populated by safety_node when route tool is called
     route_intent: dict | None  # populated by companion_node when toggle OFF blocks a route tool call

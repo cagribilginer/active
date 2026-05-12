@@ -207,3 +207,157 @@ def test_api_key_rejected_when_key_is_configured(
             assert response.status_code == 200
     finally:
         auth_module.get_settings = original_get_settings  # type: ignore[assignment]
+
+
+# ── Phase D — identity binding (auth user_id vs packet.user_id) ──────────────
+
+
+def _build_strict_auth_client(auth_user_id: str) -> TestClient:
+    """TestClient whose auth bypass injects a specific (strict, non-loose)
+    user_id into request.state — used to exercise the 403 mismatch path
+    that the loose `test-user` bypass in conftest.py deliberately skips."""
+    from fastapi import Request as _Request
+
+    from app.middleware.supabase_auth import require_supabase_user
+    from app.tools.routes import GetRouteSummaryTool
+    from app.tools.places import SearchNearbyPlacesTool
+
+    from tests.conftest import FakeBedrockClient, FakeMemoryService, FakeRedis, FakeSafetyAgent, FakeSupabase
+
+    @asynccontextmanager
+    async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+        fake_redis = FakeRedis()
+        fake_supabase = FakeSupabase()
+        fake_llm = FakeBedrockClient()
+        fake_memory = FakeMemoryService()
+        cr = ContextRulesTool()
+        pt = PlacesTool(fake_redis, "key")  # type: ignore[arg-type]
+        spt = SearchNearbyPlacesTool(fake_redis, "key")  # type: ignore[arg-type]
+        up = UserProfileTool(fake_supabase, fake_redis)  # type: ignore[arg-type]
+        uu = UpdateUserProfileTool(fake_supabase, fake_redis)  # type: ignore[arg-type]
+        rt = GetRouteSummaryTool(fake_redis, "key", FakeSafetyAgent())  # type: ignore[arg-type]
+        tools = {
+            cr.name: cr, pt.name: pt, spt.name: spt,
+            up.name: up, uu.name: uu, rt.name: rt,
+        }
+        app.state.redis = fake_redis
+        app.state.supabase = fake_supabase
+        app.state.llm = fake_llm
+        app.state.tools = tools
+        app.state.memory_service = fake_memory
+        app.state.safety_agent = FakeSafetyAgent()
+        app.state.limiter = limiter
+        yield
+
+    async def _strict_auth(request: _Request) -> str:
+        request.state.user_id = auth_user_id
+        return auth_user_id
+
+    app_under_test = FastAPI(lifespan=_lifespan)
+    register_exception_handlers(app_under_test)
+    app_under_test.dependency_overrides[require_supabase_user] = _strict_auth
+    app_under_test.include_router(router, prefix="/v1")
+    return TestClient(app_under_test)
+
+
+def test_jwt_user_id_mismatch_returns_403(hagia_sophia_packet_dict: dict) -> None:
+    """A JWT for `usr_attacker` posting a packet for `usr_mert_42` must 403."""
+    with _build_strict_auth_client("usr_attacker") as c:
+        response = c.post("/v1/process", json=hagia_sophia_packet_dict)
+    assert response.status_code == 403, response.text
+    body = response.json()
+    assert body["error"] == "user_id_mismatch"
+
+
+def test_jwt_user_id_match_passes(hagia_sophia_packet_dict: dict) -> None:
+    """A JWT for `usr_mert_42` posting their own packet must succeed."""
+    with _build_strict_auth_client("usr_mert_42") as c:
+        response = c.post("/v1/process", json=hagia_sophia_packet_dict)
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("loose_id", ["dev-user", "api-key-user", "test-user"])
+def test_loose_auth_ids_skip_validation(
+    loose_id: str, hagia_sophia_packet_dict: dict,
+) -> None:
+    """The three sentinels mean 'no real auth context' — the route handler
+    must skip the strict user_id check so dev/curl/test workflows keep
+    working with arbitrary packet user_ids."""
+    with _build_strict_auth_client(loose_id) as c:
+        response = c.post("/v1/process", json=hagia_sophia_packet_dict)
+    assert response.status_code == 200, response.text
+
+
+# ── Phase D — monitor + auto + __no_message__ suppression ────────────────────
+
+
+def _auto_packet(user_id: str, trigger_text: str) -> dict:
+    """Build a minimal valid auto-modality packet."""
+    return {
+        "user_id": user_id,
+        "session_id": "sess_auto_test",
+        "request_id": "req-auto-test-001",
+        "timestamp": "2026-05-12T14:00:00Z",
+        "input": {"modality": "auto", "text": trigger_text, "language": "en"},
+        "location": {"latitude": 41.0086, "longitude": 28.9802},
+        "physical": {"time_of_day": "14:00", "step_count": 6200},
+    }
+
+
+def test_monitor_no_message_returns_suppress_true(client: TestClient) -> None:
+    """When the monitor agent decides nothing is worth saying it returns
+    `__no_message__`; the backend must surface this as `suppress=true` with
+    blank reply / tts text."""
+    pkt = _auto_packet("test-user", "no_message_test")
+    response = client.post("/v1/process", json=pkt)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["mode"] == "monitor"
+    assert data["suppress"] is True
+    assert data["reply_text"] == ""
+    assert data["tts_text"] == ""
+    assert data["map_pins"] == []
+
+
+def test_monitor_no_message_skips_chat_history_insert(client: TestClient) -> None:
+    """Suppressed turns must not pollute chat_history."""
+    fake_supabase = client.app.state.supabase
+    fake_supabase._chat_history.clear()
+
+    pkt = _auto_packet("test-user", "no_message_test")
+    response = client.post("/v1/process", json=pkt)
+    assert response.status_code == 200
+
+    # Wait briefly for background tasks (FastAPI TestClient runs them
+    # synchronously after the response — should already be done here).
+    assert fake_supabase._chat_history == [], (
+        f"expected no chat_history rows for suppressed turn, got "
+        f"{len(fake_supabase._chat_history)}"
+    )
+
+
+def test_monitor_real_message_persists_normally(client: TestClient) -> None:
+    """Negative case — a non-suppressed monitor turn still persists."""
+    # Use a trigger text that does NOT contain 'no_message_test' so the
+    # fake bedrock client emits a real reply.
+    fake_supabase = client.app.state.supabase
+    fake_supabase._chat_history.clear()
+
+    pkt = _auto_packet("test-user", "user_idle_5min")
+    response = client.post("/v1/process", json=pkt)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["mode"] == "monitor"
+    assert data["suppress"] is False
+    assert data["reply_text"] != ""
+    # User turn + assistant turn = 2 rows
+    assert len(fake_supabase._chat_history) == 2
+
+
+def test_companion_mode_default_suppress_is_false(
+    client: TestClient, hagia_sophia_packet_dict: dict,
+) -> None:
+    """Sanity: non-monitor responses always carry `suppress: false`."""
+    response = client.post("/v1/process", json=hagia_sophia_packet_dict)
+    assert response.status_code == 200
+    assert response.json()["suppress"] is False

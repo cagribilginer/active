@@ -6,6 +6,10 @@ from app.utils import logging as log
 
 _MONITOR_TOOLS = {"evaluate_context_rules", "get_user_profile"}
 
+# Sentinel the monitor LLM returns when it has decided there is nothing
+# worth saying. Documented in MONITOR_BLOCK of app/agent/prompts.py.
+NO_MESSAGE_SENTINEL = "__no_message__"
+
 
 async def monitor_node(state: ActiveState) -> dict:
     packet = state["packet"]
@@ -50,12 +54,28 @@ async def monitor_node(state: ActiveState) -> dict:
     )
     tts_profile = derive_tts_profile("monitor", context_rules_output, voice_override)
 
-    log.AGENT.info(f"[MONITOR] Completed — reply={reply_text[:60]!r} voice={tts_profile.voice}")
+    # Phase D — detect the __no_message__ sentinel and blank out the user-
+    # facing fields. Exact match (post-strip) only — substring matches do
+    # NOT suppress, so a real reply that quotes the sentinel still surfaces.
+    suppress = (
+        reply_text.strip() == NO_MESSAGE_SENTINEL
+        or tts_text.strip() == NO_MESSAGE_SENTINEL
+    )
+    if suppress:
+        log.AGENT.info("[MONITOR] No-message sentinel — suppressing response")
+        reply_text = ""
+        tts_text = ""
+        map_pins = []
+
+    log.AGENT.info(
+        f"[MONITOR] Completed — suppress={suppress} reply={reply_text[:60]!r} voice={tts_profile.voice}"
+    )
     return {
         "reply_text": reply_text,
         "tts_text": tts_text,
         "voice": tts_profile.voice,
         "performance_prompt": tts_profile.performance_prompt,
+        "suppress": suppress,
         "map_pins": map_pins,
         "tool_results": tool_results,
         "system_prompt": system_prompt,

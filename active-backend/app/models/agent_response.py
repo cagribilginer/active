@@ -50,6 +50,11 @@ class AgentResponse(BaseModel):
     tts_text: str
     voice: str | None = None
     performance_prompt: str | None = None
+    # Phase D — when true (monitor mode only, today), the client MUST treat
+    # this response as a no-op: no chat bubble, no TTS, no UI update. The
+    # backend has already skipped chat_history persistence and memory store
+    # for this turn. Default False keeps existing clients unaffected.
+    suppress: bool = False
     map_pins: list[MapPin] = []
     route_data: RouteData | None = None
     route_intent: RouteIntent | None = None

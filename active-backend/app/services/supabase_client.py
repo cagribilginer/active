@@ -27,6 +27,14 @@ class SupabaseClient:
         await asyncio.get_event_loop().run_in_executor(None, fn)
         log.DB.info(f"Persisted turn for session {row.session_id}")
 
+    # ── chat_history READ — analytics tooling only ────────────────────────────
+    # IMPORTANT: this method must NOT be wired into prompt assembly or any
+    # LLM reasoning-context path. Qdrant (MemoryService) is the sole
+    # reasoning-memory source per the project memory contract; Supabase
+    # chat_history is write-only from the request path (logging /
+    # analytics / future migration tooling). See CLAUDE.md "Pipeline
+    # contracts" section and tests/test_chat_history_boundary.py.
+
     async def get_chat_history(self, session_id: str, limit: int = 20) -> list[ChatHistoryRow]:
         fn = partial(
             self._client.table("chat_history")

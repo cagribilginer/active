@@ -25,6 +25,13 @@ _MAX_HISTORY_TURNS = 50
 _TRIM_HISTORY_TO = 20
 _MAX_TEXT_CHARS = 2000
 
+# Phase D — authenticated identity sentinels that signal "no real user
+# context" (dev mode, legacy API-key shared-secret, test bypass). Requests
+# with one of these as `request.state.user_id` skip the strict packet
+# user_id check; everything else (i.e. real JWT-derived sub claims) must
+# match `packet.user_id` exactly or we return 403.
+_LOOSE_AUTH_IDS: frozenset[str] = frozenset({"dev-user", "api-key-user", "test-user"})
+
 
 async def _store_session_memory(memory_service: object, packet: ContextPacket, reply_text: str) -> None:
     summary = f"User: {packet.input.text[:200]} | Assistant: {reply_text[:400]}"
@@ -62,6 +69,29 @@ async def process_request(
         return JSONResponse(
             status_code=413,
             content={"error": "payload_too_large", "detail": "Request body must not exceed 100KB"},
+        )
+
+    # ── Identity binding (Phase D) ────────────────────────────────────────────
+    # The auth dependency wrote a verified id into `request.state.user_id`.
+    # Reject any packet whose body-claimed `user_id` disagrees — that's
+    # either a bug or a deliberate attempt to splice another user's memory
+    # / profile / chat history into this request.
+    auth_user_id: str = (getattr(request.state, "user_id", "") or "").strip()
+    if (
+        auth_user_id
+        and auth_user_id not in _LOOSE_AUTH_IDS
+        and auth_user_id != packet.user_id
+    ):
+        log.API.warning(
+            f"[AUTH] user_id mismatch: auth={auth_user_id!r} packet={packet.user_id!r} "
+            f"request_id={packet.request_id} session_id={packet.session_id}"
+        )
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "user_id_mismatch",
+                "detail": "Authenticated identity does not match packet.user_id",
+            },
         )
 
     # ── Input sanitisation ────────────────────────────────────────────────────
@@ -141,6 +171,7 @@ async def process_request(
             "tts_text": "",
             "voice": None,
             "performance_prompt": None,
+            "suppress": False,
             "map_pins": [],
             "route_data": None,
             "route_intent": None,
@@ -151,6 +182,7 @@ async def process_request(
         tts_text = final_state["tts_text"]
         voice = final_state.get("voice")
         performance_prompt = final_state.get("performance_prompt")
+        suppress = bool(final_state.get("suppress", False))
         map_pins = final_state["map_pins"]
         tool_results = final_state["tool_results"]
         route_data_raw = final_state.get("route_data")
@@ -170,6 +202,7 @@ async def process_request(
             tts_text=tts_text,
             voice=voice,
             performance_prompt=performance_prompt,
+            suppress=suppress,
             map_pins=map_pins,
             route_data=route_data,
             route_intent=route_intent,
@@ -187,10 +220,15 @@ async def process_request(
         places_tool = request.app.state.tools.get("get_place_details")
         memory_service = request.app.state.memory_service
 
-        background_tasks.add_task(persist_conversation_turn, supabase, packet, response)
+        # Phase D — when monitor returns __no_message__ the response is a
+        # no-op for the user; do NOT pollute chat_history or Qdrant with a
+        # bogus turn. Profile updates from tool calls (if any) are still
+        # legitimate because they're driven by tool_results, not reply_text.
+        if not suppress:
+            background_tasks.add_task(persist_conversation_turn, supabase, packet, response)
+            background_tasks.add_task(_store_session_memory, memory_service, packet, reply_text)
         background_tasks.add_task(update_profile_from_conversation, supabase, packet.user_id, tool_results)
-        background_tasks.add_task(_store_session_memory, memory_service, packet, reply_text)
-        if places_tool is not None:
+        if places_tool is not None and reply_text:
             background_tasks.add_task(precache_mentioned_places, places_tool, response.reply_text)
 
         return response

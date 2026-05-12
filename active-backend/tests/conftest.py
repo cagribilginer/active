@@ -203,6 +203,18 @@ class FakeBedrockClient:
         model_tier: str = "fast",
         max_tokens: int = 1024,
     ) -> str:
+        # Phase D — monitor agent + auto modality test hook. A packet whose
+        # user-message text contains the trigger ``no_message_test`` causes
+        # the fake to skip place lookups (info/safety tools wouldn't be in
+        # monitor mode anyway) and return the sentinel that the monitor
+        # node detects.
+        if "no_message_test" in user_message:
+            await tool_executor(  # type: ignore[operator]
+                "evaluate_context_rules",
+                {"time_of_day": "15:00", "step_count": 6200},
+            )
+            return "__no_message__"
+
         await tool_executor(  # type: ignore[operator]
             "evaluate_context_rules",
             {"time_of_day": "15:00", "step_count": 6200},

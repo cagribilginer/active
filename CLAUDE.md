@@ -200,6 +200,9 @@ Pydantic model in `app/models/agent_response.py`. Fields:
 | `mode` | `"informational" \| "companion" \| "monitor" \| "safety"` |
 | `reply_text` | full assistant message (markdown allowed) |
 | `tts_text` | speakable variant of `reply_text` — markdown / URLs / emoji stripped, abbreviations expanded, Gemini emotion tags preserved (e.g. `[laughs]`). Length matches `reply_text` 1:1 — no truncation. |
+| `voice` | Gemini speaker name (Phase A) |
+| `performance_prompt` | tone instruction prepended to the spoken text by the Flutter TTS pipeline (Phase A) |
+| `suppress` | **Phase D — monitor mode no-op signal.** When `true`, the client MUST treat the response as a no-op: do not render a chat bubble, do not play TTS, do not update the UI. Backend has already skipped `chat_history` persistence and Qdrant memory storage for this turn. Default `false`. |
 | `map_pins[]` | `{place_id, label, latitude?, longitude?}` for the map / AR layer |
 | `route_data?` | scored route (primary + alternatives) when `safety_routing` is enabled and a route was computed |
 | `route_intent?` | destination-only hint when the user opted out of safety routing — the client draws a plain Google route itself |
@@ -212,6 +215,21 @@ Pydantic model in `app/models/agent_response.py`. Fields:
 - Optionally also `X-API-Key: <BACKEND_API_KEY>` (matched against backend
   `API_KEY`); when the backend `API_KEY` is empty, this header is ignored —
   "dev mode allow all".
+
+### Identity binding (Phase D — non-negotiable)
+
+The auth middleware writes the authenticated `user_id` into
+`request.state.user_id`. The `/v1/process` route handler enforces strict
+equality with `packet.user_id` and returns **403 `user_id_mismatch`** when
+they diverge. Three "loose" sentinels skip the check (`dev-user`,
+`api-key-user`, `test-user`) so dev / curl / test workflows keep
+working — production JWT clients always derive their packet `user_id`
+from the same Supabase auth, so divergence implies a real bug. **The
+authenticated id is the ONLY trusted source for memory retrieval, profile
+fetch, and chat_history persistence**; never read `user_id` from the body
+in production-bearing code paths. The legacy API-key path no longer
+trusts body `user_id` either — it always resolves to the static
+`api-key-user` regardless of body content.
 
 ---
 
