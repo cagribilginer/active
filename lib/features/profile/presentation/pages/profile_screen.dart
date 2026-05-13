@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:just_audio/just_audio.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/auth/presentation/widgets/neo_button.dart';
@@ -39,6 +40,40 @@ const _kDietOptions = [
   'Other',
 ];
 
+typedef _VoiceOption = ({
+  String api,
+  String label,
+  String desc,
+  String sampleAsset,
+});
+
+const _kVoiceOptions = <_VoiceOption>[
+  (
+    api: 'Callirrhoe',
+    label: 'Callirrhoe',
+    desc: 'Warm · conversational',
+    sampleAsset: 'assets/voice_samples/Callirhoe.wav',
+  ),
+  (
+    api: 'Kore',
+    label: 'Kore',
+    desc: 'Clear · confident',
+    sampleAsset: 'assets/voice_samples/Kore.wav',
+  ),
+  (
+    api: 'Puck',
+    label: 'Puck',
+    desc: 'Friendly · upbeat',
+    sampleAsset: 'assets/voice_samples/Puck.wav',
+  ),
+  (
+    api: 'Sadaltager',
+    label: 'Sadaltager',
+    desc: 'Measured · grounded',
+    sampleAsset: 'assets/voice_samples/Sadaltager.wav',
+  ),
+];
+
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
@@ -49,6 +84,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   late final TextEditingController _likesCtrl;
   late final TextEditingController _dislikesCtrl;
+  late final AudioPlayer _voicePreviewPlayer;
 
   @override
   void initState() {
@@ -56,12 +92,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profile = ref.read(profileStateProvider).profile;
     _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
+    _voicePreviewPlayer = AudioPlayer();
   }
 
   @override
   void dispose() {
     _likesCtrl.dispose();
     _dislikesCtrl.dispose();
+    _voicePreviewPlayer.dispose();
     super.dispose();
   }
 
@@ -118,6 +156,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _previewVoice(_VoiceOption option) async {
+    try {
+      await _voicePreviewPlayer.stop();
+      await _voicePreviewPlayer.setAsset(option.sampleAsset);
+      await _voicePreviewPlayer.play();
+    } catch (e) {
+      debugPrint('[Profile] Voice preview failed for ${option.api}: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Voice preview is unavailable right now.',
+            style: GoogleFonts.inter(color: Colors.white),
+          ),
+          backgroundColor: NeoColors.black,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      );
+    }
   }
 
   // ── Build ──────────────────────────────────────────────────────────────────
@@ -502,6 +562,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        _VoicePickerCard(
+          currentVoice: profile.preferences.voice,
+          onTap: () => _showVoiceSheet(profile.preferences.voice),
+        ),
+        const SizedBox(height: 12),
         _SafeRoutingToggleCard(
           value: profile.preferences.safetyRouting,
           onChanged: (v) => _update(
@@ -512,6 +577,148 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ],
     );
+  }
+
+  void _showVoiceSheet(String? currentVoice) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: NeoColors.cream,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        side: BorderSide(color: NeoColors.black, width: 2),
+      ),
+      builder: (_) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Choose a Voice',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: NeoColors.black,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Tap play to hear a sample, or tap a row to choose',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: NeoColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ...List.generate(_kVoiceOptions.length, (i) {
+                  final opt = _kVoiceOptions[i];
+                  final isSelected = (currentVoice ?? 'Callirrhoe') == opt.api;
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      bottom: i < _kVoiceOptions.length - 1 ? 8 : 0,
+                    ),
+                    child: GestureDetector(
+                      onTap: () {
+                        _update(
+                          (p) => p.copyWith(
+                            preferences: p.preferences.copyWith(voice: opt.api),
+                          ),
+                        );
+                        Navigator.of(context).pop();
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? NeoColors.limeYellow
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: NeoColors.black,
+                            width: isSelected ? 2 : 1.5,
+                          ),
+                          boxShadow: isSelected ? [NeoShadows.hard] : [],
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    opt.label,
+                                    style: GoogleFonts.spaceGrotesk(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: NeoColors.black,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 1),
+                                  Text(
+                                    opt.desc,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      color: NeoColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () => _previewVoice(opt),
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                margin: const EdgeInsets.only(left: 10),
+                                decoration: BoxDecoration(
+                                  color: NeoColors.cream,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: NeoColors.black,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 20,
+                                  color: NeoColors.black,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            if (isSelected)
+                              Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: NeoColors.black,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Icon(
+                                  Icons.check_rounded,
+                                  size: 13,
+                                  color: NeoColors.limeYellow,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    ).whenComplete(() => _voicePreviewPlayer.stop());
   }
 
   // ── Behavioral Settings section ────────────────────────────────────────────
@@ -1015,6 +1222,117 @@ class _LegalActionTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Voice picker card — visually mirrors [NeoPreferenceCard] but the selector
+/// row routes through a richer bottom sheet (label + short description per
+/// voice) rather than the generic single-line picker.
+///
+/// The currently selected voice is resolved against [_kVoiceOptions]; if the
+/// stored value is null, empty, or no longer in the option list, we fall
+/// back to the first option (Callirrhoe). Backend hint via
+/// `preferences.voice` (see UserProfileRow / Gemini TTS pipeline).
+class _VoicePickerCard extends StatelessWidget {
+  const _VoicePickerCard({required this.currentVoice, required this.onTap});
+
+  final String? currentVoice;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = _kVoiceOptions.firstWhere(
+      (o) => o.api == (currentVoice ?? ''),
+      orElse: () => _kVoiceOptions.first,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: [NeoShadows.hard],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFB197FC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: NeoColors.black, width: 1.5),
+                ),
+                child: const Icon(
+                  Icons.record_voice_over_outlined,
+                  size: 18,
+                  color: NeoColors.black,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                'ACTIVE Voice',
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: NeoColors.black,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          GestureDetector(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: NeoColors.cream,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFDDDDDD)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          selected.label,
+                          style: GoogleFonts.spaceGrotesk(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: NeoColors.black,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          selected.desc,
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            color: NeoColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: NeoColors.black,
+                    size: 20,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

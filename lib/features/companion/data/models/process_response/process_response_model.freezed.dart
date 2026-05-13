@@ -47,6 +47,10 @@ mixin _$ProcessResponseModel {
   /// Places the agent mentioned or discovered; destined for the map.
   @JsonKey(name: 'map_pins')
   List<MapPinModel> get mapPins => throw _privateConstructorUsedError;
+
+  /// When true, the monitor agent decided there is nothing worth saying.
+  /// The client must treat this as a no-op: no chat bubble, no TTS.
+  bool get suppress => throw _privateConstructorUsedError;
   @JsonKey(name: 'processing_time_ms')
   int get processingTimeMs => throw _privateConstructorUsedError;
 
@@ -78,6 +82,7 @@ abstract class $ProcessResponseModelCopyWith<$Res> {
     @JsonKey(name: 'voice') String? voice,
     @JsonKey(name: 'performance_prompt') String? performancePrompt,
     @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
+    bool suppress,
     @JsonKey(name: 'processing_time_ms') int processingTimeMs,
     String timestamp,
   });
@@ -108,6 +113,7 @@ class _$ProcessResponseModelCopyWithImpl<
     Object? voice = freezed,
     Object? performancePrompt = freezed,
     Object? mapPins = null,
+    Object? suppress = null,
     Object? processingTimeMs = null,
     Object? timestamp = null,
   }) {
@@ -141,6 +147,10 @@ class _$ProcessResponseModelCopyWithImpl<
                 ? _value.mapPins
                 : mapPins // ignore: cast_nullable_to_non_nullable
                       as List<MapPinModel>,
+            suppress: null == suppress
+                ? _value.suppress
+                : suppress // ignore: cast_nullable_to_non_nullable
+                      as bool,
             processingTimeMs: null == processingTimeMs
                 ? _value.processingTimeMs
                 : processingTimeMs // ignore: cast_nullable_to_non_nullable
@@ -172,6 +182,7 @@ abstract class _$$ProcessResponseModelImplCopyWith<$Res>
     @JsonKey(name: 'voice') String? voice,
     @JsonKey(name: 'performance_prompt') String? performancePrompt,
     @JsonKey(name: 'map_pins') List<MapPinModel> mapPins,
+    bool suppress,
     @JsonKey(name: 'processing_time_ms') int processingTimeMs,
     String timestamp,
   });
@@ -198,6 +209,7 @@ class __$$ProcessResponseModelImplCopyWithImpl<$Res>
     Object? voice = freezed,
     Object? performancePrompt = freezed,
     Object? mapPins = null,
+    Object? suppress = null,
     Object? processingTimeMs = null,
     Object? timestamp = null,
   }) {
@@ -231,6 +243,10 @@ class __$$ProcessResponseModelImplCopyWithImpl<$Res>
             ? _value._mapPins
             : mapPins // ignore: cast_nullable_to_non_nullable
                   as List<MapPinModel>,
+        suppress: null == suppress
+            ? _value.suppress
+            : suppress // ignore: cast_nullable_to_non_nullable
+                  as bool,
         processingTimeMs: null == processingTimeMs
             ? _value.processingTimeMs
             : processingTimeMs // ignore: cast_nullable_to_non_nullable
@@ -257,6 +273,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
     @JsonKey(name: 'performance_prompt') this.performancePrompt,
     @JsonKey(name: 'map_pins')
     final List<MapPinModel> mapPins = const <MapPinModel>[],
+    this.suppress = false,
     @JsonKey(name: 'processing_time_ms') required this.processingTimeMs,
     required this.timestamp,
   }) : _mapPins = mapPins;
@@ -305,6 +322,11 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
     return EqualUnmodifiableListView(_mapPins);
   }
 
+  /// When true, the monitor agent decided there is nothing worth saying.
+  /// The client must treat this as a no-op: no chat bubble, no TTS.
+  @override
+  @JsonKey()
+  final bool suppress;
   @override
   @JsonKey(name: 'processing_time_ms')
   final int processingTimeMs;
@@ -315,7 +337,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
 
   @override
   String toString() {
-    return 'ProcessResponseModel(requestId: $requestId, mode: $mode, replyText: $replyText, ttsText: $ttsText, voice: $voice, performancePrompt: $performancePrompt, mapPins: $mapPins, processingTimeMs: $processingTimeMs, timestamp: $timestamp)';
+    return 'ProcessResponseModel(requestId: $requestId, mode: $mode, replyText: $replyText, ttsText: $ttsText, voice: $voice, performancePrompt: $performancePrompt, mapPins: $mapPins, suppress: $suppress, processingTimeMs: $processingTimeMs, timestamp: $timestamp)';
   }
 
   @override
@@ -333,6 +355,8 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
             (identical(other.performancePrompt, performancePrompt) ||
                 other.performancePrompt == performancePrompt) &&
             const DeepCollectionEquality().equals(other._mapPins, _mapPins) &&
+            (identical(other.suppress, suppress) ||
+                other.suppress == suppress) &&
             (identical(other.processingTimeMs, processingTimeMs) ||
                 other.processingTimeMs == processingTimeMs) &&
             (identical(other.timestamp, timestamp) ||
@@ -350,6 +374,7 @@ class _$ProcessResponseModelImpl implements _ProcessResponseModel {
     voice,
     performancePrompt,
     const DeepCollectionEquality().hash(_mapPins),
+    suppress,
     processingTimeMs,
     timestamp,
   );
@@ -381,6 +406,7 @@ abstract class _ProcessResponseModel implements ProcessResponseModel {
     @JsonKey(name: 'voice') final String? voice,
     @JsonKey(name: 'performance_prompt') final String? performancePrompt,
     @JsonKey(name: 'map_pins') final List<MapPinModel> mapPins,
+    final bool suppress,
     @JsonKey(name: 'processing_time_ms') required final int processingTimeMs,
     required final String timestamp,
   }) = _$ProcessResponseModelImpl;
@@ -421,6 +447,11 @@ abstract class _ProcessResponseModel implements ProcessResponseModel {
   @override
   @JsonKey(name: 'map_pins')
   List<MapPinModel> get mapPins;
+
+  /// When true, the monitor agent decided there is nothing worth saying.
+  /// The client must treat this as a no-op: no chat bubble, no TTS.
+  @override
+  bool get suppress;
   @override
   @JsonKey(name: 'processing_time_ms')
   int get processingTimeMs;

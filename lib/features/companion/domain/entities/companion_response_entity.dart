@@ -42,6 +42,10 @@ class CompanionResponseEntity {
   /// on the minimap without involving the backend.
   final RouteIntent? routeIntent;
 
+  /// When true, the monitor agent decided there is nothing worth saying.
+  /// The controller must treat the response as a no-op.
+  final bool suppress;
+
   CompanionResponseEntity({
     required this.id,
     required this.messageText,
@@ -58,5 +62,6 @@ class CompanionResponseEntity {
     this.mapPins = const [],
     this.routeData,
     this.routeIntent,
+    this.suppress = false,
   });
 }

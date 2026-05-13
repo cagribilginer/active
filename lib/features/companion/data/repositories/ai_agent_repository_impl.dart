@@ -231,6 +231,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       voice: model.voice,
       performancePrompt: model.performancePrompt,
       mode: model.mode,
+      suppress: model.suppress,
       mapPins: model.mapPins
           .map(
             (p) => MapPinEntity(
