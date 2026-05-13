@@ -2,9 +2,9 @@ import 'package:active/features/voice/domain/models/gemini_voice.dart';
 
 /// Abstract repository for Text-to-Speech operations.
 ///
-/// Kept deliberately separate from [VoiceRepository] so that STT (Deepgram)
-/// and TTS (Gemini) can evolve independently — different API providers,
-/// different credentials, different playback lifecycles.
+/// Kept deliberately separate from [VoiceRepository] so that STT (Google Cloud
+/// Speech v2) and TTS (Gemini) can evolve independently — different API
+/// providers, different credentials, different playback lifecycles.
 abstract class TtsRepository {
   /// Returns `true` when a TTS API key is configured and the service is ready.
   bool get isConfigured;
