@@ -45,6 +45,11 @@ final arLocationStreamProvider = StreamProvider.autoDispose<ArLocationUpdate>((
 /// - Shows the active navigation polyline from [activeRouteProvider].
 /// - When [isCalculatingSafetyRoute] is true, polylines are hidden and a
 ///   loading overlay covers the map so stale paths are not shown.
+/// - The destination-name + distance ETA strip is only rendered when there
+///   is a fully calculated route on the map AND no fetch is in flight. The
+///   "in flight" check OR-s [isCalculatingSafetyRoute] with
+///   [routeRequestStatusProvider]'s loading state so non-safety fetches also
+///   suppress the stale destination pill while a request is pending.
 class ArMiniMap extends ConsumerStatefulWidget {
   const ArMiniMap({
     super.key,
@@ -433,6 +438,23 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     final locationAsync = ref.watch(arLocationStreamProvider);
     final route = ref.watch(activeRouteProvider);
 
+    // Any in-flight route request — safety-scored or otherwise — counts as
+    // "loading". The destination/distance overlay must be hidden whenever
+    // any fetch is in progress, not just safety scoring, because chat-driven
+    // and "Go" flows can flip [routeRequestStatusProvider] to loading without
+    // [isCalculatingSafetyRouteProvider] following (e.g. non-safe routing).
+    // Without this combined gate, the old route's destination name + ETA
+    // would briefly leak alongside the on-map spinner.
+    final routeRequestStatus = ref.watch(routeRequestStatusProvider);
+    final isRouteLoading = widget.isCalculatingSafetyRoute ||
+        routeRequestStatus == RouteRequestStatus.loading;
+
+    // A route is "fully calculated" only when it has at least two polyline
+    // points to draw — guards against transient routes that arrive with an
+    // empty geometry and against the model's initial null state.
+    final hasCalculatedRoute =
+        route != null && route.polylinePoints.length >= 2;
+
     // Prefer the AR session stream (gives us a smoothed heading), but when AR
     // is inactive the stream never emits — fall back to the general geolocator
     // provider so the map still pins to the user's real location.
@@ -463,7 +485,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
 
     if (hasFix) _maybeRecenter(center);
 
-    final routePoints = (widget.isCalculatingSafetyRoute || route == null)
+    // Polyline / chevron / destination-pin geometry uses the same
+    // "fully calculated and not currently re-fetching" gate as the
+    // destination overlay, so the on-map artefacts and the top strip swap
+    // in/out of view together.
+    final routePoints = (isRouteLoading || !hasCalculatedRoute)
         ? null
         : route.polylinePoints
               .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
@@ -524,25 +550,51 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
       }
     }
 
+    // Top-strip rules — strictly mutually exclusive, derived from a single
+    // pair of booleans so the destination overlay can never coexist with
+    // the loading state.
+    //
+    //   showRouteEtaOverlay     → route exists, has geometry, NOT loading.
+    //   showCalculatingBar      → a safety-scored fetch is in flight.
+    //
+    // The on-map loading overlay (further down) is keyed off the same
+    // [widget.isCalculatingSafetyRoute] as the top calculating bar, so the
+    // map-level spinner and the destination pill are mutually exclusive by
+    // construction.
+    final showRouteEtaOverlay = hasCalculatedRoute && !isRouteLoading;
+    final showCalculatingBar = widget.isCalculatingSafetyRoute;
+
+    Widget? topStrip;
+    if (showRouteEtaOverlay) {
+      topStrip = _RouteEtaOverlay(
+        key: const ValueKey('mini-map.eta'),
+        destinationName: route.destinationName,
+        distanceMeters: liveDistanceMeters,
+        durationSeconds: liveDurationSeconds,
+        isArrived: isArrived,
+        onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+      );
+    } else if (showCalculatingBar) {
+      topStrip = _SafetyRouteCalculatingBar(
+        key: const ValueKey('mini-map.calculating'),
+        onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (route != null && !widget.isCalculatingSafetyRoute) ...[
-          _RouteEtaOverlay(
-            destinationName: route.destinationName,
-            distanceMeters: liveDistanceMeters,
-            durationSeconds: liveDurationSeconds,
-            isArrived: isArrived,
-            onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
-          ),
-          const SizedBox(height: 8),
-        ],
-        if (route != null && widget.isCalculatingSafetyRoute) ...[
-          _SafetyRouteCalculatingBar(
-            onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
-          ),
-          const SizedBox(height: 8),
-        ],
+        // AnimatedSwitcher gives a 180 ms cross-fade between the two states
+        // so transitions feel intentional rather than snappy. SizedBox.shrink
+        // is the empty-state child so the slot collapses cleanly when
+        // neither route geometry nor an in-flight fetch is present.
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: topStrip ?? const SizedBox.shrink(key: ValueKey('mini-map.empty')),
+        ),
+        if (topStrip != null) const SizedBox(height: 8),
         Container(
           width: widget.size,
           height: widget.size,
@@ -808,7 +860,7 @@ class _RouteSplit {
 /// Top bar while a new safety-scored path is being fetched; matches the
 /// footprint of [_RouteEtaOverlay] so the mini-map stack does not jump.
 class _SafetyRouteCalculatingBar extends StatelessWidget {
-  const _SafetyRouteCalculatingBar({required this.onCancel});
+  const _SafetyRouteCalculatingBar({super.key, required this.onCancel});
 
   final VoidCallback onCancel;
 
@@ -868,6 +920,7 @@ class _SafetyRouteCalculatingBar extends StatelessWidget {
 /// route sources (e.g. no-name proxy routes) keep their original footprint.
 class _RouteEtaOverlay extends StatelessWidget {
   const _RouteEtaOverlay({
+    super.key,
     required this.destinationName,
     required this.distanceMeters,
     required this.durationSeconds,
