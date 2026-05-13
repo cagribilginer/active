@@ -166,6 +166,46 @@ String resolveGoogleCloudSttApiKey() {
   return '';
 }
 
+/// Google Cloud project ID required by the Speech-to-Text v2 API.
+///
+/// The v2 endpoint is scoped to a project:
+///   `speech.googleapis.com/v2/projects/{PROJECT_ID}/locations/global/recognizers/_:recognize`
+///
+/// Resolution order:
+/// 1. CI / release injection via `PROJECT_ID_PLACEHOLDER` (Xcode Cloud env
+///    `GOOGLE_CLOUD_PROJECT_ID`, see `ios/ci_scripts/ci_post_clone.sh`).
+/// 2. `.env` `GOOGLE_CLOUD_PROJECT_ID`
+/// 3. `--dart-define=GOOGLE_CLOUD_PROJECT_ID=...`
+///
+/// The project ID is the GCP project that owns your `GOOGLE_CLOUD_STT_API_KEY`
+/// (e.g. `active-5a9bd` if you are reusing the Firebase project).
+String resolveGoogleCloudProjectId() {
+  const injectedValue = 'PROJECT_ID_PLACEHOLDER';
+  const placeholderSentinel =
+      'PROJECT_ID'
+      '_PLACEHOLDER';
+  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
+    return injectedValue;
+  }
+  final fromDot = _dot('GOOGLE_CLOUD_PROJECT_ID');
+  if (fromDot.isNotEmpty) return fromDot;
+  const fromDefine = String.fromEnvironment('GOOGLE_CLOUD_PROJECT_ID');
+  if (fromDefine.isNotEmpty) return fromDefine;
+
+  if (dotenv.isInitialized) {
+    final available = dotenv.env.keys.toList()..sort();
+    debugPrint(
+      '[AppEnv] ⚠️ GOOGLE_CLOUD_PROJECT_ID not found in .env or --dart-define.\n'
+      '[AppEnv]    Available .env keys: ${available.join(', ')}',
+    );
+  } else {
+    debugPrint(
+      '[AppEnv] ⚠️ GOOGLE_CLOUD_PROJECT_ID not found — dotenv not yet initialised.',
+    );
+  }
+  return '';
+}
+
 /// FastAPI (or any backend) base URL.
 ///
 /// Reads `BASE_URL` from `.env` first, then `--dart-define=BASE_URL=...`.

@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Voice Interaction Page
 ///
 /// Connects the [HoldToTalkButton] to [VoiceControllerNotifier] and renders
-/// live interim + finalized transcripts streamed from Deepgram.
+/// finalized transcripts from Google Cloud Speech-to-Text v2 (Chirp 2).
 ///
 /// UX flow:
 ///   1. Press & hold the mic button  → state transitions to VoiceStateListening.
@@ -91,7 +91,7 @@ class _VoiceInteractionPageState extends ConsumerState<VoiceInteractionPage>
             _StatusCard(state: voiceState),
             const SizedBox(height: 32),
 
-            // Hold-to-talk button — disabled while Deepgram processes audio
+            // Hold-to-talk button — disabled while STT processes audio
             HoldToTalkButton(
               isListening: isListening,
               onHoldStart: isProcessing ? () {} : _onHoldStart,
@@ -325,7 +325,7 @@ class _ProcessingCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Sending to Deepgram…',
+            'Transcribing…',
             style: TextStyles.body2.copyWith(color: AppColors.primary),
           ),
         ],

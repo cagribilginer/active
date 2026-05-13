@@ -12,7 +12,7 @@ import UIKit
     // Configure the shared AVAudioSession once, before any plugin (ARKit or
     // Speech) claims exclusive access.
     //
-    // .playAndRecord  — allows simultaneous mic input (Speech/Deepgram) and
+    // .playAndRecord  — allows simultaneous mic input (Google Cloud STT) and
     //                   audio output (TTS / AR spatial audio).
     // .allowBluetooth — lets Bluetooth headsets work as both input and output.
     // .mixWithOthers  — prevents ARKit from silencing other audio sources and

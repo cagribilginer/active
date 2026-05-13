@@ -32,7 +32,7 @@ Everything is feature-sliced under `lib/features/`, with cross-cutting plumbing 
 | Maps | `google_maps_flutter` (native), `flutter_map` (AR mini-map, Stadia tiles) |
 | Location | `geolocator`, `geocoding` |
 | AR | iOS-only native (Swift, ARKit + ARCore Geospatial via `GARSession`), wired through platform channels in `lib/features/ar_experience/data/datasources/ar_native_datasource.dart` |
-| Audio in (STT) | `record` + Google Cloud Speech v1 REST |
+| Audio in (STT) | `record` + Google Cloud Speech **v2** REST (Chirp 2, `auto` language detection) |
 | Audio out (TTS) | Gemini 3.1 Flash TTS (Google AI Studio REST) → in-memory WAV → `just_audio` (`audio_session` for routing) |
 | Auth / Profile | Supabase (`supabase_flutter`) + Firebase Auth (`google_sign_in`, `sign_in_with_apple`) |
 | Local cache | `hive` (POI cache), `shared_preferences` (session ids, prefs) |
@@ -104,7 +104,8 @@ Keys the app reads (resolved in `lib/core/config/app_env.dart`):
 | `BACKEND_API_KEY` | Optional shared secret for the backend `X-API-Key` header |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Profile auth + cloud sync |
 | `AR_GEOSPATIAL_API_KEY` | Shared frontend Google key for ARCore, native Maps/Maps JS, Routes, and Places |
-| `GOOGLE_CLOUD_STT_API_KEY` | Google Cloud Speech-to-Text v1 REST |
+| `GOOGLE_CLOUD_STT_API_KEY` | Google Cloud Speech-to-Text v2 REST (Chirp 2) |
+| `GOOGLE_CLOUD_PROJECT_ID` | GCP project that owns the STT key — required by the v2 endpoint URL |
 | `LATEST_GEMINI_TTS_API_KEY` | Gemini 3.1 Flash TTS (Google AI Studio) |
 | `STADIA_MAPS_API_KEY` | Raster tiles for the AR mini-map |
 
@@ -170,7 +171,7 @@ The chat companion also has a per-user toggle (`preferences.safety_routing`) tha
 
 ## Voice + TTS
 
-- **Speech-to-Text** lives in `lib/features/voice/data/datasources/google_cloud_stt_datasource.dart`. The hold-to-talk button (`HoldToTalkButton`) opens the mic on `onTapDown` (synchronous gesture, required by Chrome's `getUserMedia`), buffers PCM16 on native or `webm/opus` on web, and POSTs to Google Cloud Speech v1 on release.
+- **Speech-to-Text** lives in `lib/features/voice/data/datasources/google_cloud_stt_datasource.dart`. The hold-to-talk button (`HoldToTalkButton`) opens the mic on `onTapDown` (synchronous gesture, required by Chrome's `getUserMedia`), buffers PCM16 on native or `webm/opus` on web, and POSTs to **Google Cloud Speech v2** (Chirp 2, `auto` language detection) on release. Chirp 2 supports Turkish, English, and TR/EN code-switching without any per-user language configuration.
 - **Text-to-Speech** is a chunked Gemini 3.1 Flash TTS pipeline that minimizes time-to-first-audio. See [`docs/TTS_PIPELINE.md`](docs/TTS_PIPELINE.md) for the full design (chunking, parallel synthesis, `ConcatenatingAudioSource` playback, `AudioSession` config, mute via volume).
 
 ---
