@@ -83,9 +83,10 @@ String resolveGoogleMapsIosApiKey() {
   return resolveArGeospatialApiKey();
 }
 
-/// ARCore Geospatial / GARSession API key.
+/// ARCore Geospatial / GARSession API key (same credential as Places API New,
+/// Routes API, and Maps SDK — see `ios/ci_scripts/ci_post_clone.sh`).
 ///
-/// CI replaces `dummy` with `$AR_GEOSPATIAL_API_KEY`;
+/// CI replaces `AR_GEOSPATIAL_PLACEHOLDER` in this file with `$AR_GEOSPATIAL_API_KEY`;
 /// local dev falls back to `.env` / `--dart-define=AR_GEOSPATIAL_API_KEY=...`.
 String resolveArGeospatialApiKey() {
   // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
@@ -94,12 +95,12 @@ String resolveArGeospatialApiKey() {
       'AR_GEOSPATIAL'
       '_PLACEHOLDER';
   if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
-    return injectedValue;
+    return injectedValue.trim();
   }
   final fromDot = _dot('AR_GEOSPATIAL_API_KEY');
   if (fromDot.isNotEmpty) return fromDot;
   const fromDefine = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
-  return fromDefine;
+  return fromDefine.trim();
 }
 
 /// Gemini API key for the **Google AI Studio** TTS pipeline

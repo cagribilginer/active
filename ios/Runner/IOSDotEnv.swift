@@ -71,6 +71,7 @@ enum IOSDotEnv {
           value = String(value.dropFirst().dropLast())
         }
       }
+      value = value.replacingOccurrences(of: "\r", with: "")
       out[key] = value
     }
     return out

@@ -71,6 +71,12 @@ if [ -s "$MISSING_ENV_TMP" ]; then
 fi
 rm -f "$MISSING_ENV_TMP"
 
+# Xcode Cloud / browser copy-paste sometimes injects a trailing CR on secrets.
+# A literal \r inside X-Goog-Api-Key breaks Places (New) + Routes from device builds.
+AR_GEOSPATIAL_API_KEY=$(printf '%s' "$AR_GEOSPATIAL_API_KEY" | tr -d '\r')
+export AR_GEOSPATIAL_API_KEY
+echo "[CI] ✅ Normalized AR_GEOSPATIAL_API_KEY (stripped carriage returns)"
+
 echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
 # pubspec.yaml declares assets/keys/ — the directory MUST exist or Flutter's
 # asset bundler will fail during the Run Script build phase (PhaseScriptExecution).
@@ -87,6 +93,13 @@ echo "[CI] --- Step 2.6: Creating .env for Flutter asset bundler ---"
 # .env is declared as an asset in pubspec.yaml but is gitignored.
 # The Flutter asset bundler (xcode_backend.sh build) will fail during
 # xcodebuild archive if this file does not exist on disk.
+#
+# AR_GEOSPATIAL_API_KEY (Xcode Cloud env name) is the single shared Google key
+# for this app: Places API (New) + Routes API + Maps SDK + ARCore Geospatial.
+# Dart reads it via resolveArGeospatialApiKey / resolvePlacesApiKey /
+# resolveRoutesApiKey; iOS native reads the same line through IOSDotEnv and
+# the injected Swift literals (Step 3). Use one GCP credential with all of
+# those APIs enabled; do not use legacy separate Maps/Places/Routes keys here.
 cat > "$REPO_ROOT/.env" << EOF
 BASE_URL=${BASE_URL:-}
 GOOGLE_TTS_API_KEY=${GOOGLE_TTS_API_KEY:-}
@@ -110,7 +123,9 @@ if [ -f "$APP_ENV_PATH" ]; then
     sed -i '' "s|STT_KEY_PLACEHOLDER|$GOOGLE_CLOUD_STT_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ STT Key Injected (STT_KEY_PLACEHOLDER)"
     sed -i '' "s|LATEST_GEMINI_TTS_API_KEY_PLACEHOLDER|$LATEST_GEMINI_TTS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Gemini TTS key injected (LATEST_GEMINI_TTS_API_KEY → app_env)"
     sed -i '' "s|STADIA_KEY_PLACEHOLDER|$STADIA_MAPS_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ Stadia Key Injected (STADIA_KEY_PLACEHOLDER)"
-    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ AR Geospatial Key Injected (AR_GEOSPATIAL_PLACEHOLDER)"
+    # Same Xcode Cloud secret as Step 2.6 AR_GEOSPATIAL_API_KEY — compile-time
+    # injection for Dart (Places New, Routes, maps resolvers) + sentinel check.
+    sed -i '' "s|AR_GEOSPATIAL_PLACEHOLDER|$AR_GEOSPATIAL_API_KEY|g" "$APP_ENV_PATH" && echo "[CI] ✅ AR Geospatial Key Injected (app_env AR_GEOSPATIAL_PLACEHOLDER → AR_GEOSPATIAL_API_KEY)"
     sed -i '' "s|PROJECT_ID_PLACEHOLDER|$GOOGLE_CLOUD_PROJECT_ID|g" "$APP_ENV_PATH" && echo "[CI] ✅ GCP Project ID Injected (PROJECT_ID_PLACEHOLDER)"
 
     echo "[CI] ✅ Dart app_env placeholders updated."

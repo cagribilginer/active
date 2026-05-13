@@ -32,8 +32,9 @@ import UIKit
     // Keys come from `.env` bundled as a Flutter asset (see pubspec.yaml), not xcconfig.
     IOSDotEnv.loadIfNeeded()
 
-    // Google Maps + ARCore Geospatial share AR_GEOSPATIAL_API_KEY.
-    // `AR_GEOSPATIAL_PLACEHOLDER` is replaced in CI; local builds read `.env`.
+    // Google Maps + ARCore Geospatial share the same API key as Dart
+    // (Places API New, Routes). CI replaces the injected literal below; local
+    // builds use bundled `.env` via IOSDotEnv.
     let injectedArKey = "AR_GEOSPATIAL_PLACEHOLDER"
     let arGeospatialApiKey: String
     if injectedArKey.contains("PLACEHOLDER") {

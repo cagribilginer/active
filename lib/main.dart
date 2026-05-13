@@ -1,3 +1,5 @@
+import 'dart:developer' as developer;
+
 import 'package:flutter/foundation.dart';
 import 'package:active/app.dart';
 import 'package:active/core/bootstrap/hive_bootstrap.dart';
@@ -50,5 +52,17 @@ Future<void> main() async {
   /// Initialize all services and dependencies
   await setupServiceLocator();
 
+  _logStartupCredentialPresence();
   runApp(const ProviderScope(child: ActiveApp()));
+}
+
+/// One-line OSLog entry (visible in release / TestFlight via Console.app).
+/// Never logs secret values — only whether critical config resolved.
+void _logStartupCredentialPresence() {
+  final arOk = resolveArGeospatialApiKey().isNotEmpty;
+  final baseOk = resolveBaseUrl().isNotEmpty;
+  developer.log(
+    'arGeospatialKeyConfigured=$arOk baseUrlConfigured=$baseOk',
+    name: 'ActiveApp',
+  );
 }

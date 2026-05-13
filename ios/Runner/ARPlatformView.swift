@@ -582,9 +582,8 @@ class ARPlatformView: NSObject,
   }
 
   private func setupGARSession() {
-    // CI (Xcode Cloud) replaces AR_GEOSPATIAL_PLACEHOLDER with the real key
-    // via `ios/ci_scripts/ci_post_clone.sh`. The sentinel below is concatenated
-    // at build time so sed doesn't accidentally rewrite this comparison string.
+    // CI injects the real key into `injectedValue` via ios/ci_scripts/ci_post_clone.sh.
+    // The sentinel is split so the repo-wide sed pass does not rewrite it.
     let injectedValue = "AR_GEOSPATIAL_PLACEHOLDER"
     let placeholderSentinel = "AR_GEOSPATIAL" + "_PLACEHOLDER"
 
