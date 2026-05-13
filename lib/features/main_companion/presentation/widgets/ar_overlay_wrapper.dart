@@ -66,12 +66,20 @@ class HybridArStatusPill extends StatefulWidget {
 }
 
 class _HybridArStatusPillState extends State<HybridArStatusPill> {
+  // ── Live content (kept up-to-date by the AR session stream so the panel,
+  // when the user does open it, shows fresh accuracy + anchor counts).
   double _hAcc = double.infinity;
-  bool _pillOpen = false;
-  bool _prevAccBad = false;
-
   int _anchorCount = 0;
-  bool _hasCelebratedFirstAnchor = false;
+
+  // ── Visibility state — strictly user-driven.
+  //
+  // The pill **only** opens via [_handleTap] when the user explicitly presses
+  // the satellite button. Stream handlers below intentionally do NOT touch
+  // [_pillOpen]; otherwise an accuracy reading that crosses the 5 m threshold
+  // (which happens constantly during normal VPS use) or a re-emitted anchor
+  // list (e.g. after pause/resume) would re-open the pill out from under any
+  // unrelated UI interaction and re-arm the 5 s auto-close timer.
+  bool _pillOpen = false;
   Timer? _autoCloseTimer;
 
   StreamSubscription<ArLocationUpdate>? _locationSub;
@@ -88,10 +96,11 @@ class _HybridArStatusPillState extends State<HybridArStatusPill> {
       _handleAnchorUpdate,
     );
 
+    // Seed initial values so the satellite button shows the right warning dot
+    // state on first paint without waiting for the next stream event.
     final snap = widget.arSessionService.latestLocation;
-    if (snap != null) _handleLocation(snap);
+    if (snap != null) _hAcc = snap.horizontalAccuracy;
     _anchorCount = widget.arSessionService.activePois.length;
-    if (_anchorCount > 0) _hasCelebratedFirstAnchor = true;
   }
 
   @override
@@ -111,51 +120,34 @@ class _HybridArStatusPillState extends State<HybridArStatusPill> {
     });
   }
 
+  /// Update the live accuracy reading. Never mutates [_pillOpen]: visibility
+  /// is owned exclusively by [_handleTap] + the 5 s auto-close timer.
   void _handleLocation(ArLocationUpdate update) {
     if (!mounted) return;
-    final accBad =
-        update.horizontalAccuracy.isFinite &&
-        update.horizontalAccuracy > _kPillWarnThreshold;
-    final wasBad = _prevAccBad;
-    final openedByAcc = accBad && !wasBad;
-    final closedByAcc = !accBad && wasBad;
-
+    if (update.horizontalAccuracy == _hAcc) return;
     setState(() {
       _hAcc = update.horizontalAccuracy;
-      if (openedByAcc) {
-        _pillOpen = true;
-      }
-      if (closedByAcc) {
-        _pillOpen = false;
-      }
-      _prevAccBad = accBad;
     });
-
-    if (openedByAcc) {
-      _schedulePillAutoClose();
-    }
-    if (closedByAcc) {
-      _autoCloseTimer?.cancel();
-    }
   }
 
+  /// Update the live anchor count. Like [_handleLocation], this is purely a
+  /// content refresh — it must not change the pill's visibility.
   void _handleAnchorUpdate(List<ArAnchorInfo> anchors) {
     if (!mounted) return;
     final next = anchors.length;
-    final prev = _anchorCount;
-    var opened = false;
+    if (next == _anchorCount) return;
     setState(() {
       _anchorCount = next;
-
-      final isFirstPlacement =
-          !_hasCelebratedFirstAnchor && prev == 0 && next > 0;
-      if (isFirstPlacement) {
-        _hasCelebratedFirstAnchor = true;
-        _pillOpen = true;
-        opened = true;
-      }
     });
-    if (opened) {
+  }
+
+  /// The single, explicit entry point that toggles [_pillOpen]. Opening from
+  /// a closed state schedules the auto-close; closing cancels any pending
+  /// timer. Stream events are deliberately not allowed to call into this.
+  void _handleTap() {
+    _autoCloseTimer?.cancel();
+    setState(() => _pillOpen = !_pillOpen);
+    if (_pillOpen) {
       _schedulePillAutoClose();
     }
   }
@@ -166,13 +158,7 @@ class _HybridArStatusPillState extends State<HybridArStatusPill> {
       hAcc: _hAcc,
       anchorCount: _anchorCount,
       expanded: _pillOpen,
-      onTap: () {
-        _autoCloseTimer?.cancel();
-        setState(() => _pillOpen = !_pillOpen);
-        if (_pillOpen) {
-          _schedulePillAutoClose();
-        }
-      },
+      onTap: _handleTap,
     );
   }
 }
