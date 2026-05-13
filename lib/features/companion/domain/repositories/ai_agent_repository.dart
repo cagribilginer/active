@@ -1,5 +1,6 @@
 import 'package:active/features/companion/data/models/context_packet/location_model.dart';
 import 'package:active/features/companion/data/models/context_packet/weather_model.dart';
+import 'package:active/features/companion/domain/entities/agent_stream_event.dart';
 import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
@@ -34,6 +35,18 @@ abstract class AIAgentRepository {
   ///
   /// Throws [AIAgentException] on any network or server error.
   Future<CompanionResponseEntity> processInteraction({
+    required String text,
+    required String modality,
+    required LocationModel location,
+    required DeviceStatusData status,
+    required UserProfile profile,
+    WeatherModel? weather,
+    String? placeId,
+  });
+
+  /// Streaming variant of [processInteraction]. Emits stable text/TTS
+  /// segments before the final metadata event so speech can start earlier.
+  Stream<AgentStreamEvent> processInteractionStream({
     required String text,
     required String modality,
     required LocationModel location,

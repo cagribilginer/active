@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:active/core/session/session_service.dart';
 import 'package:active/features/companion/data/models/context_packet/context_packet.dart';
 import 'package:active/features/companion/data/models/process_response/process_response.dart';
+import 'package:active/features/companion/data/models/sse_parser.dart';
+import 'package:active/features/companion/domain/entities/agent_stream_event.dart';
 import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/device_status_entity.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
@@ -179,9 +182,161 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     }
   }
 
+  @override
+  Stream<AgentStreamEvent> processInteractionStream({
+    required String text,
+    required String modality,
+    required LocationModel location,
+    required DeviceStatusData status,
+    required UserProfile profile,
+    WeatherModel? weather,
+    String? placeId,
+  }) async* {
+    final startedAt = DateTime.now();
+    var emittedSegment = false;
+
+    var session = Supabase.instance.client.auth.currentSession;
+    if (session == null || session.isExpired) {
+      try {
+        final refreshed = await Supabase.instance.client.auth.refreshSession();
+        session = refreshed.session;
+      } catch (_) {
+        session = null;
+      }
+    }
+    final accessToken = session?.accessToken;
+    final userId = session?.user.id ?? await _session.userId();
+
+    final packet = ContextPacketModel(
+      userId: userId,
+      sessionId: await _session.sessionId(),
+      requestId: _uuid.v4(),
+      timestamp: startedAt.toUtc().toIso8601String(),
+      input: InputModel(modality: modality, text: text, placeId: placeId),
+      location: location,
+      physical: PhysicalModel(
+        stepCount: status.stepCount,
+        timeOfDay: status.timeOfDay,
+        batteryLevel: status.batteryLevel,
+        weather: weather ?? _fallbackWeather,
+      ),
+      history: const [],
+      preferences: const PreferencesModel(
+        interests: [],
+        avoidances: [],
+        pace: '',
+      ),
+    );
+
+    final payload = packet.toJson()
+      ..['preferences'] = _buildPreferencesPayload(profile);
+
+    try {
+      final response = await _dio.post<ResponseBody>(
+        '/v1/process/stream',
+        data: payload,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: accessToken != null
+              ? {'Authorization': 'Bearer $accessToken'}
+              : null,
+        ),
+      );
+
+      final body = response.data;
+      if (body == null) {
+        throw const AIAgentException(message: 'Backend returned empty stream.');
+      }
+
+      final textStream = body.stream.cast<List<int>>().transform(utf8.decoder);
+      await for (final parsed in parseSseEvents(textStream)) {
+        final event = _toStreamEvent(parsed, startedAt);
+        if (event is AgentStreamSegment) emittedSegment = true;
+        yield event;
+      }
+    } on DioException catch (e, st) {
+      final msg = _friendlyDioError(e);
+      debugPrint('[AIAgent] ❌ stream failed: $msg\n$st');
+      if (!emittedSegment) {
+        final fallback = await processInteraction(
+          text: text,
+          modality: modality,
+          location: location,
+          status: status,
+          profile: profile,
+          weather: weather,
+          placeId: placeId,
+        );
+        yield AgentStreamStart(
+          requestId: fallback.id,
+          mode: fallback.mode ?? 'companion',
+          voice: fallback.voice,
+          performancePrompt: fallback.performancePrompt,
+        );
+        if (fallback.suppress) {
+          yield AgentStreamSuppress(requestId: fallback.id);
+        } else if (fallback.messageText.isNotEmpty || fallback.ttsText.isNotEmpty) {
+          yield AgentStreamSegment(
+            index: 0,
+            replyText: fallback.messageText,
+            ttsText: fallback.ttsText,
+            isFinalSegment: true,
+          );
+        }
+        yield AgentStreamMetadata(fallback);
+        yield AgentStreamDone(requestId: fallback.id);
+        return;
+      }
+      yield AgentStreamError(message: msg);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
+
+  AgentStreamEvent _toStreamEvent(ParsedSseEvent parsed, DateTime startedAt) {
+    final data = parsed.data;
+    switch (parsed.event) {
+      case 'start':
+        return AgentStreamStart(
+          requestId: data['request_id']?.toString() ?? '',
+          mode: data['mode']?.toString() ?? 'companion',
+          voice: data['voice']?.toString(),
+          performancePrompt: data['performance_prompt']?.toString(),
+        );
+      case 'using_tool':
+        return AgentStreamUsingTool(
+          name: data['name']?.toString() ?? '',
+          mode: data['mode']?.toString(),
+        );
+      case 'segment':
+        return AgentStreamSegment(
+          index: (data['index'] as num?)?.toInt() ?? 0,
+          replyText: data['reply_text']?.toString() ?? '',
+          ttsText: data['tts_text']?.toString() ?? '',
+          isFinalSegment: data['is_final_segment'] == true,
+        );
+      case 'metadata':
+        final parsedModel = ProcessResponseModel.fromJson(data);
+        return AgentStreamMetadata(_toEntity(parsedModel, startedAt, rawJson: data));
+      case 'suppress':
+        return AgentStreamSuppress(
+          requestId: data['request_id']?.toString() ?? '',
+        );
+      case 'error':
+        return AgentStreamError(
+          message: data['message']?.toString() ?? 'Stream failed.',
+          requestId: data['request_id']?.toString(),
+        );
+      case 'done':
+        return AgentStreamDone(
+          requestId: data['request_id']?.toString() ?? '',
+        );
+      default:
+        return AgentStreamError(message: 'Unknown stream event: ${parsed.event}');
+    }
+  }
 
   /// Strips markdown code fences from [raw].
   ///

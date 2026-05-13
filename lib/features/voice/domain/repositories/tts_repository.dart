@@ -21,6 +21,21 @@ abstract class TtsRepository {
     String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
   });
 
+  /// Starts a fresh queued-speech session for streamed response segments.
+  Future<void> startQueuedSpeech();
+
+  /// Synthesizes [text] and appends it to the active queued-speech session.
+  ///
+  /// Unlike [speak], this must not stop existing playback.
+  Future<void> enqueueSpeechSegment(
+    String text, {
+    GeminiVoice voice = GeminiVoice.defaultVoice,
+    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
+  });
+
+  /// Waits for queued synthesis/playback to finish.
+  Future<void> finishQueuedSpeech();
+
   /// Stops any in-progress audio playback immediately.
   Future<void> stop();
 

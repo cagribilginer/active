@@ -229,6 +229,27 @@ class FakeBedrockClient:
         )
         return _FAKE_REPLY
 
+    async def generate_with_tool_loop_stream(
+        self,
+        system_prompt: str,
+        user_message: str,
+        history: list[dict] | None,
+        tool_executor: object,
+        model_tier: str = "fast",
+        max_tokens: int = 1024,
+    ):
+        reply = await self.generate_with_tool_loop(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            history=history,
+            tool_executor=tool_executor,
+            model_tier=model_tier,
+            max_tokens=max_tokens,
+        )
+        halfway = max(1, len(reply) // 2)
+        yield {"type": "text_delta", "text": reply[:halfway]}
+        yield {"type": "text_delta", "text": reply[halfway:]}
+
 
 # ── Fixture instances ─────────────────────────────────────────────────────────
 
