@@ -190,6 +190,81 @@ def extract_tts_text(raw_reply: str) -> tuple[str, str]:
     return _strip_emotion_tags(raw), clean_for_tts(raw)
 
 
+class StreamingTextSegmenter:
+    """Buffers LLM text deltas until they are safe to clean and speak.
+
+    Token-level cleaning is unsafe for TTS because markdown, URLs, parentheses,
+    and Gemini emotion tags may arrive across multiple deltas. This segmenter
+    commits only stable sentence/phrase units and leaves the final fragment for
+    [flush].
+    """
+
+    def __init__(self, *, min_clause_chars: int = 90, max_buffer_chars: int = 220) -> None:
+        self._buffer = ""
+        self._min_clause_chars = min_clause_chars
+        self._max_buffer_chars = max_buffer_chars
+
+    def push(self, delta: str) -> list[str]:
+        if not delta:
+            return []
+        self._buffer += delta
+        return self._drain(final=False)
+
+    def flush(self) -> list[str]:
+        return self._drain(final=True)
+
+    def _drain(self, *, final: bool) -> list[str]:
+        segments: list[str] = []
+        while True:
+            boundary = self._find_boundary(final=final)
+            if boundary is None:
+                break
+            segment = self._buffer[:boundary].strip()
+            self._buffer = self._buffer[boundary:].lstrip()
+            if segment:
+                segments.append(segment)
+        return segments
+
+    def _find_boundary(self, *, final: bool) -> int | None:
+        if not self._buffer.strip():
+            if final:
+                self._buffer = ""
+            return None
+
+        if self._has_open_bracket():
+            return None
+
+        if final:
+            return len(self._buffer)
+
+        for match in re.finditer(r"[.!?](?:[\"')\]]+)?(?:\s+|$)", self._buffer):
+            return match.end()
+
+        # Long comma/semicolon clauses are useful for low-latency speech, but
+        # avoid very short fragments because they sound choppy in Gemini TTS.
+        if len(self._buffer) >= self._min_clause_chars:
+            for match in re.finditer(r"[,;:](?:\s+|$)", self._buffer):
+                if match.end() >= self._min_clause_chars:
+                    return match.end()
+
+        if len(self._buffer) >= self._max_buffer_chars:
+            last_space = self._buffer.rfind(" ", 0, self._max_buffer_chars)
+            if last_space > self._min_clause_chars:
+                return last_space + 1
+            return self._max_buffer_chars
+
+        return None
+
+    def _has_open_bracket(self) -> bool:
+        return self._buffer.rfind("[") > self._buffer.rfind("]")
+
+
+def clean_stream_segment(segment: str) -> tuple[str, str]:
+    """Clean a committed streamed segment for chat display and TTS."""
+
+    return extract_tts_text(segment)
+
+
 def _strip_emotion_tags(text: str) -> str:
     """Remove whitelisted Gemini emotion tags from text (used for reply_text)."""
     def repl(m: re.Match[str]) -> str:

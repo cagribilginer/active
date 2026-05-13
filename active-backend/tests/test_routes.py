@@ -52,6 +52,61 @@ def test_process_voice_companion(client: TestClient, voice_tired_packet_dict: di
     assert data["request_id"] == voice_tired_packet_dict["request_id"]
 
 
+# ── POST /v1/process/stream ──────────────────────────────────────────────────
+
+
+def _parse_sse_events(body: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for frame in body.strip().split("\n\n"):
+        event_name = ""
+        payload: dict = {}
+        for line in frame.splitlines():
+            if line.startswith("event: "):
+                event_name = line.removeprefix("event: ").strip()
+            elif line.startswith("data: "):
+                payload = json.loads(line.removeprefix("data: "))
+        if event_name:
+            events.append((event_name, payload))
+    return events
+
+
+def test_process_stream_voice_companion_returns_segments_and_metadata(
+    client: TestClient,
+    voice_tired_packet_dict: dict,
+) -> None:
+    response = client.post("/v1/process/stream", json=voice_tired_packet_dict)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = _parse_sse_events(response.text)
+    event_names = [name for name, _ in events]
+
+    assert event_names[0] == "start"
+    assert "segment" in event_names
+    assert "metadata" in event_names
+    assert event_names[-1] == "done"
+
+    metadata = next(data for name, data in events if name == "metadata")
+    assert metadata["mode"] == "companion"
+    assert metadata["request_id"] == voice_tired_packet_dict["request_id"]
+    assert metadata["reply_text"] != ""
+    assert metadata["tts_text"] != ""
+
+
+def test_process_stream_monitor_no_message_returns_suppress(client: TestClient) -> None:
+    pkt = _auto_packet("test-user", "no_message_test")
+    response = client.post("/v1/process/stream", json=pkt)
+
+    assert response.status_code == 200
+    events = _parse_sse_events(response.text)
+    event_names = [name for name, _ in events]
+    assert "suppress" in event_names
+    metadata = next(data for name, data in events if name == "metadata")
+    assert metadata["mode"] == "monitor"
+    assert metadata["suppress"] is True
+    assert metadata["reply_text"] == ""
+
+
 # ── Phase C — server-fetched profile overrides packet preferences ────────────
 
 def test_supabase_profile_overrides_packet_preferences_in_prompt(
