@@ -127,38 +127,6 @@ class TtsNotifier extends StateNotifier<TtsControllerState> {
     }
   }
 
-  Future<void> startQueuedSpeech() async {
-    state = state.copyWith(phase: const TtsStateSpeaking());
-    await ensureTtsPlaybackThroughSilentSwitch();
-    final effectiveVolume = state.isMuted ? 0.0 : _volumeWhenAudible;
-    await _repository.setPlaybackVolume(effectiveVolume);
-    await _repository.startQueuedSpeech();
-    await _repository.setPlaybackVolume(effectiveVolume);
-  }
-
-  Future<void> enqueueSpeechSegment(
-    String text, {
-    GeminiVoice voice = GeminiVoice.defaultVoice,
-    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
-  }) async {
-    final effectiveVolume = state.isMuted ? 0.0 : _volumeWhenAudible;
-    await _repository.setPlaybackVolume(effectiveVolume);
-    await _repository.enqueueSpeechSegment(
-      text,
-      voice: voice,
-      performancePrompt: performancePrompt,
-    );
-  }
-
-  Future<void> finishQueuedSpeech() async {
-    try {
-      await _repository.finishQueuedSpeech();
-      state = state.copyWith(phase: const TtsStateIdle());
-    } catch (e) {
-      state = state.copyWith(phase: TtsStateError(e.toString()));
-    }
-  }
-
   /// Stops any active playback immediately.
   Future<void> stop() async {
     try {

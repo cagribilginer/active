@@ -33,9 +33,6 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
 
   final GeminiTtsDatasource _datasource;
   final AudioPlayer _player;
-  ConcatenatingAudioSource? _queuedSource;
-  Future<void>? _queuedPlayFuture;
-  Future<void> _queuedAppendTail = Future.value();
 
   @override
   bool get isConfigured => true;
@@ -138,94 +135,6 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
   }
 
   @override
-  Future<void> startQueuedSpeech() async {
-    await _player.stop();
-    _queuedSource = null;
-    _queuedPlayFuture = null;
-    _queuedAppendTail = Future.value();
-    debugPrint('[Gemini TTS] Streaming queue reset.');
-  }
-
-  @override
-  Future<void> enqueueSpeechSegment(
-    String text, {
-    GeminiVoice voice = GeminiVoice.defaultVoice,
-    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
-  }) {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) return Future.value();
-
-    _queuedAppendTail = _queuedAppendTail.then(
-      (_) => _appendQueuedSegment(
-        trimmed,
-        voice: voice,
-        performancePrompt: performancePrompt,
-      ),
-    );
-    return _queuedAppendTail;
-  }
-
-  @override
-  Future<void> finishQueuedSpeech() async {
-    await _queuedAppendTail;
-    await _queuedPlayFuture;
-    debugPrint('[Gemini TTS] Streaming queue finished playback.');
-  }
-
-  Future<void> _appendQueuedSegment(
-    String text, {
-    required GeminiVoice voice,
-    required String performancePrompt,
-  }) async {
-    final chunks = splitGeminiTtsText(text);
-    if (chunks.isEmpty) return;
-
-    debugPrint(
-      '[Gemini TTS] Queue segment: ${chunks.length} chunk(s), '
-      'speaker=${voice.apiName}',
-    );
-
-    final futures = <Future<Uint8List?>>[];
-    for (var i = 0; i < chunks.length; i++) {
-      futures.add(
-        _datasource.synthesize(
-          chunks[i],
-          voice: voice,
-          performancePrompt: performancePrompt,
-        ),
-      );
-    }
-
-    for (var i = 0; i < futures.length; i++) {
-      Uint8List? wavBytes;
-      try {
-        wavBytes = await futures[i];
-      } catch (e) {
-        debugPrint(
-          '[Gemini TTS] Queued chunk ${i + 1}/${chunks.length} failed, '
-          'skipping: $e',
-        );
-        continue;
-      }
-
-      if (wavBytes == null || wavBytes.isEmpty) continue;
-
-      final src = _BytesAudioSource(wavBytes);
-      if (_queuedSource == null) {
-        _queuedSource = ConcatenatingAudioSource(children: [src]);
-        await _player.setAudioSource(_queuedSource!);
-        _queuedPlayFuture = _player.play();
-      } else {
-        await _queuedSource!.add(src);
-        if (_player.processingState == ProcessingState.completed) {
-          unawaited(_player.seek(Duration.zero, index: _queuedSource!.length - 1));
-          _queuedPlayFuture = _player.play();
-        }
-      }
-    }
-  }
-
-  @override
   Future<void> setPlaybackVolume(double volume) async {
     try {
       await _player.setVolume(volume.clamp(0.0, 1.0));
@@ -238,9 +147,6 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
   Future<void> stop() async {
     try {
       await _player.stop();
-      _queuedSource = null;
-      _queuedPlayFuture = null;
-      _queuedAppendTail = Future.value();
     } catch (e) {
       debugPrint('[Gemini TTS] Error stopping playback: $e');
     }

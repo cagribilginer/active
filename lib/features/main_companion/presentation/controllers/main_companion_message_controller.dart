@@ -5,8 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import 'package:active/features/companion/domain/entities/agent_stream_event.dart';
-import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
 import 'package:active/features/companion/presentation/controllers/device_status_provider.dart';
@@ -167,16 +165,10 @@ class MainCompanionMessageController {
       final profile = ref.read(profileProvider);
 
       debugPrint(
-        '[Controller] 📡 Calling repository.processInteractionStream '
-        'with placeId=$placeId',
+        '[Controller] 📡 Calling repository.processInteraction with placeId=$placeId',
       );
 
-      var streamedText = '';
-      String? streamVoice;
-      String? streamPerformancePrompt;
-      var queuedSpeechStarted = false;
-
-      await for (final event in getIt<AIAgentRepository>().processInteractionStream(
+      final response = await getIt<AIAgentRepository>().processInteraction(
         text: trimmed,
         modality: modality,
         location: location,
@@ -184,78 +176,124 @@ class MainCompanionMessageController {
         profile: profile,
         weather: weather,
         placeId: placeId,
-      )) {
-        if (_stoppedRequests.contains(requestId)) {
-          debugPrint('[Controller] ⏹️ Ignoring stopped stream $requestId.');
-          if (isAuto) removePlaceholder();
-          return;
-        }
+      );
 
-        switch (event) {
-          case AgentStreamStart():
-            streamVoice = event.voice;
-            streamPerformancePrompt = event.performancePrompt;
-            if (!isAuto) {
-              await ref.read(ttsProvider.notifier).startQueuedSpeech();
-              queuedSpeechStarted = true;
-            }
-          case AgentStreamUsingTool():
-            debugPrint('[Controller] 🧰 stream tool: ${event.name}');
-          case AgentStreamSegment():
-            streamedText = _appendStreamText(streamedText, event.replyText);
-            replacePlaceholder(streamedText, isStreaming: true);
-            if (!isAuto && event.ttsText.trim().isNotEmpty) {
-              final prompt = streamPerformancePrompt?.trim();
-              unawaited(
-                ref.read(ttsProvider.notifier).enqueueSpeechSegment(
-                      event.ttsText,
-                      voice: GeminiVoice.fromBackend(streamVoice),
-                      performancePrompt: (prompt == null || prompt.isEmpty)
-                          ? kDefaultGeminiTtsPerformancePrompt
-                          : prompt,
-                    ),
-              );
-            }
-          case AgentStreamSuppress():
-            removePlaceholder();
-            debugPrint('[Controller] 🔕 Stream suppressed — no bubble or TTS.');
-            return;
-          case AgentStreamMetadata():
-            final response = event.response;
-            if (response.suppress) {
-              removePlaceholder();
-              return;
-            }
-            final finalText = streamedText.trim().isEmpty
-                ? response.messageText
-                : streamedText.trim();
-            replacePlaceholder(
-              finalText,
-              isStreaming: false,
-              mapPins: response.mapPins,
-              replyToPlaceId: placeId,
-            );
-            _applyResponseMetadata(
-              ref: ref,
-              response: response,
-              originLatitude: location.latitude,
-              originLongitude: location.longitude,
-            );
-            debugPrint(
-              '[AIAgent] ✅ stream reply=${finalText.length}ch '
-              'pins=${response.mapPins.length} mode=${response.mode}',
-            );
-          case AgentStreamError():
-            if (streamedText.trim().isEmpty) {
-              throw StateError(event.message);
-            }
-            debugPrint('[AIAgent] ⚠️ stream error after partial text: ${event.message}');
-          case AgentStreamDone():
-            if (queuedSpeechStarted) {
-              unawaited(ref.read(ttsProvider.notifier).finishQueuedSpeech());
-            }
+      if (_stoppedRequests.contains(requestId)) {
+        debugPrint('[Controller] ⏹️ Ignoring stopped request $requestId.');
+        if (isAuto) removePlaceholder();
+        return;
+      }
+
+      // suppress=true: monitor decided nothing is worth saying — remove the
+      // streaming placeholder silently. No bubble, no TTS.
+      if (response.suppress) {
+        removePlaceholder();
+        debugPrint('[Controller] 🔕 Monitor suppressed — no chat bubble or TTS.');
+        return;
+      }
+
+      replacePlaceholder(
+        response.messageText,
+        isStreaming: false,
+        mapPins: response.mapPins,
+        replyToPlaceId: placeId,
+      );
+      debugPrint('[Controller] ✅ Got response from backend');
+
+      if (response.mapPins.isNotEmpty) {
+        ref.read(mapPinsProvider.notifier).state = response.mapPins;
+      }
+
+      // Defensive filter: if the user toggled safety routing OFF, ignore any
+      // route_data the backend mistakenly returned. The contract is enforced
+      // server-side (Phase 2), but a stale backend or in-flight request could
+      // otherwise surprise the user with a SafeRoutePanel they opted out of.
+      if (response.routeData != null && ref.read(safetyRoutingProvider)) {
+        ref.read(safeRouteDataProvider.notifier).state = response.routeData;
+        final primary = response.routeData!.primaryRoute.toRouteResult(
+          origin: response.routeData!.originLatLng,
+          destination: response.routeData!.destinationLatLng,
+        );
+        if (primary.polylinePoints.isNotEmpty) {
+          ref.read(activeRouteProvider.notifier).set(primary);
         }
       }
+
+      // Toggle-OFF chat route request: backend captured the destination but
+      // did not compute a route. Draw a plain (non-scored) Google route via
+      // the local RoutingService so the user still sees a polyline.
+      //
+      // Notifiers are captured synchronously here so the unawaited future
+      // keeps publishing into Riverpod even if the chat page is popped
+      // before Google Routes responds.
+      if (response.routeIntent != null && !ref.read(safetyRoutingProvider)) {
+        final intent = response.routeIntent!;
+        final originLat = intent.originLat ?? location.latitude;
+        final originLng = intent.originLng ?? location.longitude;
+        final routingService = getIt<RoutingService>();
+        final activeRouteNotifier = ref.read(activeRouteProvider.notifier);
+        final routeStatusNotifier = ref.read(
+          routeRequestStatusProvider.notifier,
+        );
+        routeStatusNotifier.state = RouteRequestStatus.loading;
+        debugPrint(
+          '[Controller] 🛣️ routeIntent received — '
+          'origin=($originLat,$originLng) '
+          'dest=(${intent.destinationLat},${intent.destinationLng}) '
+          'name="${intent.destinationName}" mode=${intent.travelMode}',
+        );
+        unawaited(() async {
+          try {
+            final routeResult = await routingService.getRoute(
+              originLat: originLat,
+              originLng: originLng,
+              destLat: intent.destinationLat,
+              destLng: intent.destinationLng,
+            );
+            if (routeResult.polylinePoints.isNotEmpty) {
+              activeRouteNotifier.set(routeResult);
+              routeStatusNotifier.state = RouteRequestStatus.idle;
+              debugPrint(
+                '[Controller] ✅ routeIntent direct route published — '
+                '${routeResult.polylinePoints.length} pts, '
+                '${routeResult.distanceMeters}m, '
+                '${routeResult.durationSeconds}s',
+              );
+            } else {
+              routeStatusNotifier.state = RouteRequestStatus.failed;
+              debugPrint(
+                '[Controller] ⚠️ routeIntent direct route returned empty '
+                'polyline — minimap will not render '
+                '(dest=${intent.destinationLat},${intent.destinationLng})',
+              );
+            }
+          } catch (e) {
+            routeStatusNotifier.state = RouteRequestStatus.failed;
+            debugPrint(
+              '[Controller] ⚠️ routeIntent direct-route fetch failed '
+              '(dest=${intent.destinationLat},${intent.destinationLng}): $e',
+            );
+          }
+        }());
+      }
+
+      if (response.ttsText.isNotEmpty) {
+        final prompt = response.performancePrompt?.trim();
+        unawaited(
+          ref.read(ttsProvider.notifier).speak(
+                response.ttsText,
+                voice: GeminiVoice.fromBackend(response.voice),
+                performancePrompt: (prompt == null || prompt.isEmpty)
+                    ? kDefaultGeminiTtsPerformancePrompt
+                    : prompt,
+              ),
+        );
+      }
+
+      debugPrint(
+        '[AIAgent] ✅ reply=${response.messageText.length}ch '
+        'pins=${response.mapPins.length} mode=${response.mode}',
+      );
     } catch (e) {
       debugPrint('[AIAgent] ❌ dispatch failed: $e');
 
@@ -281,90 +319,6 @@ class MainCompanionMessageController {
       if (!isAuto && requestId == _requestCounter) {
         ref.read(aiResponseInProgressProvider.notifier).state = false;
       }
-    }
-  }
-
-  static String _appendStreamText(String current, String segment) {
-    final trimmed = segment.trim();
-    if (trimmed.isEmpty) return current;
-    if (current.trim().isEmpty) return trimmed;
-    return '${current.trimRight()} $trimmed';
-  }
-
-  static void _applyResponseMetadata({
-    required WidgetRef ref,
-    required CompanionResponseEntity response,
-    required double originLatitude,
-    required double originLongitude,
-  }) {
-    if (response.mapPins.isNotEmpty) {
-      ref.read(mapPinsProvider.notifier).state = response.mapPins;
-    }
-
-    // Defensive filter: if the user toggled safety routing OFF, ignore any
-    // route_data the backend mistakenly returned.
-    if (response.routeData != null && ref.read(safetyRoutingProvider)) {
-      ref.read(safeRouteDataProvider.notifier).state = response.routeData;
-      final primary = response.routeData!.primaryRoute.toRouteResult(
-        origin: response.routeData!.originLatLng,
-        destination: response.routeData!.destinationLatLng,
-      );
-      if (primary.polylinePoints.isNotEmpty) {
-        ref.read(activeRouteProvider.notifier).set(primary);
-      }
-    }
-
-    // Toggle-OFF chat route request: backend captured the destination but did
-    // not compute a route. Draw a plain Google route locally.
-    if (response.routeIntent != null && !ref.read(safetyRoutingProvider)) {
-      final intent = response.routeIntent!;
-      final originLat = intent.originLat ?? originLatitude;
-      final originLng = intent.originLng ?? originLongitude;
-      final routingService = getIt<RoutingService>();
-      final activeRouteNotifier = ref.read(activeRouteProvider.notifier);
-      final routeStatusNotifier = ref.read(
-        routeRequestStatusProvider.notifier,
-      );
-      routeStatusNotifier.state = RouteRequestStatus.loading;
-      debugPrint(
-        '[Controller] 🛣️ routeIntent received — '
-        'origin=($originLat,$originLng) '
-        'dest=(${intent.destinationLat},${intent.destinationLng}) '
-        'name="${intent.destinationName}" mode=${intent.travelMode}',
-      );
-      unawaited(() async {
-        try {
-          final routeResult = await routingService.getRoute(
-            originLat: originLat,
-            originLng: originLng,
-            destLat: intent.destinationLat,
-            destLng: intent.destinationLng,
-          );
-          if (routeResult.polylinePoints.isNotEmpty) {
-            activeRouteNotifier.set(routeResult);
-            routeStatusNotifier.state = RouteRequestStatus.idle;
-            debugPrint(
-              '[Controller] ✅ routeIntent direct route published — '
-              '${routeResult.polylinePoints.length} pts, '
-              '${routeResult.distanceMeters}m, '
-              '${routeResult.durationSeconds}s',
-            );
-          } else {
-            routeStatusNotifier.state = RouteRequestStatus.failed;
-            debugPrint(
-              '[Controller] ⚠️ routeIntent direct route returned empty '
-              'polyline — minimap will not render '
-              '(dest=${intent.destinationLat},${intent.destinationLng})',
-            );
-          }
-        } catch (e) {
-          routeStatusNotifier.state = RouteRequestStatus.failed;
-          debugPrint(
-            '[Controller] ⚠️ routeIntent direct-route fetch failed '
-            '(dest=${intent.destinationLat},${intent.destinationLng}): $e',
-          );
-        }
-      }());
     }
   }
 }

@@ -23,8 +23,6 @@ from app.agent.nodes.companion import (
     _synthesize_route_intent_from_tools,
     companion_node,
 )
-from app.agent.streaming_nodes import companion_stream
-from app.models.streaming import AgentStreamEvent
 from app.models.context_packet import ContextPacket
 
 
@@ -80,15 +78,6 @@ def _state(
         "map_pins": [],
         "route_intent": None,
     }
-
-
-async def _drain_stream(state: dict) -> dict:
-    final_state: dict = {}
-    events: list[AgentStreamEvent] = []
-    async for event in companion_stream(state, final_state):  # type: ignore[arg-type]
-        events.append(event)
-    final_state["_events"] = events
-    return final_state
 
 
 # ── Pure helper functions ─────────────────────────────────────────────────────
@@ -245,39 +234,6 @@ async def test_companion_blocks_route_tool_when_safety_routing_disabled() -> Non
     assert intent["travel_mode"] == "walk"
     # Tool was intercepted, not executed → no entry in tool_results.
     assert all(t["tool"] != "get_route_summary" for t in result["tool_results"])
-
-
-@pytest.mark.asyncio
-async def test_companion_stream_preserves_safety_off_route_intent() -> None:
-    real_route_tool = MagicMock()
-    real_route_tool.execute = AsyncMock(return_value={"primary_route": {"safety_score": 99}})
-
-    async def fake_stream(system_prompt, user_message, history, tool_executor, model_tier="quality"):
-        await tool_executor("get_route_summary", {
-            "destination_latitude": 41.013,
-            "destination_longitude": 28.955,
-            "origin_latitude": 41.0086,
-            "origin_longitude": 28.9802,
-            "mode": "walk",
-        })
-        yield {"type": "text_delta", "text": "Heading to the Grand Bazaar. "}
-
-    llm = MagicMock()
-    llm.generate_with_tool_loop_stream = fake_stream
-
-    state = _state(
-        _packet("Take me to the Grand Bazaar", safety_routing=False),
-        llm,
-        {"get_route_summary": real_route_tool},
-    )
-    result = await _drain_stream(state)
-
-    real_route_tool.execute.assert_not_called()
-    intent = result["route_intent"]
-    assert intent is not None
-    assert intent["destination_latitude"] == 41.013
-    assert intent["destination_longitude"] == 28.955
-    assert any(e.event == "segment" for e in result["_events"])
 
 
 @pytest.mark.asyncio

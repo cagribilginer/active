@@ -7,10 +7,8 @@ AgentRunner.run() integration is covered in test_routes.py (Prompt 12).
 import pytest
 
 from app.agent.runner import (
-    StreamingTextSegmenter,
     _build_user_message,
     clean_for_tts,
-    clean_stream_segment,
     extract_map_pins,
     extract_tts_text,
     unwrap_json_reply,
@@ -376,42 +374,6 @@ def test_clean_for_tts_preserves_whitelisted_emotion_tags() -> None:
     text = "That was unexpected [gasp]. I need a moment."
     result = clean_for_tts(text)
     assert "[gasp]" in result
-
-
-# ── streaming segment cleaning ───────────────────────────────────────────────
-
-
-def test_streaming_segmenter_waits_for_sentence_boundary() -> None:
-    segmenter = StreamingTextSegmenter()
-
-    assert segmenter.push("Hagia Sophia is just ahead") == []
-    assert segmenter.push(", about five minutes away. ") == [
-        "Hagia Sophia is just ahead, about five minutes away."
-    ]
-
-
-def test_streaming_segmenter_does_not_emit_partial_emotion_tag() -> None:
-    segmenter = StreamingTextSegmenter()
-
-    assert segmenter.push("That was wild [lau") == []
-    assert segmenter.push("ghs]. Keep walking. ") == [
-        "That was wild [laughs].",
-        "Keep walking.",
-    ]
-    assert segmenter.flush() == []
-
-
-def test_clean_stream_segment_strips_emotion_tag_from_reply_only() -> None:
-    reply_text, tts_text = clean_stream_segment("That was wild [laughs].")
-
-    assert "[laughs]" not in reply_text
-    assert "[laughs]" in tts_text
-
-
-def test_streaming_segmenter_flushes_final_fragment() -> None:
-    segmenter = StreamingTextSegmenter()
-    assert segmenter.push("Turn left at the fountain") == []
-    assert segmenter.flush() == ["Turn left at the fountain"]
 
 
 # ── _build_user_message — input.place_id surfacing ───────────────────────────
