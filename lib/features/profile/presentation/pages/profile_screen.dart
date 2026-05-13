@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:just_audio/just_audio.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
 import 'package:active/features/auth/presentation/widgets/neo_button.dart';
@@ -39,17 +40,38 @@ const _kDietOptions = [
   'Other',
 ];
 
-typedef _VoiceOption = ({String api, String label, String desc});
+typedef _VoiceOption = ({
+  String api,
+  String label,
+  String desc,
+  String sampleAsset,
+});
 
 const _kVoiceOptions = <_VoiceOption>[
-  (api: 'Callirrhoe', label: 'Callirrhoe', desc: 'Warm · conversational'),
-  (api: 'Kore',       label: 'Kore',       desc: 'Clear · confident'),
-  (api: 'Aoede',      label: 'Aoede',      desc: 'Bright · expressive'),
-  (api: 'Leda',       label: 'Leda',       desc: 'Soft · calm'),
-  (api: 'Puck',       label: 'Puck',       desc: 'Friendly · upbeat'),
-  (api: 'Fenrir',     label: 'Fenrir',     desc: 'Bold · energetic'),
-  (api: 'Charon',     label: 'Charon',     desc: 'Deep · steady'),
-  (api: 'Zephyr',     label: 'Zephyr',     desc: 'Light · airy'),
+  (
+    api: 'Callirrhoe',
+    label: 'Callirrhoe',
+    desc: 'Warm · conversational',
+    sampleAsset: 'assets/voice_samples/Callirhoe.wav',
+  ),
+  (
+    api: 'Kore',
+    label: 'Kore',
+    desc: 'Clear · confident',
+    sampleAsset: 'assets/voice_samples/Kore.wav',
+  ),
+  (
+    api: 'Puck',
+    label: 'Puck',
+    desc: 'Friendly · upbeat',
+    sampleAsset: 'assets/voice_samples/Puck.wav',
+  ),
+  (
+    api: 'Sadaltager',
+    label: 'Sadaltager',
+    desc: 'Measured · grounded',
+    sampleAsset: 'assets/voice_samples/Sadaltager.wav',
+  ),
 ];
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -62,6 +84,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   late final TextEditingController _likesCtrl;
   late final TextEditingController _dislikesCtrl;
+  late final AudioPlayer _voicePreviewPlayer;
 
   @override
   void initState() {
@@ -69,12 +92,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final profile = ref.read(profileStateProvider).profile;
     _likesCtrl = TextEditingController(text: profile.behavior.likes);
     _dislikesCtrl = TextEditingController(text: profile.behavior.dislikes);
+    _voicePreviewPlayer = AudioPlayer();
   }
 
   @override
   void dispose() {
     _likesCtrl.dispose();
     _dislikesCtrl.dispose();
+    _voicePreviewPlayer.dispose();
     super.dispose();
   }
 
@@ -131,6 +156,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _previewVoice(_VoiceOption option) async {
+    try {
+      await _voicePreviewPlayer.stop();
+      await _voicePreviewPlayer.setAsset(option.sampleAsset);
+      await _voicePreviewPlayer.play();
+    } catch (e) {
+      debugPrint('[Profile] Voice preview failed for ${option.api}: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Voice preview is unavailable right now.',
+            style: GoogleFonts.inter(color: Colors.white),
+          ),
+          backgroundColor: NeoColors.black,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      );
+    }
   }
 
   // ── Build ──────────────────────────────────────────────────────────────────
@@ -558,7 +605,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Affects how ACTIVE speaks to you',
+                  'Tap play to hear a sample, or tap a row to choose',
                   style: GoogleFonts.inter(
                     fontSize: 12,
                     color: NeoColors.textSecondary,
@@ -576,9 +623,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       onTap: () {
                         _update(
                           (p) => p.copyWith(
-                            preferences: p.preferences.copyWith(
-                              voice: opt.api,
-                            ),
+                            preferences: p.preferences.copyWith(voice: opt.api),
                           ),
                         );
                         Navigator.of(context).pop();
@@ -626,6 +671,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 ],
                               ),
                             ),
+                            GestureDetector(
+                              onTap: () => _previewVoice(opt),
+                              child: Container(
+                                width: 34,
+                                height: 34,
+                                margin: const EdgeInsets.only(left: 10),
+                                decoration: BoxDecoration(
+                                  color: NeoColors.cream,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: NeoColors.black,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 20,
+                                  color: NeoColors.black,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
                             if (isSelected)
                               Container(
                                 width: 20,
@@ -651,7 +718,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         );
       },
-    );
+    ).whenComplete(() => _voicePreviewPlayer.stop());
   }
 
   // ── Behavioral Settings section ────────────────────────────────────────────
@@ -1225,10 +1292,7 @@ class _VoicePickerCard extends StatelessWidget {
             onTap: onTap,
             behavior: HitTestBehavior.opaque,
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: NeoColors.cream,
                 borderRadius: BorderRadius.circular(8),

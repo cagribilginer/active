@@ -101,6 +101,7 @@ flutter:
   assets:
     - .env
     - assets/keys/
+    - assets/voice_samples/
 
 flutter_launcher_icons:
   android: true
