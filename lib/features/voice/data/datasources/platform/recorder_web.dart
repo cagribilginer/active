@@ -14,7 +14,7 @@ import 'dart:typed_data';
 ///      combines all accumulated [html.Blob]s into one, converts to [Uint8List].
 ///
 /// The returned bytes are a self-describing `audio/webm;codecs=opus` container
-/// that Deepgram's REST API can decode without any extra params.
+/// that Google Cloud Speech-to-Text v2 can decode via `auto_decoding_config`.
 class PlatformRecorder {
   final List<html.Blob> _blobs = [];
   html.MediaRecorder? _recorder;

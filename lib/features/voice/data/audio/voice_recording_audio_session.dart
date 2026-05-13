@@ -12,10 +12,17 @@ import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 /// data, leaving the audio buffer empty.
 ///
 /// ### Mode choice
-/// [AVAudioSessionMode.measurement] is Apple's recommended mode for apps that
-/// capture raw microphone input (e.g. speech recognisers, meters). It bypasses
-/// automatic gain control and noise-reduction DSP that [spokenAudio] (a
-/// playback-oriented mode) applies — making it the correct choice here.
+/// [AVAudioSessionMode.voiceChat] is used instead of `measurement`.
+/// `measurement` bypasses the device's voice-processing DSP (AGC, noise
+/// suppression, echo cancellation). While that is appropriate for SPL meters,
+/// it is counterproductive for cloud STT in an outdoor urban environment:
+/// - Google Chirp 2 is trained on phone-DSP-processed audio — feeding it raw
+///   unprocessed signal degrades accuracy in noisy conditions (traffic, wind).
+/// - Without AGC, quiet speech stays too quiet for reliable recognition.
+/// - Without echo cancellation, residual TTS speaker output can be picked up
+///   by the mic and sent to the recogniser.
+/// `voiceChat` keeps Apple's voice-processing pipeline active, which is exactly
+/// what a speech-recognition application should use.
 Future<void> ensureVoiceRecordingAudioSession() async {
   if (kIsWeb) return;
   try {
@@ -23,7 +30,7 @@ Future<void> ensureVoiceRecordingAudioSession() async {
     await session.configure(
       AudioSessionConfiguration(
         avAudioSessionCategory: AVAudioSessionCategory.playAndRecord,
-        avAudioSessionMode: AVAudioSessionMode.measurement,
+        avAudioSessionMode: AVAudioSessionMode.voiceChat,
         avAudioSessionCategoryOptions:
             AVAudioSessionCategoryOptions.defaultToSpeaker |
             AVAudioSessionCategoryOptions.allowBluetooth |
