@@ -13,51 +13,48 @@ import 'package:record/record.dart';
 import 'platform/recorder_web.dart'
     if (dart.library.io) 'platform/recorder_stub.dart';
 
-/// Sends recorded microphone audio to the Google Cloud Speech-to-Text **v2**
-/// REST API using the **Chirp 2** multilingual model and returns a
-/// [TranscriptEntity].
-///
-/// ## Why v2 + Chirp 2
-/// - Dramatically higher word-error-rate on Turkish, English, and TR/EN
-///   code-switched speech compared to the v1 base model.
-/// - `language_codes: ["auto"]` lets Chirp 2 detect the spoken language
-///   per-utterance — no per-user language config needed on the client.
-/// - Word-level confidence is available; automatic punctuation is on by default.
+/// Sends recorded microphone audio to the Google Cloud Speech-to-Text v1
+/// REST API and returns a [TranscriptEntity].
 ///
 /// ## Authentication
-/// Uses a plain REST **API key** (`GOOGLE_CLOUD_STT_API_KEY`) **and** a GCP
-/// project ID (`GOOGLE_CLOUD_PROJECT_ID`), both read from the `.env` asset or
-/// `--dart-define`. No service-account JSON is required; the v2 inline
-/// recognizer endpoint (`recognizers/_:recognize`) accepts API-key auth.
+/// Uses a plain REST **API key** (`GOOGLE_CLOUD_STT_API_KEY`) read from the
+/// `.env` asset or `--dart-define`. It does **not** use a service-account
+/// JSON file — that is only required by the TTS gRPC client.
 ///
 /// ## Platform paths
 ///
 /// ### Web (batch)
 ///   1. [startRecording]    — MediaRecorder accumulates `webm/opus` chunks.
 ///   2. [stopAndTranscribe] — stops recorder, POSTs bytes to Google Cloud STT
-///                            with `auto_decoding_config` (self-describing
-///                            container), returns transcript.
+///                            with `encoding: WEBM_OPUS`, returns transcript.
 ///
 /// ### Native (collect-and-post)
-///   1. [startStreaming]    — validates the API key and project ID (throws
-///                            immediately if absent), then streams PCM16 chunks
-///                            into an in-memory buffer via the `record` package.
-///   2. [stopStreaming]     — mic off, collected PCM is POSTed with
-///                            `explicit_decoding_config` (LINEAR16, 16 kHz,
-///                            mono), returns the [TranscriptEntity] directly
-///                            (or `null` if the buffer was empty). Throws on
-///                            HTTP errors.
+///   1. [startStreaming]    — validates the API key (throws immediately if
+///                            absent), then streams PCM16 chunks into an
+///                            in-memory buffer via the `record` package.
+///   2. [stopStreaming]     — mic off, collected PCM is POSTed to Google
+///                            Cloud STT with `encoding: LINEAR16`, returns
+///                            the [TranscriptEntity] directly (or `null` if
+///                            the buffer was empty).  Throws on HTTP errors.
 class GoogleCloudSttDatasource {
   GoogleCloudSttDatasource({
     http.Client? client,
     AudioRecorder? recorder,
-  })  : _client = client ?? http.Client(),
-        _recorder = kIsWeb ? null : (recorder ?? AudioRecorder()),
+    this.languageCode            = 'tr-TR',
+    this.alternativeLanguageCodes = const ['en-US'],
+  })  : _client           = client ?? http.Client(),
+        _recorder         = kIsWeb ? null : (recorder ?? AudioRecorder()),
         _platformRecorder = PlatformRecorder();
 
-  final http.Client _client;
-  final AudioRecorder? _recorder;
+  final http.Client     _client;
+  final AudioRecorder?  _recorder;
   final PlatformRecorder _platformRecorder;
+
+  /// BCP-47 language code sent as the primary language to Google Cloud STT.
+  final String languageCode;
+
+  /// Optional secondary languages sent as `alternativeLanguageCodes`.
+  final List<String> alternativeLanguageCodes;
 
   // Native streaming state
   final List<int> _audioBuffer = [];
@@ -73,25 +70,20 @@ class GoogleCloudSttDatasource {
   Stream<TranscriptEntity> get transcriptStream =>
       _transcriptController.stream;
 
-  static const _sttHost = 'https://speech.googleapis.com';
-
-  /// Builds the v2 inline-recognizer URL for the given [projectId] and
-  /// [apiKey].  Location is `global`; Chirp 2 is available globally.
-  String _buildUrl(String projectId, String apiKey) =>
-      '$_sttHost/v2/projects/$projectId/locations/global'
-      '/recognizers/_:recognize?key=$apiKey';
+  static const _endpoint = 'https://speech.googleapis.com/v1/speech:recognize';
 
   // ─── Web batch path ──────────────────────────────────────────────────────────
 
   /// Starts microphone recording (web only).
   Future<void> startRecording() => _platformRecorder.start();
 
-  /// Stops recording, sends audio to Google Cloud STT v2, returns transcript.
+  /// Stops recording, sends audio to Google Cloud STT, returns transcript.
   Future<TranscriptEntity> stopAndTranscribe() async {
     final bytes = await _platformRecorder.stop();
     return _callStt(
-      audioContent: base64.encode(bytes),
-      isNative: false,
+      audioContent:    base64.encode(bytes),
+      encoding:        'WEBM_OPUS',
+      sampleRateHertz: null, // self-describing container — omit the field
     );
   }
 
@@ -99,17 +91,18 @@ class GoogleCloudSttDatasource {
 
   /// Opens the microphone and begins buffering PCM16 audio (native only).
   ///
-  /// Validates [GOOGLE_CLOUD_STT_API_KEY] and [GOOGLE_CLOUD_PROJECT_ID]
-  /// **before** opening the mic so that misconfigured credentials surface as an
-  /// immediate [VoiceStateError] rather than a silent failure discovered only
-  /// when the user finishes speaking.
+  /// Validates [GOOGLE_CLOUD_STT_API_KEY] **before** opening the mic so that
+  /// a misconfigured key surfaces as an immediate [VoiceStateError] rather
+  /// than a silent failure discovered only when the user finishes speaking.
   Future<void> startStreaming() async {
     final recorder = _recorder;
     if (recorder == null) {
       throw StateError('AudioRecorder is unavailable on this platform.');
     }
 
-    // Fail-fast: check credentials before touching the microphone.
+    // Fail-fast: check the API key before touching the microphone.
+    // Discovering a missing key at stop-time (inside _callStt) wastes the
+    // user's recording and leaves them stuck in VoiceStateProcessing.
     final apiKey = resolveGoogleCloudSttApiKey();
     if (apiKey.isEmpty) {
       debugPrint(
@@ -118,18 +111,6 @@ class GoogleCloudSttDatasource {
       );
       throw Exception(
         'GOOGLE_CLOUD_STT_API_KEY is not configured. '
-        'Add it to .env or pass it via --dart-define.',
-      );
-    }
-
-    final projectId = resolveGoogleCloudProjectId();
-    if (projectId.isEmpty) {
-      debugPrint(
-        '🚨 CRITICAL STT ERROR: GOOGLE_CLOUD_PROJECT_ID is not set. '
-        'Add it to your .env file or pass --dart-define=GOOGLE_CLOUD_PROJECT_ID=<id>.',
-      );
-      throw Exception(
-        'GOOGLE_CLOUD_PROJECT_ID is not configured. '
         'Add it to .env or pass it via --dart-define.',
       );
     }
@@ -147,14 +128,13 @@ class GoogleCloudSttDatasource {
 
     final audioStream = await recorder.startStream(
       const RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: VoiceConfig.nativeSampleRate,
+        encoder:     AudioEncoder.pcm16bits,
+        sampleRate:  VoiceConfig.nativeSampleRate,
         numChannels: VoiceConfig.channels,
       ),
     );
 
-    debugPrint(
-        '[STT] startStreaming: mic open — buffering PCM at ${VoiceConfig.nativeSampleRate} Hz');
+    debugPrint('[STT] startStreaming: mic open — buffering PCM at ${VoiceConfig.nativeSampleRate} Hz');
 
     var firstChunk = true;
     _audioSub = audioStream.listen(
@@ -170,8 +150,8 @@ class GoogleCloudSttDatasource {
     );
   }
 
-  /// Stops the mic, POSTs collected PCM to Google Cloud STT v2, and returns
-  /// the [TranscriptEntity] (native only).
+  /// Stops the mic, POSTs collected PCM to Google Cloud STT, and returns the
+  /// [TranscriptEntity] (native only).
   ///
   /// Returns `null` when no audio was captured (empty buffer).
   /// Throws on HTTP / API errors so the caller can surface them in the UI.
@@ -192,19 +172,15 @@ class GoogleCloudSttDatasource {
     final bytes = Uint8List.fromList(_audioBuffer);
     _audioBuffer.clear();
 
-    debugPrint(
-        '[STT] stopStreaming: ${bytes.length} bytes buffered — POSTing to Google Cloud STT v2 (Chirp 2)…');
+    debugPrint('[STT] stopStreaming: ${bytes.length} bytes buffered — POSTing to Google Cloud STT…');
 
     final transcript = await _callStt(
-      audioContent: base64.encode(bytes),
-      isNative: true,
+      audioContent:    base64.encode(bytes),
+      encoding:        'LINEAR16',
+      sampleRateHertz: VoiceConfig.nativeSampleRate,
     ); // throws on HTTP / API error
 
-    debugPrint(
-      '[STT] stopStreaming: transcript="${transcript.text}" '
-      '(confidence=${transcript.confidence.toStringAsFixed(2)}, '
-      'detectedLanguage=${transcript.detectedLanguage ?? "n/a"})',
-    );
+    debugPrint('[STT] stopStreaming: transcript="${transcript.text}" (confidence=${transcript.confidence.toStringAsFixed(2)})');
     return transcript;
   }
 
@@ -232,20 +208,17 @@ class GoogleCloudSttDatasource {
     _recorder?.dispose();
   }
 
-  // ─── Google Cloud STT v2 REST helper ─────────────────────────────────────────
+  // ─── Google Cloud STT REST helper ────────────────────────────────────────────
 
-  /// Posts [audioContent] (base64) to the STT v2 inline-recognizer endpoint.
-  ///
-  /// [isNative] selects the decoding config:
-  ///   - `true`  → `explicit_decoding_config` (LINEAR16, 16 kHz, 1 channel).
-  ///   - `false` → `auto_decoding_config` (self-describing WebM/Opus from the
-  ///               browser's MediaRecorder; no extra params needed).
   Future<TranscriptEntity> _callStt({
     required String audioContent,
-    required bool isNative,
+    required String encoding,
+    int? sampleRateHertz,
   }) async {
     final apiKey = resolveGoogleCloudSttApiKey();
     if (apiKey.isEmpty) {
+      // This branch is the last-resort guard for the web batch path.
+      // On native the key is validated earlier in startStreaming().
       debugPrint(
         '🚨 CRITICAL STT ERROR: GOOGLE_CLOUD_STT_API_KEY is not set. '
         'Add it to your .env file or pass --dart-define=GOOGLE_CLOUD_STT_API_KEY=<key>.',
@@ -256,52 +229,28 @@ class GoogleCloudSttDatasource {
       );
     }
 
-    final projectId = resolveGoogleCloudProjectId();
-    if (projectId.isEmpty) {
-      debugPrint(
-        '🚨 CRITICAL STT ERROR: GOOGLE_CLOUD_PROJECT_ID is not set. '
-        'Add it to your .env file or pass --dart-define=GOOGLE_CLOUD_PROJECT_ID=<id>.',
-      );
-      throw Exception(
-        'GOOGLE_CLOUD_PROJECT_ID is not configured. '
-        'Add it to .env or pass it via --dart-define.',
-      );
-    }
-
-    final decodingConfig = isNative
-        ? {
-            'explicit_decoding_config': {
-              'encoding': 'LINEAR16',
-              'sample_rate_hertz': VoiceConfig.nativeSampleRate,
-              'audio_channel_count': VoiceConfig.channels,
-            }
-          }
-        : {'auto_decoding_config': <String, dynamic>{}};
-
-    final body = jsonEncode({
-      'config': {
-        ...decodingConfig,
-        'language_codes': ['auto'],
-        'model': 'chirp_2',
-        'features': {
-          'enable_automatic_punctuation': true,
-          'enable_word_confidence': true,
-        },
-      },
-      'content': audioContent,
-    });
+    final config = <String, dynamic>{
+      'encoding':     encoding,
+      'languageCode': languageCode,
+      if (sampleRateHertz != null) 'sampleRateHertz': sampleRateHertz,
+      if (alternativeLanguageCodes.isNotEmpty)
+        'alternativeLanguageCodes': alternativeLanguageCodes,
+    };
 
     final response = await _client
         .post(
-          Uri.parse(_buildUrl(projectId, apiKey)),
+          Uri.parse('$_endpoint?key=$apiKey'),
           headers: {'Content-Type': 'application/json'},
-          body: body,
+          body: jsonEncode({
+            'config': config,
+            'audio': {'content': audioContent},
+          }),
         )
         .timeout(const Duration(seconds: 30));
 
     if (response.statusCode != 200) {
       throw Exception(
-        'Google Cloud STT v2 error ${response.statusCode}: ${response.body}',
+        'Google Cloud STT error ${response.statusCode}: ${response.body}',
       );
     }
 
@@ -313,64 +262,45 @@ class GoogleCloudSttDatasource {
     final results = json['results'] as List<dynamic>?;
 
     if (results == null || results.isEmpty) {
-      debugPrint(
-        '[STT] _parseResponse: no results returned — Google heard no recognisable speech. '
-        'Check microphone level, language, and audio quality.',
-      );
+      // Silence / no speech detected — return empty transcript gracefully.
       return TranscriptEntity(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        text: '',
-        confidence: 0.0,
-        isFinal: true,
-        timestamp: Duration.zero,
+        id:             DateTime.now().millisecondsSinceEpoch.toString(),
+        text:           '',
+        confidence:     0.0,
+        isFinal:        true,
+        timestamp:      Duration.zero,
         processingTime: Duration.zero,
       );
     }
 
-    // Google Cloud STT v2 may return multiple result segments (e.g. for audio
-    // with natural pauses). Concatenate all best-alternative transcripts and
-    // compute a length-weighted confidence across segments.
-    //
-    // Chirp 2 may omit `confidence` on some segments (per Google docs: "may
-    // not be set"). When a segment has no confidence we treat it as 1.0 so
-    // high-quality segments don't pull the average down.
-    final textBuffer = StringBuffer();
-    double weightedConfSum = 0.0;
-    int totalChars = 0;
-    String? detectedLanguage; // take the language from the first segment
+    // Google Cloud STT may return multiple result segments (e.g. for long audio
+    // with natural pauses). Concatenate all best-alternative transcripts.
+    final textBuffer  = StringBuffer();
+    double totalConf  = 0.0;
+    int    resultCount = 0;
 
     for (final result in results) {
-      final map = result as Map<String, dynamic>;
-
-      final alternatives = map['alternatives'] as List<dynamic>?;
+      final alternatives =
+          (result as Map<String, dynamic>)['alternatives'] as List<dynamic>?;
       if (alternatives == null || alternatives.isEmpty) continue;
 
       final best = alternatives.first as Map<String, dynamic>;
       final text = (best['transcript'] as String?) ?? '';
-      if (text.isEmpty) continue;
-
-      if (textBuffer.isNotEmpty) textBuffer.write(' ');
-      textBuffer.write(text);
-
-      final segConf = (best['confidence'] as num?)?.toDouble() ?? 1.0;
-      weightedConfSum += segConf * text.length;
-      totalChars += text.length;
-
-      // v2 exposes detected language per result
-      detectedLanguage ??= map['language_code'] as String?;
+      if (text.isNotEmpty) {
+        if (textBuffer.isNotEmpty) textBuffer.write(' ');
+        textBuffer.write(text);
+        totalConf += (best['confidence'] as num?)?.toDouble() ?? 0.0;
+        resultCount++;
+      }
     }
 
-    final finalConf =
-        totalChars > 0 ? weightedConfSum / totalChars : 0.0;
-
     return TranscriptEntity(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      text: textBuffer.toString(),
-      confidence: finalConf,
-      isFinal: true,
-      timestamp: Duration.zero,
+      id:             DateTime.now().millisecondsSinceEpoch.toString(),
+      text:           textBuffer.toString(),
+      confidence:     resultCount > 0 ? totalConf / resultCount : 0.0,
+      isFinal:        true,
+      timestamp:      Duration.zero,
       processingTime: Duration.zero,
-      detectedLanguage: detectedLanguage,
     );
   }
 }

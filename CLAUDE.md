@@ -134,7 +134,7 @@ active_agentic/
 | Maps | `google_maps_flutter`, `flutter_map` (Stadia tiles for AR mini-map) |
 | Location | `geolocator`, `geocoding`, `sensors_plus` |
 | AR (iOS-only) | ARKit + ARCore Geospatial via Swift platform channels |
-| STT | `record` + Google Cloud Speech **v2** REST (Chirp 2, `auto` language detection) |
+| STT | `record` + Google Cloud Speech v1 REST |
 | TTS | Gemini 3.1 Flash TTS REST → WAV → `just_audio` + `audio_session` |
 | Auth | `supabase_flutter` + `firebase_auth` + `google_sign_in` + `sign_in_with_apple` |
 | Cache | `hive` (POI) + `shared_preferences` (session) |
@@ -360,7 +360,7 @@ write-up: [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md).
   legacy `google_cloud_tts_repository_impl.dart` or the gRPC `cloud_tts.pb*`
   generated files (they were intentionally removed). Do not add a second TTS
   provider without explicit approval.
-- **STT is Google Cloud Speech v2 REST with Chirp 2 (`auto` language detection).** Auth via API key + `GOOGLE_CLOUD_PROJECT_ID`. Endpoint: `speech.googleapis.com/v2/projects/{PROJECT_ID}/locations/global/recognizers/_:recognize`. No streaming gRPC, no Deepgram.
+- **STT is Google Cloud Speech v1 REST.** No streaming gRPC, no Deepgram.
 - **All env reads go through `resolveX()` in `app_env.dart`.** Never call
   `dotenv.env[...]` directly from a feature.
 - **AR is iOS-only.** Don't add AR code paths to Android/macOS/web; the
@@ -466,8 +466,7 @@ Claude Haiku 4.5, and Amazon Titan Text Embeddings V2. `us-east-1` and
 
 See [`../README.md`](../README.md). Summary: `BASE_URL`, `BACKEND_API_KEY`,
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AR_GEOSPATIAL_API_KEY`,
-`GOOGLE_CLOUD_STT_API_KEY`, `GOOGLE_CLOUD_PROJECT_ID` (GCP project that owns the
-STT key, required by the v2 endpoint URL), `LATEST_GEMINI_TTS_API_KEY`, and
+`GOOGLE_CLOUD_STT_API_KEY`, `LATEST_GEMINI_TTS_API_KEY`, and
 `STADIA_MAPS_API_KEY`. Frontend Maps, Routes, Places, and ARCore all use
 `AR_GEOSPATIAL_API_KEY`; legacy Maps/Places/Routes keys are not resolved for
 those calls.

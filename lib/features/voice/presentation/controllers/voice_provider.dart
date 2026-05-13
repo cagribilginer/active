@@ -114,13 +114,9 @@ class VoiceControllerNotifier extends StateNotifier<VoiceState> {
           '[VOICE] stopHoldToTalk: transcript='
           '${transcript == null ? 'null' : '"${transcript.text}" (${transcript.text.length} chars)'}',
         );
-        if (transcript != null && transcript.text.isNotEmpty) {
-          state = VoiceStateTranscribed(transcript: transcript);
-        } else {
-          state = const VoiceStateError(
-            message: 'No speech detected. Try speaking closer to the mic.',
-          );
-        }
+        state = (transcript != null && transcript.text.isNotEmpty)
+            ? VoiceStateTranscribed(transcript: transcript)
+            : const VoiceStateIdle();
         debugPrint('[VOICE] stopHoldToTalk: final state → ${state.runtimeType}');
       } catch (e) {
         debugPrint('[VOICE] stopHoldToTalk: ERROR — $e');
@@ -253,8 +249,7 @@ final class VoiceStateListening extends VoiceState {
   });
 }
 
-/// Recording has stopped; audio is being sent to Google Cloud STT v2 for
-/// transcription (batch — native and web).
+/// Recording has stopped; audio is being sent to Deepgram (web batch only).
 final class VoiceStateProcessing extends VoiceState {
   const VoiceStateProcessing();
 }

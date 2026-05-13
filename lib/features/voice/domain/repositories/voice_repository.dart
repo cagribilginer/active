@@ -18,7 +18,7 @@ abstract class VoiceRepository {
   /// Transcribe audio using Whisper STT API
   Future<TranscriptEntity> transcribeAudio(AudioEntity audio);
 
-  /// Open the microphone and start buffering PCM audio for STT (native)
+  /// Open the Deepgram WebSocket and start microphone capture (native)
   Future<void> startRealTimeTranscription();
 
   /// Stream real-time transcription during recording (native)
@@ -27,7 +27,7 @@ abstract class VoiceRepository {
   /// Start accumulating audio in memory — no WebSocket opened (web batch path)
   Future<void> startRecording();
 
-  /// Stop recording, POST audio to Google Cloud STT v2, return transcript (web batch path)
+  /// Stop recording, POST audio to Deepgram REST, return transcript (web batch path)
   Future<TranscriptEntity> stopAndTranscribe();
 
   /// Synthesize speech from text using ElevenLabs

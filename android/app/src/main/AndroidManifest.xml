@@ -62,8 +62,8 @@
     <!-- Location permissions for map and navigation -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Microphone for Google Cloud Speech-to-Text STT -->
+    <!-- Microphone for real-time Deepgram STT streaming -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Network access for STT, TTS, and backend API calls -->
+    <!-- WebSocket connection to api.deepgram.com -->
     <uses-permission android:name="android.permission.INTERNET" />
 </manifest>
