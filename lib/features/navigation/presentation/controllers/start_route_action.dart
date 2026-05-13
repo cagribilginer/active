@@ -17,15 +17,25 @@ import 'package:active/features/profile/presentation/providers/profile_providers
 /// Reads the user's current location from [locationNotifierProvider], asks the
 /// registered [RoutingService] for a route, and publishes the result into
 /// [activeRouteProvider]. Progress is reported via [routeRequestStatusProvider]
-/// so callers don't need to await this future.
+/// so callers don't need to await this future. When safety routing is enabled,
+/// [isCalculatingSafetyRouteProvider] is true for the same interval so the
+/// AR mini-map can show a loading state.
 ///
 /// After a successful route fetch, registers the polyline with [ArSessionService]
 /// so off-route rerouting is monitored automatically.
 Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
   final statusCtl = ref.read(routeRequestStatusProvider.notifier);
   final routeNotifier = ref.read(activeRouteProvider.notifier);
+  final calculatingSafetyCtl =
+      ref.read(isCalculatingSafetyRouteProvider.notifier);
+  // Read before any await so the mini-map can hide stale geometry immediately.
+  final useSafeRouting = ref.read(safetyRoutingProvider);
 
   statusCtl.state = RouteRequestStatus.loading;
+  if (useSafeRouting) {
+    calculatingSafetyCtl.state = true;
+  }
+
   try {
     // Capture notifier synchronously — ref must not be accessed after any await
     // because the widget (NearbyPlacesSheet) is popped before this function runs
@@ -40,9 +50,6 @@ Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
       statusCtl.state = RouteRequestStatus.failed;
       return;
     }
-
-    // Capture safety preference before any await — ref becomes invalid after pop.
-    final useSafeRouting = ref.read(safetyRoutingProvider);
 
     Future<RouteResult> fetchRoute(double oLat, double oLng) =>
         useSafeRouting
@@ -59,12 +66,17 @@ Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
                 destLng: poi.lng,
               );
 
-    final result = await fetchRoute(origin.latitude, origin.longitude);
+    final fetched = await fetchRoute(origin.latitude, origin.longitude);
     // Only publish when polyline geometry is present — prevents 'first-go-no-map'.
-    if (result.polylinePoints.isEmpty) {
+    if (fetched.polylinePoints.isEmpty) {
       statusCtl.state = RouteRequestStatus.failed;
       return;
     }
+    // Always tag the route with the POI name so the mini-map ETA overlay can
+    // show the destination label, regardless of routing backend.
+    final result = fetched.destinationName == null || fetched.destinationName!.isEmpty
+        ? fetched.copyWith(destinationName: poi.name)
+        : fetched;
     routeNotifier.set(result);
     statusCtl.state = RouteRequestStatus.idle;
 
@@ -79,9 +91,16 @@ Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
     arService.setActiveRoute(
       polylineLatLngs: flatPoints,
       onRerouteRequested: (double rerouteLat, double rerouteLng) async {
+        if (useSafeRouting) {
+          calculatingSafetyCtl.state = true;
+        }
         try {
-          final rerouted = await fetchRoute(rerouteLat, rerouteLng);
-          if (rerouted.polylinePoints.isEmpty) return;
+          final reroutedRaw = await fetchRoute(rerouteLat, rerouteLng);
+          if (reroutedRaw.polylinePoints.isEmpty) return;
+          final rerouted = reroutedRaw.destinationName == null ||
+                  reroutedRaw.destinationName!.isEmpty
+              ? reroutedRaw.copyWith(destinationName: poi.name)
+              : reroutedRaw;
           routeNotifier.set(rerouted);
           // Update the registered polyline so the next check uses the new path.
           final newFlat = <double>[];
@@ -95,10 +114,18 @@ Future<void> startRouteToPoi(WidgetRef ref, ArPoi poi) async {
           );
         } catch (_) {
           // Non-fatal: reroute failure leaves the old route visible.
+        } finally {
+          if (useSafeRouting) {
+            calculatingSafetyCtl.state = false;
+          }
         }
       },
     );
   } catch (_) {
     statusCtl.state = RouteRequestStatus.failed;
+  } finally {
+    if (useSafeRouting) {
+      calculatingSafetyCtl.state = false;
+    }
   }
 }

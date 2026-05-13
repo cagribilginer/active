@@ -12,10 +12,12 @@ import 'package:active/features/ar_experience/data/services/ar_geospatial_contro
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/controllers/camera_tilt_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
@@ -45,10 +47,21 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
 }
 
 class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
-  // Static key: persists across State dispose/recreate cycles so Flutter never
-  // tears down the native ARKit view when the widget is temporarily removed and
-  // re-added — this prevents the "Session Reset" loop.
-  static final GlobalKey _arViewKey = GlobalKey();
+  // Per-State GlobalKey for the ARKit platform view.
+  //
+  // Previously this was `static final` so the same key survived State
+  // dispose/recreate cycles. That made `Duplicate GlobalKey detected in
+  // widget tree` crashes inevitable: if Flutter ever had to rebuild the
+  // screen mid-frame (e.g. after a Riverpod error aborted a build pass,
+  // see [_onTiltSuspendEnd]), the same static key ended up attached to both
+  // the half-torn-down sub-tree and the new one.
+  //
+  // An instance `final` is enough — Flutter's normal reconciliation already
+  // keeps the ARGeospatialView's Element stable across rebuilds as long as
+  // its position in the parent `Stack` and its widget type are unchanged.
+  // The key is here so the [ArPowerSaverWrapper]'s `Offstage` swap doesn't
+  // confuse the Element type at this slot.
+  final GlobalKey _arViewKey = GlobalKey();
 
   late final ArSessionService _arSessionService;
   late final dynamic _voiceNotifier;
@@ -67,11 +80,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // permission was granted, so we can initialise it once permission is given.
   ARGeospatialController? _pendingController;
 
-  // True once onViewCreated has fired at least once. Because _arViewKey is
-  // static, the native UiKitView is never torn down between pause/resume
-  // cycles, so onViewCreated only fires once per app launch. We use this flag
-  // to know that a resume should create a fresh controller rather than waiting
-  // for a callback that will never come.
+  // True once onViewCreated has fired at least once. The platform view is
+  // kept in the tree across pause/resume (via [Offstage] inside
+  // [ArPowerSaverWrapper]) and shares the same [_arViewKey], so its Element
+  // is reused and onViewCreated typically only fires once per State instance.
+  // This flag lets a resume create a fresh controller rather than waiting on
+  // a callback that won't be re-emitted.
   bool _nativeViewEverCreated = false;
 
   bool _isArActive = false;
@@ -354,6 +368,54 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _resumeAr();
   }
 
+  // ── Tilt-based camera suspend ─────────────────────────────────────────────
+  //
+  // The accelerometer in [ArPowerSaverWrapper] tracks gravity along the
+  // device's Y axis. Pitching the phone forward past the suspend threshold
+  // for the wrapper's debounce window fires [_onTiltSuspendStart]; raising
+  // it back upright past the (higher) resume threshold fires
+  // [_onTiltSuspendEnd]. The asymmetric thresholds give us the hysteresis
+  // band that prevents flicker at the boundary.
+
+  void _onTiltSuspendStart() {
+    if (!mounted) return;
+    // Mark the AR pipeline as paused so accuracy-poll / placement logic in
+    // [ArSessionService] doesn't burn cycles while the lens is at the floor.
+    _arSessionService.updateTrackingState('paused');
+    // Provider mutation must land *after* the current build pass: this
+    // callback can be reached synchronously from
+    // [ArPowerSaverWrapper.didUpdateWidget] → [_forceExitPowerSave], which
+    // runs inside Flutter's build phase. Mutating a Riverpod provider in
+    // that window throws `Tried to modify a provider while the widget tree
+    // was building`, which then cascades into a `Duplicate GlobalKey`
+    // exception when the framework retries the aborted sub-tree.
+    _setCameraTiltSuspended(true);
+  }
+
+  void _onTiltSuspendEnd() {
+    if (!mounted) return;
+    // Only resume "normal" tracking if AR is actually still meant to be on —
+    // when the user manually toggled AR off mid-suspend, leave the session in
+    // its [_arSessionService.pause()]-set state.
+    if (_isArActive) {
+      _arSessionService.updateTrackingState('normal');
+    }
+    // Defer for the same reason documented in [_onTiltSuspendStart].
+    _setCameraTiltSuspended(false);
+  }
+
+  /// Defers the [cameraTiltSuspendedProvider] write to the next frame so it
+  /// never lands during a build phase. Coalesces against [mounted] so a state
+  /// dispose between scheduling and firing doesn't touch the provider.
+  void _setCameraTiltSuspended(bool value) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(cameraTiltSuspendedProvider.notifier);
+      if (notifier.state == value) return;
+      notifier.state = value;
+    });
+  }
+
   Future<void> _openNearbyPlaces() async {
     // The sheet reads from [filteredDiscoveredPoisProvider], which surfaces
     // every POI in the current 500 m discovery set and hosts the global
@@ -372,6 +434,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Widget build(BuildContext context) {
     final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
     final composerBottomOffset = keyboardInset > 72 ? keyboardInset : 72.0;
+    final isCalculatingSafetyRoute =
+        ref.watch(isCalculatingSafetyRouteProvider);
+    final activeRoute = ref.watch(activeRouteProvider);
+    final showArMiniMap = isCalculatingSafetyRoute ||
+        (activeRoute?.polylinePoints.isNotEmpty ?? false);
 
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
     // Guard: when the chat page is open it handles the transcript itself, so
@@ -410,29 +477,36 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      // [Master Rule §3 — Z-Index & Hit Testing]
-      // ArOverlayWrapper is the outermost Stack layer, guaranteeing the
-      // geospatial debug controls render above the AR camera feed, companion
-      // input bar, status pill, and POI card at all times.
+      // Companion UI stacks on the AR feed. Hybrid AR status sits in the same
+      // [Stack] as the POI card but **before** it so the POI layer paints on top.
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         behavior: HitTestBehavior.translucent,
         child: ArOverlayWrapper(
-          arSessionService: _arSessionService,
-          // "Reset Session" from the debug HUD: pause the current AR view and
-          // immediately restart camera + session initialisation.
-          onResetSessionRequested: () async {
-            await _pauseAr();
-            if (mounted) _resumeAr();
-          },
           child: Stack(
             fit: StackFit.expand,
             children: [
               // Always in the tree with a static GlobalKey so the native ARKit
               // view is never torn down between pause/resume cycles.
-              ARGeospatialView(
-                key: _arViewKey,
-                onViewCreated: _onARGeospatialViewCreated,
+              //
+              // [ArPowerSaverWrapper] watches the accelerometer and, when the
+              // phone tilts forward / down past its hysteresis band for a 1 s
+              // debounce window, Offstage-hides this AR view and fades in a
+              // "Power Saver" overlay. Other chrome below in the stack
+              // (status pill, mini-map, nav bar, POI card) still paints on
+              // top, so the rest of the screen stays interactive.
+              //
+              // The wrapper's `enabled` is tied to [_isArActive] so the
+              // sensor stream is automatically released when the user turns
+              // AR off.
+              ArPowerSaverWrapper(
+                enabled: _isArActive,
+                onPowerSaveStart: _onTiltSuspendStart,
+                onPowerSaveEnd: _onTiltSuspendEnd,
+                child: ARGeospatialView(
+                  key: _arViewKey,
+                  onViewCreated: _onARGeospatialViewCreated,
+                ),
               ),
 
               // Overlay a placeholder when the camera is not active.
@@ -479,21 +553,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-              // ── 2D mini-map — shown whenever a navigation route is active
-              // AND the polyline has been successfully parsed (non-empty).
-              // Guarding on polylinePoints.isNotEmpty prevents the
-              // 'first-go-no-map' flash where activeRouteProvider is set
-              // before geometry arrives.
-              if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
-                  false))
-                const Positioned(
+              // ── 2D mini-map — active route, or safety-route fetch in progress
+              if (showArMiniMap)
+                Positioned(
                   left: 0,
                   right: 0,
                   // Raised above the nav bar (≈76 px).
                   bottom: 86,
                   child: SafeArea(
                     top: false,
-                    child: Center(child: ArMiniMap()),
+                    child: Center(
+                      child: ArMiniMap(
+                        isCalculatingSafetyRoute: isCalculatingSafetyRoute,
+                      ),
+                    ),
                   ),
                 ),
 
@@ -563,6 +636,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     ),
                   ),
                 ),
+
+              // ── Hybrid AR status (satellite) — below POI card in z-order ──
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 12,
+                left: 16,
+                child: HybridArStatusPill(arSessionService: _arSessionService),
+              ),
 
               // ── Debug: mock POI button (kDebugMode only) ──────────────────
               if (kDebugMode)

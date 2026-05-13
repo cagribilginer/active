@@ -121,7 +121,9 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
   Widget build(BuildContext context) {
     ref.listen<VoiceState>(voiceControllerNotifierProvider, (_, next) {
       if (next is VoiceStateTranscribed) {
-        debugPrint('[CHAT] VoiceStateTranscribed received — text="${next.transcript.text}"');
+        debugPrint(
+          '[CHAT] VoiceStateTranscribed received — text="${next.transcript.text}"',
+        );
         final existingMention = _inputController.mention;
         _inputController.text = existingMention != null
             ? '$existingMention${next.transcript.text}'
@@ -169,7 +171,8 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
             child: CompanionInputBar(
               controller: _inputController,
               onSend: _handleSend,
-              onStop: () => MainCompanionMessageController.stopCurrentResponse(ref),
+              onStop: () =>
+                  MainCompanionMessageController.stopCurrentResponse(ref),
               chatMode: true,
               singleTapMic: true,
             ),
@@ -211,7 +214,10 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
                   onTap: () {
                     final newMuted = !muted;
                     ref.read(ttsMutedProvider.notifier).state = newMuted;
-                    ref.read(ttsProvider.notifier).toggleMute(newMuted).ignore();
+                    ref
+                        .read(ttsProvider.notifier)
+                        .toggleMute(newMuted)
+                        .ignore();
                   },
                 ),
               ],
@@ -248,7 +254,11 @@ class _SafeRoutePanel extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
             child: Row(
               children: [
-                const Icon(Icons.shield_outlined, size: 16, color: NeoColors.black),
+                const Icon(
+                  Icons.shield_outlined,
+                  size: 16,
+                  color: NeoColors.black,
+                ),
                 const SizedBox(width: 6),
                 Text(
                   'Safe Routes',
@@ -260,28 +270,42 @@ class _SafeRoutePanel extends ConsumerWidget {
                 ),
                 const Spacer(),
                 GestureDetector(
-                  onTap: () => ref.read(safeRouteDataProvider.notifier).state = null,
-                  child: const Icon(Icons.close_rounded, size: 18, color: NeoColors.black),
+                  onTap: () =>
+                      ref.read(safeRouteDataProvider.notifier).state = null,
+                  child: const Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: NeoColors.black,
+                  ),
                 ),
               ],
             ),
           ),
           for (final segment in allSegments)
-            SafeRouteCard(
-              route: segment.toRouteResult(
-                origin: routeData.originLatLng,
-                destination: routeData.destinationLatLng,
-              ),
-              assessment: segment.toSafetyAssessment(),
-              isSelected: selected?.encodedPolyline == segment.encodedPolyline,
-              onSelect: () {
-                final result = segment.toRouteResult(
-                  origin: routeData.originLatLng,
-                  destination: routeData.destinationLatLng,
+            Builder(
+              builder: (_) {
+                final name = routeData.destinationName.trim();
+                final destName = name.isEmpty ? null : name;
+                return SafeRouteCard(
+                  route: segment.toRouteResult(
+                    origin: routeData.originLatLng,
+                    destination: routeData.destinationLatLng,
+                    destinationName: destName,
+                  ),
+                  assessment: segment.toSafetyAssessment(),
+                  isSelected:
+                      selected?.encodedPolyline == segment.encodedPolyline,
+                  onSelect: () {
+                    final result = segment.toRouteResult(
+                      origin: routeData.originLatLng,
+                      destination: routeData.destinationLatLng,
+                      destinationName: destName,
+                    );
+                    if (result.polylinePoints.isNotEmpty) {
+                      ref.read(activeRouteProvider.notifier).set(result);
+                    }
+                  },
                 );
-                if (result.polylinePoints.isNotEmpty) {
-                  ref.read(activeRouteProvider.notifier).set(result);
-                }
               },
             ),
           const SizedBox(height: 8),

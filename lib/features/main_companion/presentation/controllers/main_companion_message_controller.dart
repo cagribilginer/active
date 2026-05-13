@@ -184,9 +184,11 @@ class MainCompanionMessageController {
       // otherwise surprise the user with a SafeRoutePanel they opted out of.
       if (response.routeData != null && ref.read(safetyRoutingProvider)) {
         ref.read(safeRouteDataProvider.notifier).state = response.routeData;
+        final routeName = response.routeData!.destinationName.trim();
         final primary = response.routeData!.primaryRoute.toRouteResult(
           origin: response.routeData!.originLatLng,
           destination: response.routeData!.destinationLatLng,
+          destinationName: routeName.isEmpty ? null : routeName,
         );
         if (primary.polylinePoints.isNotEmpty) {
           ref.read(activeRouteProvider.notifier).set(primary);
@@ -254,7 +256,9 @@ class MainCompanionMessageController {
       if (response.ttsText.isNotEmpty) {
         final prompt = response.performancePrompt?.trim();
         unawaited(
-          ref.read(ttsProvider.notifier).speak(
+          ref
+              .read(ttsProvider.notifier)
+              .speak(
                 response.ttsText,
                 voice: GeminiVoice.fromBackend(response.voice),
                 performancePrompt: (prompt == null || prompt.isEmpty)

@@ -42,7 +42,14 @@ class RouteSegmentModel {
   /// precision 5 and 6 and picks whichever yields endpoints closest to the
   /// expected coordinates. This avoids drawing routes through buildings when
   /// the backend returns a precision-6 polyline.
-  RouteResult toRouteResult({LatLng? origin, LatLng? destination}) {
+  ///
+  /// [destinationName] is sourced from the enclosing [SafeNavigateResponse]
+  /// since a single segment doesn't carry it.
+  RouteResult toRouteResult({
+    LatLng? origin,
+    LatLng? destination,
+    String? destinationName,
+  }) {
     List<LatLng> points = const [];
     if (origin != null && destination != null) {
       points = decodePolylineWithValidation(
@@ -60,6 +67,7 @@ class RouteSegmentModel {
       distanceMeters: distanceMeters,
       durationSeconds: durationSeconds,
       polylinePoints: points,
+      destinationName: destinationName,
     );
   }
 
@@ -153,10 +161,7 @@ List<String> _parseStringList(dynamic raw) {
 
 List<double> _parseCoords(dynamic raw) {
   if (raw is List && raw.length >= 2) {
-    return [
-      (raw[0] as num).toDouble(),
-      (raw[1] as num).toDouble(),
-    ];
+    return [(raw[0] as num).toDouble(), (raw[1] as num).toDouble()];
   }
   return [0.0, 0.0];
 }

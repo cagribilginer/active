@@ -26,3 +26,9 @@ enum RouteRequestStatus { idle, loading, failed }
 final routeRequestStatusProvider = StateProvider<RouteRequestStatus>(
   (ref) => RouteRequestStatus.idle,
 );
+
+/// True while a safety-scored route is being fetched (Nearby Places "Go",
+/// chat deep-link, or off-route reroute). The AR mini-map uses this to hide
+/// stale polylines and show a loading overlay until [activeRouteProvider] is
+/// updated.
+final isCalculatingSafetyRouteProvider = StateProvider<bool>((ref) => false);
