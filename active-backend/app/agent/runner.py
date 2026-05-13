@@ -159,6 +159,15 @@ def _build_user_message(packet: ContextPacket) -> str:
         return f"The user tapped on a building in AR (Place ID: {place_id}) and asked: {text}"
     if modality == "auto":
         return f"System trigger: {text}. Generate a proactive message for the user."
+
+    # text / voice — when the chat was opened from a POI thread, the client
+    # forwards the Google place_id on input.place_id. Surface it as a
+    # structured reference so the agent's tool calls (get_place_details,
+    # get_route_summary) can ground on a specific place rather than parsing
+    # it out of the prose.
+    input_place_id = (packet.input.place_id or "").strip()
+    if input_place_id:
+        return f"{text}\n\n[USER REFERENCED PLACE]\nGoogle Place ID: {input_place_id}"
     return text
 
 

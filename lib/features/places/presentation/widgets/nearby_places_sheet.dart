@@ -426,10 +426,14 @@ class _PoiTile extends ConsumerWidget {
                 _showGuestWarning(context);
                 return;
               }
-              // Dismiss immediately; route fetch is fire-and-forget and
-              // publishes its result via activeRouteProvider.
-              Navigator.of(context).pop();
+              // Kick off the route action FIRST so its synchronous
+              // ref.read(...) calls (status / activeRoute / safety toggle)
+              // run while this sheet's WidgetRef is still mounted, then
+              // dismiss. Without this ordering the ref can be invalidated
+              // by pop() before startRouteToPoi grabs its notifiers — the
+              // future then runs but never publishes into Riverpod.
               startRouteToPoi(ref, poi);
+              Navigator.of(context).pop();
             },
             child: const Icon(
               Icons.navigation_rounded,

@@ -667,7 +667,10 @@ class _PlaceDetailsSheet extends ConsumerWidget {
             onTap: () {
               final arPoi = pin.toArPoi();
               if (arPoi != null) {
-                Navigator.of(context).pop();
+                // startRouteToPoi must run BEFORE the sheet pops so its
+                // synchronous ref.read(...) calls execute while this
+                // WidgetRef is still mounted. popUntil then collapses the
+                // sheet + chat page in one go to reveal the AR mini-map.
                 startRouteToPoi(ref, arPoi);
                 Navigator.of(context).popUntil((r) => r.isFirst);
               }

@@ -196,23 +196,57 @@ class MainCompanionMessageController {
       // Toggle-OFF chat route request: backend captured the destination but
       // did not compute a route. Draw a plain (non-scored) Google route via
       // the local RoutingService so the user still sees a polyline.
+      //
+      // Notifiers are captured synchronously here so the unawaited future
+      // keeps publishing into Riverpod even if the chat page is popped
+      // before Google Routes responds.
       if (response.routeIntent != null && !ref.read(safetyRoutingProvider)) {
         final intent = response.routeIntent!;
         final originLat = intent.originLat ?? location.latitude;
         final originLng = intent.originLng ?? location.longitude;
+        final routingService = getIt<RoutingService>();
+        final activeRouteNotifier = ref.read(activeRouteProvider.notifier);
+        final routeStatusNotifier = ref.read(
+          routeRequestStatusProvider.notifier,
+        );
+        routeStatusNotifier.state = RouteRequestStatus.loading;
+        debugPrint(
+          '[Controller] 🛣️ routeIntent received — '
+          'origin=($originLat,$originLng) '
+          'dest=(${intent.destinationLat},${intent.destinationLng}) '
+          'name="${intent.destinationName}" mode=${intent.travelMode}',
+        );
         unawaited(() async {
           try {
-            final routeResult = await getIt<RoutingService>().getRoute(
+            final routeResult = await routingService.getRoute(
               originLat: originLat,
               originLng: originLng,
               destLat: intent.destinationLat,
               destLng: intent.destinationLng,
             );
             if (routeResult.polylinePoints.isNotEmpty) {
-              ref.read(activeRouteProvider.notifier).set(routeResult);
+              activeRouteNotifier.set(routeResult);
+              routeStatusNotifier.state = RouteRequestStatus.idle;
+              debugPrint(
+                '[Controller] ✅ routeIntent direct route published — '
+                '${routeResult.polylinePoints.length} pts, '
+                '${routeResult.distanceMeters}m, '
+                '${routeResult.durationSeconds}s',
+              );
+            } else {
+              routeStatusNotifier.state = RouteRequestStatus.failed;
+              debugPrint(
+                '[Controller] ⚠️ routeIntent direct route returned empty '
+                'polyline — minimap will not render '
+                '(dest=${intent.destinationLat},${intent.destinationLng})',
+              );
             }
           } catch (e) {
-            debugPrint('[Controller] ⚠️ routeIntent direct-route fetch failed: $e');
+            routeStatusNotifier.state = RouteRequestStatus.failed;
+            debugPrint(
+              '[Controller] ⚠️ routeIntent direct-route fetch failed '
+              '(dest=${intent.destinationLat},${intent.destinationLng}): $e',
+            );
           }
         }());
       }

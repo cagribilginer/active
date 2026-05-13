@@ -7,12 +7,34 @@ AgentRunner.run() integration is covered in test_routes.py (Prompt 12).
 import pytest
 
 from app.agent.runner import (
+    _build_user_message,
     clean_for_tts,
     extract_map_pins,
     extract_tts_text,
     unwrap_json_reply,
 )
 from app.models.agent_response import MapPin  # noqa: F401
+from app.models.context_packet import ContextPacket
+
+
+# ── Helper ────────────────────────────────────────────────────────────────────
+
+def _packet(modality: str, text: str = "", *, place_id: str | None = None,
+            ar_tap_place_id: str | None = None) -> ContextPacket:
+    payload: dict = {
+        "user_id": "u",
+        "session_id": "s",
+        "request_id": "r",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "input": {"modality": modality, "text": text},
+        "location": {"latitude": 41.0, "longitude": 28.9},
+        "physical": {"time_of_day": "14:00"},
+    }
+    if place_id is not None:
+        payload["input"]["place_id"] = place_id
+    if ar_tap_place_id is not None:
+        payload["input"]["ar_tap"] = {"place_id": ar_tap_place_id}
+    return ContextPacket.model_validate(payload)
 
 
 # ── clean_for_tts — markdown stripping ───────────────────────────────────────
@@ -352,6 +374,76 @@ def test_clean_for_tts_preserves_whitelisted_emotion_tags() -> None:
     text = "That was unexpected [gasp]. I need a moment."
     result = clean_for_tts(text)
     assert "[gasp]" in result
+
+
+# ── _build_user_message — input.place_id surfacing ───────────────────────────
+
+
+def test_build_user_message_text_without_place_id_returns_text() -> None:
+    """Text turns without an input.place_id must round-trip the user's text
+    untouched (no system-injected metadata)."""
+    packet = _packet("text", text="What's good around here?")
+    assert _build_user_message(packet) == "What's good around here?"
+
+
+def test_build_user_message_text_with_input_place_id_appends_reference() -> None:
+    """When the chat is opened from a POI thread, the Flutter client forwards
+    place_id on InputData. The runner must surface it as a structured
+    [USER REFERENCED PLACE] block so the LLM can ground its tool calls."""
+    packet = _packet(
+        "text",
+        text="How long would it take to walk there?",
+        place_id="ChIJabc1234",
+    )
+    msg = _build_user_message(packet)
+    assert msg.startswith("How long would it take to walk there?")
+    assert "[USER REFERENCED PLACE]" in msg
+    assert "Google Place ID: ChIJabc1234" in msg
+
+
+def test_build_user_message_voice_with_input_place_id_appends_reference() -> None:
+    """Voice turns hit the same code path — STT-transcribed text plus the
+    forwarded place_id from the originating POI sheet."""
+    packet = _packet(
+        "voice",
+        text="Take me there.",
+        place_id="ChIJxyz",
+    )
+    msg = _build_user_message(packet)
+    assert "Take me there." in msg
+    assert "Google Place ID: ChIJxyz" in msg
+
+
+def test_build_user_message_text_with_blank_place_id_does_not_append() -> None:
+    """An empty / whitespace-only place_id must be treated as absent — we
+    never want to emit a "Google Place ID: " trailer with no value."""
+    packet = _packet("text", text="hello", place_id="   ")
+    assert _build_user_message(packet) == "hello"
+
+
+def test_build_user_message_ar_tap_uses_ar_tap_place_id_not_input_place_id() -> None:
+    """ar_tap turns must keep their existing wording (driven by ar_tap.place_id)
+    and ignore input.place_id even if both are present."""
+    packet = _packet(
+        "ar_tap",
+        text="when was this built?",
+        ar_tap_place_id="ChIJ_AR",
+        place_id="ChIJ_INPUT",
+    )
+    msg = _build_user_message(packet)
+    assert "Place ID: ChIJ_AR" in msg
+    # The runner should not double-mention the input.place_id under ar_tap.
+    assert "[USER REFERENCED PLACE]" not in msg
+    assert "ChIJ_INPUT" not in msg
+
+
+def test_build_user_message_auto_modality_ignores_input_place_id() -> None:
+    """auto/monitor turns are system-triggered — surfacing a referenced place
+    here would confuse the proactive prompt."""
+    packet = _packet("auto", text="periodic_check", place_id="ChIJsomething")
+    msg = _build_user_message(packet)
+    assert "[USER REFERENCED PLACE]" not in msg
+    assert "System trigger:" in msg
 
 
 def test_extract_tts_text_length_parity_for_plain_reply() -> None:
