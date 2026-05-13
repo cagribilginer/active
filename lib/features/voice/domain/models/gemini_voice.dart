@@ -32,16 +32,17 @@ enum GeminiVoice {
   despina,
   erinome,
   vindemiatrix,
+  sadaltager,
   zephyr;
 
   /// The voice identifier sent to the Gemini API.
   String get apiName {
     return switch (this) {
-      GeminiVoice.puck   => 'Puck',
+      GeminiVoice.puck => 'Puck',
       GeminiVoice.charon => 'Charon',
-      GeminiVoice.kore   => 'Kore',
+      GeminiVoice.kore => 'Kore',
       GeminiVoice.fenrir => 'Fenrir',
-      GeminiVoice.aoede  => 'Aoede',
+      GeminiVoice.aoede => 'Aoede',
       GeminiVoice.leda => 'Leda',
       GeminiVoice.orus => 'Orus',
       GeminiVoice.callirrhoe => 'Callirrhoe',
@@ -60,6 +61,7 @@ enum GeminiVoice {
       GeminiVoice.despina => 'Despina',
       GeminiVoice.erinome => 'Erinome',
       GeminiVoice.vindemiatrix => 'Vindemiatrix',
+      GeminiVoice.sadaltager => 'Sadaltager',
       GeminiVoice.zephyr => 'Zephyr',
     };
   }
