@@ -61,7 +61,8 @@ class ArMiniMap extends ConsumerStatefulWidget {
   ConsumerState<ArMiniMap> createState() => _ArMiniMapState();
 }
 
-class _ArMiniMapState extends ConsumerState<ArMiniMap> {
+class _ArMiniMapState extends ConsumerState<ArMiniMap>
+    with SingleTickerProviderStateMixin {
   static const double _zoom = 17.5;
   static const LatLng _fallbackCenter = LatLng(41.0082, 28.9784);
 
@@ -73,6 +74,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   /// "Arrived" presentation. Matches typical GPS / VPS accuracy budgets so the
   /// flag fires reliably without false positives mid-route.
   static const double _arrivalRadiusMeters = 15.0;
+
+  /// Duration of the smooth re-center animation triggered by the recenter
+  /// button. Long enough to read as deliberate camera travel, short enough
+  /// to feel responsive on a 240 px overlay.
+  static const Duration _recenterDuration = Duration(milliseconds: 420);
 
   final MapController _mapController = MapController();
   final String _stadiaApiKey = resolveStadiaMapsApiKey();
@@ -86,6 +92,21 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   );
   LatLng? _lastRecentredAt;
   bool _tileErrorReported = false;
+
+  /// True once the user manually pans the mini-map away from auto-follow.
+  /// Suspends [_maybeRecenter] and reveals the recenter button until the user
+  /// taps it (or until the animation back to the user position completes).
+  bool _userHasPanned = false;
+
+  /// Drives the smooth interpolation from the panned camera center back to
+  /// the user's live position when the recenter button is tapped. Created
+  /// lazily so we only pay for it on demand.
+  AnimationController? _recenterAnim;
+
+  /// True while [_animateToUser] is mid-flight; used to ignore the
+  /// `hasGesture: false` programmatic position updates flutter_map fires on
+  /// every interpolation tick so they don't re-arm [_userHasPanned].
+  bool _isAnimatingRecenter = false;
 
   // Smoothed heading state (degrees, 0–360 clockwise from north).
   double? _smoothedHeadingDeg;
@@ -163,6 +184,7 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   void dispose() {
     _accelSub?.cancel();
     _magSub?.cancel();
+    _recenterAnim?.dispose();
     _tileCacheStore.close();
     super.dispose();
   }
@@ -301,6 +323,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   }
 
   void _maybeRecenter(LatLng next) {
+    // While the user is exploring the panned camera (or a recenter animation
+    // is in flight) we must never yank the viewport back to their position.
+    if (_userHasPanned || _isAnimatingRecenter) return;
     final prev = _lastRecentredAt;
     if (prev != null) {
       final metres = const Distance().as(LengthUnit.Meter, prev, next);
@@ -311,6 +336,62 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       if (!mounted) return;
       _mapController.move(next, _zoom);
     });
+  }
+
+  /// Detect manual pans coming from flutter_map and flip into "exploring"
+  /// mode. Programmatic [MapController.move] calls (auto-follow / recenter
+  /// animation) fire this with `hasGesture: false` and are ignored.
+  void _onMapPositionChanged(MapCamera camera, bool hasGesture) {
+    if (!hasGesture) return;
+    if (_isAnimatingRecenter) {
+      // User grabbed the map mid-animation — abort the recenter and treat the
+      // new position as their intent.
+      _recenterAnim?.stop();
+      _isAnimatingRecenter = false;
+    }
+    if (!_userHasPanned) {
+      setState(() => _userHasPanned = true);
+    }
+  }
+
+  /// Smoothly slides the map back to [target] using a curved tween, then
+  /// resumes auto-follow. Cancels any in-flight animation first so repeated
+  /// taps remain responsive.
+  void _animateToUser(LatLng target) {
+    _recenterAnim?.dispose();
+    final start = _mapController.camera.center;
+    final controller = AnimationController(
+      vsync: this,
+      duration: _recenterDuration,
+    );
+    final curve = CurvedAnimation(
+      parent: controller,
+      curve: Curves.easeOutCubic,
+    );
+    _recenterAnim = controller;
+    _isAnimatingRecenter = true;
+
+    controller.addListener(() {
+      if (!mounted) return;
+      final t = curve.value;
+      final lat = start.latitude + (target.latitude - start.latitude) * t;
+      final lng = start.longitude + (target.longitude - start.longitude) * t;
+      _mapController.move(LatLng(lat, lng), _zoom);
+    });
+    controller.addStatusListener((status) {
+      if (status != AnimationStatus.completed &&
+          status != AnimationStatus.dismissed) {
+        return;
+      }
+      _isAnimatingRecenter = false;
+      if (status == AnimationStatus.completed) {
+        _lastRecentredAt = target;
+        if (mounted) setState(() => _userHasPanned = false);
+      }
+      controller.dispose();
+      if (identical(_recenterAnim, controller)) _recenterAnim = null;
+    });
+    controller.forward();
   }
 
   @override
@@ -450,23 +531,29 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
               children: [
                 // Map rotates beneath the fixed upward arrow.
                 // Oversized by √2 so rotating corners never expose the background.
+                //
+                // No IgnorePointer here: the map must receive pan gestures so
+                // the user can drag it away from auto-follow. Pinch-zoom and
+                // rotation stay disabled (zoom is locked; rotation is driven
+                // by the outer Transform.rotate based on the AR heading).
                 Transform.rotate(
                   angle: -headingRad,
-                  child: IgnorePointer(
-                    child: OverflowBox(
-                      maxWidth: widget.size * math.sqrt2,
-                      maxHeight: widget.size * math.sqrt2,
-                      child: SizedBox(
-                        width: widget.size * math.sqrt2,
-                        height: widget.size * math.sqrt2,
-                        child: FlutterMap(
+                  child: OverflowBox(
+                    maxWidth: widget.size * math.sqrt2,
+                    maxHeight: widget.size * math.sqrt2,
+                    child: SizedBox(
+                      width: widget.size * math.sqrt2,
+                      height: widget.size * math.sqrt2,
+                      child: FlutterMap(
                       mapController: _mapController,
                       options: MapOptions(
                         initialCenter: center,
                         initialZoom: _zoom,
                         interactionOptions: const InteractionOptions(
-                          flags: InteractiveFlag.none,
+                          flags: InteractiveFlag.drag |
+                              InteractiveFlag.flingAnimation,
                         ),
+                        onPositionChanged: _onMapPositionChanged,
                         backgroundColor: const Color(0xFF0A1626),
                       ),
                       children: [
@@ -516,10 +603,31 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                           MarkerLayer(
                             markers: _buildDirectionChevrons(remainingPoints),
                           ),
-                        // Arrival anchor — distinct neo-brutalist pin placed
-                        // exactly at the route's final point once the user is
-                        // within [_arrivalRadiusMeters]. `isArrived` already
-                        // implies destination is non-null.
+                        // Destination pin — always rendered when the route has
+                        // an endpoint, bound to the polyline's last LatLng (NOT
+                        // the camera centre) so the user can see where the
+                        // route ends even after panning. Counter-rotated by
+                        // [headingRad] so the pin glyph reads upright in
+                        // screen space despite the outer Transform.rotate.
+                        if (destination != null)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: destination,
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                child: Transform.rotate(
+                                  angle: headingRad,
+                                  child: const _DestinationPinMarker(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        // Arrival anchor — celebratory pin layered over the
+                        // destination pin once the user is within
+                        // [_arrivalRadiusMeters]. `isArrived` already implies
+                        // destination is non-null.
                         if (isArrived)
                           MarkerLayer(
                             markers: [
@@ -528,7 +636,10 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                                 width: 44,
                                 height: 44,
                                 alignment: Alignment.center,
-                                child: const _ArrivalAnchorMarker(),
+                                child: Transform.rotate(
+                                  angle: headingRad,
+                                  child: const _ArrivalAnchorMarker(),
+                                ),
                               ),
                             ],
                           ),
@@ -545,21 +656,56 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                               ),
                             ],
                           ),
+                        // User-location pointer — anchored to the live GPS
+                        // [center] inside the map's coordinate space (NOT the
+                        // widget centre), so panning the camera does not drag
+                        // the arrow with it. Counter-rotated by [headingRad]
+                        // so the apex still points "up" (i.e. in the user's
+                        // heading direction) in screen space. Rendered last so
+                        // it always sits on top of the route/pin layers.
+                        if (hasFix)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: center,
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                child: Transform.rotate(
+                                  angle: headingRad,
+                                  child: const CustomPaint(
+                                    painter: _UserArrowPainter(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                         ),
                       ),
                     ),
                   ),
-                ),
 
-                // Fixed upward-pointing user arrow at the centre.
-                const Center(
-                  child: SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: CustomPaint(painter: _UserArrowPainter()),
+                // Recenter button — fades in only after the user pans the map.
+                // Positioned in the un-rotated frame so it sits in a fixed
+                // corner regardless of the AR heading.
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: ScaleTransition(scale: anim, child: child),
+                    ),
+                    child: _userHasPanned
+                        ? _RecenterButton(
+                            onTap: hasFix ? () => _animateToUser(center) : null,
+                          )
+                        : const SizedBox.shrink(),
                   ),
                 ),
+
                 if (widget.isCalculatingSafetyRoute)
                   Positioned.fill(
                     child: ColoredBox(
@@ -849,6 +995,109 @@ class _MetaLine extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Small neo-brutalist "my location" control overlayed on the bottom-right
+/// corner of the mini-map. Mounted only after the user pans the map, so it
+/// reads as "tap to return to where you are" rather than persistent chrome.
+/// Tap target follows the same press-down translation language as the
+/// satellite and profile buttons so it feels at home in the AR UI.
+class _RecenterButton extends StatefulWidget {
+  const _RecenterButton({required this.onTap});
+
+  /// Null disables the button (no live fix yet) — visual style remains the
+  /// same but the gesture is a no-op.
+  final VoidCallback? onTap;
+
+  @override
+  State<_RecenterButton> createState() => _RecenterButtonState();
+}
+
+class _RecenterButtonState extends State<_RecenterButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap?.call();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(3, 3),
+                    blurRadius: 0,
+                  ),
+                ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: Icon(
+          Icons.my_location_rounded,
+          size: 17,
+          color: enabled
+              ? NeoColors.black
+              : NeoColors.black.withValues(alpha: 0.35),
+        ),
+      ),
+    );
+  }
+}
+
+/// Persistent destination marker rendered at the polyline's last LatLng for
+/// the entire route — distinct from [_ArrivalAnchorMarker] which only
+/// celebrates the moment of arrival. Coral disc with a 2 px black border and
+/// a hard offset shadow so it reads as a "you're going here" pin and stays
+/// legible against the dark Stadia Alidade Smooth tiles.
+class _DestinationPinMarker extends StatelessWidget {
+  const _DestinationPinMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 26,
+      height: 26,
+      decoration: BoxDecoration(
+        color: NeoColors.coral,
+        shape: BoxShape.circle,
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(1.5, 1.5),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: const Icon(
+        Icons.place_rounded,
+        size: 14,
+        color: NeoColors.black,
+      ),
     );
   }
 }

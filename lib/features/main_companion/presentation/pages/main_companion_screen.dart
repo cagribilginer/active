@@ -12,10 +12,12 @@ import 'package:active/features/ar_experience/data/services/ar_geospatial_contro
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_geospatial_view.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_mini_map.dart';
+import 'package:active/features/ar_experience/presentation/widgets/ar_power_saver_wrapper.dart';
 import 'package:active/features/ar_experience/presentation/widgets/vps_unavailable_dialog.dart';
 import 'package:active/features/ar_experience/data/services/place_details_service.dart';
 import 'package:active/features/ar_experience/presentation/controllers/active_pois_provider.dart';
 import 'package:active/features/ar_experience/presentation/controllers/ar_experience_provider.dart';
+import 'package:active/features/ar_experience/presentation/controllers/camera_tilt_provider.dart';
 import 'package:active/features/ar_experience/presentation/widgets/ar_poi_info_card.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_message_controller.dart';
@@ -353,6 +355,34 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _resumeAr();
   }
 
+  // ── Tilt-based camera suspend ─────────────────────────────────────────────
+  //
+  // The accelerometer in [ArPowerSaverWrapper] tracks gravity along the
+  // device's Y axis. Pitching the phone forward past the suspend threshold
+  // for the wrapper's debounce window fires [_onTiltSuspendStart]; raising
+  // it back upright past the (higher) resume threshold fires
+  // [_onTiltSuspendEnd]. The asymmetric thresholds give us the hysteresis
+  // band that prevents flicker at the boundary.
+
+  void _onTiltSuspendStart() {
+    if (!mounted) return;
+    // Mark the AR pipeline as paused so accuracy-poll / placement logic in
+    // [ArSessionService] doesn't burn cycles while the lens is at the floor.
+    _arSessionService.updateTrackingState('paused');
+    ref.read(cameraTiltSuspendedProvider.notifier).state = true;
+  }
+
+  void _onTiltSuspendEnd() {
+    if (!mounted) return;
+    // Only resume "normal" tracking if AR is actually still meant to be on —
+    // when the user manually toggled AR off mid-suspend, leave the session in
+    // its [_arSessionService.pause()]-set state.
+    if (_isArActive) {
+      _arSessionService.updateTrackingState('normal');
+    }
+    ref.read(cameraTiltSuspendedProvider.notifier).state = false;
+  }
+
   Future<void> _openNearbyPlaces() async {
     // The sheet reads from [filteredDiscoveredPoisProvider], which surfaces
     // every POI in the current 500 m discovery set and hosts the global
@@ -425,9 +455,25 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
             children: [
               // Always in the tree with a static GlobalKey so the native ARKit
               // view is never torn down between pause/resume cycles.
-              ARGeospatialView(
-                key: _arViewKey,
-                onViewCreated: _onARGeospatialViewCreated,
+              //
+              // [ArPowerSaverWrapper] watches the accelerometer and, when the
+              // phone tilts forward / down past its hysteresis band for a 1 s
+              // debounce window, Offstage-hides this AR view and fades in a
+              // "Power Saver" overlay. Other chrome below in the stack
+              // (status pill, mini-map, nav bar, POI card) still paints on
+              // top, so the rest of the screen stays interactive.
+              //
+              // The wrapper's `enabled` is tied to [_isArActive] so the
+              // sensor stream is automatically released when the user turns
+              // AR off.
+              ArPowerSaverWrapper(
+                enabled: _isArActive,
+                onPowerSaveStart: _onTiltSuspendStart,
+                onPowerSaveEnd: _onTiltSuspendEnd,
+                child: ARGeospatialView(
+                  key: _arViewKey,
+                  onViewCreated: _onARGeospatialViewCreated,
+                ),
               ),
 
               // Overlay a placeholder when the camera is not active.
