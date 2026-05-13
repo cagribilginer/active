@@ -99,9 +99,28 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
   bool _userHasPanned = false;
 
   /// Drives the smooth interpolation from the panned camera center back to
-  /// the user's live position when the recenter button is tapped. Created
-  /// lazily so we only pay for it on demand.
-  AnimationController? _recenterAnim;
+  /// the user's live position when the recenter button is tapped.
+  ///
+  /// Created **once** in [initState] and reused across taps. Recreating it
+  /// per tap would call [TickerProvider.createTicker] more than once, which
+  /// throws under [SingleTickerProviderStateMixin] — see the rapid-fire
+  /// recenter regression. Repeated taps just call [_animateToUser] again,
+  /// which resets the controller value to 0 and re-runs `forward()` on the
+  /// same ticker.
+  late final AnimationController _recenterAnim;
+
+  /// Curve applied on top of [_recenterAnim]. Owns its own listener and must
+  /// also be disposed.
+  late final CurvedAnimation _recenterCurve;
+
+  /// Start point captured when a recenter animation begins; the per-tick
+  /// listener interpolates from here toward [_recenterTarget].
+  LatLng _recenterStart = _fallbackCenter;
+
+  /// Live GPS target captured at the moment the user taps the recenter
+  /// button — held constant across the animation so a mid-flight location
+  /// update doesn't keep moving the target ahead of the camera.
+  LatLng _recenterTarget = _fallbackCenter;
 
   /// True while [_animateToUser] is mid-flight; used to ignore the
   /// `hasGesture: false` programmatic position updates flutter_map fires on
@@ -128,6 +147,21 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
       );
     }
     unawaited(_tileCacheStore.clean());
+
+    // Single ticker for the entire lifetime of this state. Subsequent
+    // recenter taps reuse it via [_animateToUser] instead of allocating a
+    // fresh AnimationController each time (which would explode under the
+    // SingleTickerProviderStateMixin invariant of one ticker per state).
+    _recenterAnim = AnimationController(
+      vsync: this,
+      duration: _recenterDuration,
+    )
+      ..addListener(_onRecenterTick)
+      ..addStatusListener(_onRecenterStatus);
+    _recenterCurve = CurvedAnimation(
+      parent: _recenterAnim,
+      curve: Curves.easeOutCubic,
+    );
 
     // Subscribe to raw sensors for heading fallback.
     _accelSub =
@@ -184,7 +218,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
   void dispose() {
     _accelSub?.cancel();
     _magSub?.cancel();
-    _recenterAnim?.dispose();
+    _recenterCurve.dispose();
+    _recenterAnim.dispose();
     _tileCacheStore.close();
     super.dispose();
   }
@@ -345,8 +380,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     if (!hasGesture) return;
     if (_isAnimatingRecenter) {
       // User grabbed the map mid-animation — abort the recenter and treat the
-      // new position as their intent.
-      _recenterAnim?.stop();
+      // new position as their intent. `stop()` halts the ticker but doesn't
+      // dispose the controller, so the next recenter tap can re-run it.
+      _recenterAnim.stop();
       _isAnimatingRecenter = false;
     }
     if (!_userHasPanned) {
@@ -354,44 +390,42 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     }
   }
 
-  /// Smoothly slides the map back to [target] using a curved tween, then
-  /// resumes auto-follow. Cancels any in-flight animation first so repeated
-  /// taps remain responsive.
-  void _animateToUser(LatLng target) {
-    _recenterAnim?.dispose();
-    final start = _mapController.camera.center;
-    final controller = AnimationController(
-      vsync: this,
-      duration: _recenterDuration,
-    );
-    final curve = CurvedAnimation(
-      parent: controller,
-      curve: Curves.easeOutCubic,
-    );
-    _recenterAnim = controller;
-    _isAnimatingRecenter = true;
+  /// Per-tick interpolation: linearly blend [_recenterStart] → [_recenterTarget]
+  /// using the curved 0..1 progress and push the result into the map camera.
+  void _onRecenterTick() {
+    if (!mounted) return;
+    final t = _recenterCurve.value;
+    final lat = _recenterStart.latitude +
+        (_recenterTarget.latitude - _recenterStart.latitude) * t;
+    final lng = _recenterStart.longitude +
+        (_recenterTarget.longitude - _recenterStart.longitude) * t;
+    _mapController.move(LatLng(lat, lng), _zoom);
+  }
 
-    controller.addListener(() {
-      if (!mounted) return;
-      final t = curve.value;
-      final lat = start.latitude + (target.latitude - start.latitude) * t;
-      final lng = start.longitude + (target.longitude - start.longitude) * t;
-      _mapController.move(LatLng(lat, lng), _zoom);
-    });
-    controller.addStatusListener((status) {
-      if (status != AnimationStatus.completed &&
-          status != AnimationStatus.dismissed) {
-        return;
-      }
-      _isAnimatingRecenter = false;
-      if (status == AnimationStatus.completed) {
-        _lastRecentredAt = target;
-        if (mounted) setState(() => _userHasPanned = false);
-      }
-      controller.dispose();
-      if (identical(_recenterAnim, controller)) _recenterAnim = null;
-    });
-    controller.forward();
+  /// Resume auto-follow once the recenter animation actually reaches the user
+  /// position. `stop()` calls during a manual pan don't change status, so this
+  /// only fires on a clean `completed` transition.
+  void _onRecenterStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _isAnimatingRecenter = false;
+    _lastRecentredAt = _recenterTarget;
+    if (mounted) setState(() => _userHasPanned = false);
+  }
+
+  /// Kicks off (or restarts) the recenter animation toward [target]. Reuses
+  /// the single [_recenterAnim] ticker, so rapid repeated taps just retarget
+  /// the same controller instead of allocating a new one each time.
+  void _animateToUser(LatLng target) {
+    // If a previous animation is mid-flight, halt it cleanly. We then capture
+    // the current camera centre as the new start so the camera doesn't snap.
+    if (_recenterAnim.isAnimating) {
+      _recenterAnim.stop();
+    }
+    _recenterStart = _mapController.camera.center;
+    _recenterTarget = target;
+    _isAnimatingRecenter = true;
+    _recenterAnim.value = 0.0;
+    _recenterAnim.forward();
   }
 
   @override
