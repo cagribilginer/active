@@ -510,10 +510,27 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                                 ),
                             ],
                           ),
-                        if (remainingPoints != null &&
+                        if (!isArrived &&
+                            remainingPoints != null &&
                             remainingPoints.length >= 2)
                           MarkerLayer(
                             markers: _buildDirectionChevrons(remainingPoints),
+                          ),
+                        // Arrival anchor — distinct neo-brutalist pin placed
+                        // exactly at the route's final point once the user is
+                        // within [_arrivalRadiusMeters]. `isArrived` already
+                        // implies destination is non-null.
+                        if (isArrived)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: destination,
+                                width: 44,
+                                height: 44,
+                                alignment: Alignment.center,
+                                child: const _ArrivalAnchorMarker(),
+                              ),
+                            ],
                           ),
                         if (hasFix)
                           CircleLayer(
@@ -660,18 +677,28 @@ class _SafetyRouteCalculatingBar extends StatelessWidget {
   }
 }
 
-/// Compact bar shown above the mini-map while a route is active. Displays
-/// distance + walking duration and hosts the X that clears the route
-/// (which in turn hides the mini-map via the route-gated mount point).
+/// Compact strip shown above the mini-map while a route is active.
+///
+/// Layout (top → bottom):
+///   • Row 1: destination icon chip · destination name (when known) · close
+///   • Row 2: distance · duration  — or "Arrived" pill when [isArrived]
+///
+/// When the destination name is absent and the user has not arrived, the
+/// overlay collapses back to the single distance-+-duration row so legacy
+/// route sources (e.g. no-name proxy routes) keep their original footprint.
 class _RouteEtaOverlay extends StatelessWidget {
   const _RouteEtaOverlay({
+    required this.destinationName,
     required this.distanceMeters,
     required this.durationSeconds,
+    required this.isArrived,
     required this.onCancel,
   });
 
+  final String? destinationName;
   final int distanceMeters;
   final int durationSeconds;
+  final bool isArrived;
   final VoidCallback onCancel;
 
   String get _distanceLabel {
@@ -685,10 +712,19 @@ class _RouteEtaOverlay extends StatelessWidget {
     return '$minutes min';
   }
 
+  bool get _hasName =>
+      destinationName != null && destinationName!.trim().isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
+    final accent = isArrived ? NeoColors.pastelmint : NeoColors.limeYellow;
+    final chipIcon = isArrived
+        ? Icons.flag_rounded
+        : Icons.directions_walk_rounded;
+
     return Container(
-      padding: const EdgeInsets.only(left: 10, right: 8, top: 8, bottom: 8),
+      constraints: const BoxConstraints(maxWidth: 280),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
       decoration: BoxDecoration(
         color: NeoColors.white,
         borderRadius: BorderRadius.circular(14),
@@ -703,51 +739,154 @@ class _RouteEtaOverlay extends StatelessWidget {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
-              color: NeoColors.limeYellow,
+              color: accent,
               borderRadius: BorderRadius.circular(7),
               border: Border.all(color: NeoColors.black, width: 1.5),
             ),
-            child: const Icon(
-              Icons.directions_walk_rounded,
-              size: 13,
-              color: NeoColors.black,
-            ),
+            child: Icon(chipIcon, size: 13, color: NeoColors.black),
           ),
           const SizedBox(width: 9),
-          Text(
-            _distanceLabel,
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: NeoColors.black,
-              height: 1,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Container(
-              width: 1.5,
-              height: 11,
-              color: NeoColors.black.withValues(alpha: 0.3),
-            ),
-          ),
-          Text(
-            _durationLabel,
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: NeoColors.textSecondary,
-              height: 1,
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_hasName) ...[
+                  Text(
+                    destinationName!.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: NeoColors.black,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
+                _MetaLine(
+                  isArrived: isArrived,
+                  distanceLabel: _distanceLabel,
+                  durationLabel: _durationLabel,
+                  emphasize: !_hasName,
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 10),
           _NeoCloseButton(onTap: onCancel),
         ],
       ),
+    );
+  }
+}
+
+/// Second line of [_RouteEtaOverlay]: either the live distance·duration pair
+/// or a bold "Arrived" label once the user is at the destination.
+class _MetaLine extends StatelessWidget {
+  const _MetaLine({
+    required this.isArrived,
+    required this.distanceLabel,
+    required this.durationLabel,
+    required this.emphasize,
+  });
+
+  final bool isArrived;
+  final String distanceLabel;
+  final String durationLabel;
+
+  /// When true (no destination name), distance is shown bold to match the
+  /// pre-existing single-row overlay weight.
+  final bool emphasize;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isArrived) {
+      return Text(
+        'Arrived',
+        style: GoogleFonts.spaceGrotesk(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: NeoColors.black,
+          letterSpacing: 0.3,
+          height: 1.1,
+        ),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          distanceLabel,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: emphasize ? 13 : 12,
+            fontWeight: emphasize ? FontWeight.w800 : FontWeight.w700,
+            color: NeoColors.black,
+            height: 1.1,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Container(
+            width: 1.5,
+            height: 10,
+            color: NeoColors.black.withValues(alpha: 0.3),
+          ),
+        ),
+        Text(
+          durationLabel,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: emphasize ? 13 : 12,
+            fontWeight: FontWeight.w600,
+            color: NeoColors.textSecondary,
+            height: 1.1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Neo-brutalist pin dropped on the mini-map at the destination once the
+/// user is within [_ArMiniMapState._arrivalRadiusMeters]. Mint disc with a
+/// 2 px black border and a hard offset shadow so it reads as a placed anchor
+/// rather than a transient indicator.
+class _ArrivalAnchorMarker extends StatelessWidget {
+  const _ArrivalAnchorMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: NeoColors.pastelmint,
+            shape: BoxShape.circle,
+            border: Border.all(color: NeoColors.black, width: 2),
+            boxShadow: const [
+              BoxShadow(
+                color: NeoColors.black,
+                offset: Offset(2, 2),
+                blurRadius: 0,
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.flag_rounded,
+            size: 18,
+            color: NeoColors.black,
+          ),
+        ),
+      ],
     );
   }
 }
