@@ -48,7 +48,8 @@ import UIKit
 
     // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
     if !arGeospatialApiKey.isEmpty {
-      print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arGeospatialApiKey.count)) — GARSession will use com.ku.activeapp restriction")
+      let bid = Bundle.main.bundleIdentifier ?? "?"
+      print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arGeospatialApiKey.count)) — GARSession bundleId=\(bid)")
     } else {
       print("[AppDelegate] ❌ AR_GEOSPATIAL_API_KEY missing (no CI injection or bundled .env) — GARSession will fail")
     }

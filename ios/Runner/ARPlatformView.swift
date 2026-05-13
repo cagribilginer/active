@@ -598,7 +598,11 @@ class ARPlatformView: NSObject,
     }
 
     do {
-      let session = try GARSession(apiKey: apiKey, bundleIdentifier: "com.ku.activeapp")
+      // Must match Xcode PRODUCT_BUNDLE_IDENTIFIER and the iOS app restriction
+      // on the Google API key (e.g. com.ku.active). Use the host bundle, not a
+      // hard-coded string, so CI / renames cannot drift from ARCore.
+      let garBundleId = Bundle.main.bundleIdentifier ?? "com.ku.active"
+      let session = try GARSession(apiKey: apiKey, bundleIdentifier: garBundleId)
 
       let config = GARSessionConfiguration()
       config.geospatialMode = .enabled          // critical — without this no VPS calls are made
