@@ -7,11 +7,17 @@ class RouteResult {
   final int durationSeconds;
   final List<LatLng> polylinePoints;
 
+  /// Human-readable label for the destination (e.g. a POI name).  Optional
+  /// because some upstream sources (legacy proxy) don't surface it. The AR
+  /// mini-map renders it in the ETA strip when present.
+  final String? destinationName;
+
   const RouteResult({
     required this.encodedPolyline,
     required this.distanceMeters,
     required this.durationSeconds,
     required this.polylinePoints,
+    this.destinationName,
   });
 
   double get distanceKm => distanceMeters / 1000.0;
@@ -26,15 +32,26 @@ class RouteResult {
       distanceMeters: json['distanceMeters'] as int,
       durationSeconds: json['durationSeconds'] as int,
       polylinePoints: const [],
+      destinationName: json['destinationName'] as String?,
     );
   }
 
-  RouteResult copyWithPoints(List<LatLng> points) {
+  RouteResult copyWith({
+    String? encodedPolyline,
+    int? distanceMeters,
+    int? durationSeconds,
+    List<LatLng>? polylinePoints,
+    String? destinationName,
+  }) {
     return RouteResult(
-      encodedPolyline: encodedPolyline,
-      distanceMeters: distanceMeters,
-      durationSeconds: durationSeconds,
-      polylinePoints: points,
+      encodedPolyline: encodedPolyline ?? this.encodedPolyline,
+      distanceMeters: distanceMeters ?? this.distanceMeters,
+      durationSeconds: durationSeconds ?? this.durationSeconds,
+      polylinePoints: polylinePoints ?? this.polylinePoints,
+      destinationName: destinationName ?? this.destinationName,
     );
   }
+
+  RouteResult copyWithPoints(List<LatLng> points) =>
+      copyWith(polylinePoints: points);
 }

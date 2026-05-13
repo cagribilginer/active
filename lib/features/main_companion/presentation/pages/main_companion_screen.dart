@@ -371,6 +371,11 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   Widget build(BuildContext context) {
     final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
     final composerBottomOffset = keyboardInset > 72 ? keyboardInset : 72.0;
+    final isCalculatingSafetyRoute =
+        ref.watch(isCalculatingSafetyRouteProvider);
+    final activeRoute = ref.watch(activeRouteProvider);
+    final showArMiniMap = isCalculatingSafetyRoute ||
+        (activeRoute?.polylinePoints.isNotEmpty ?? false);
 
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
     // Guard: when the chat page is open it handles the transcript itself, so
@@ -409,21 +414,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      // [Master Rule §3 — Z-Index & Hit Testing]
-      // ArOverlayWrapper is the outermost Stack layer, guaranteeing the
-      // geospatial debug controls render above the AR camera feed, companion
-      // input bar, status pill, and POI card at all times.
+      // Companion UI stacks on the AR feed. Hybrid AR status sits in the same
+      // [Stack] as the POI card but **before** it so the POI layer paints on top.
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         behavior: HitTestBehavior.translucent,
         child: ArOverlayWrapper(
-          arSessionService: _arSessionService,
-          // "Reset Session" from the debug HUD: pause the current AR view and
-          // immediately restart camera + session initialisation.
-          onResetSessionRequested: () async {
-            await _pauseAr();
-            if (mounted) _resumeAr();
-          },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -478,21 +474,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-              // ── 2D mini-map — shown whenever a navigation route is active
-              // AND the polyline has been successfully parsed (non-empty).
-              // Guarding on polylinePoints.isNotEmpty prevents the
-              // 'first-go-no-map' flash where activeRouteProvider is set
-              // before geometry arrives.
-              if ((ref.watch(activeRouteProvider)?.polylinePoints.isNotEmpty ??
-                  false))
-                const Positioned(
+              // ── 2D mini-map — active route, or safety-route fetch in progress
+              if (showArMiniMap)
+                Positioned(
                   left: 0,
                   right: 0,
                   // Raised above the nav bar (≈76 px).
                   bottom: 86,
                   child: SafeArea(
                     top: false,
-                    child: Center(child: ArMiniMap()),
+                    child: Center(
+                      child: ArMiniMap(
+                        isCalculatingSafetyRoute: isCalculatingSafetyRoute,
+                      ),
+                    ),
                   ),
                 ),
 
@@ -562,6 +557,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     ),
                   ),
                 ),
+
+              // ── Hybrid AR status (satellite) — below POI card in z-order ──
+              Positioned(
+                top: MediaQuery.of(context).padding.top + 12,
+                left: 16,
+                child: HybridArStatusPill(arSessionService: _arSessionService),
+              ),
 
               // ── Debug: mock POI button (kDebugMode only) ──────────────────
               if (kDebugMode)

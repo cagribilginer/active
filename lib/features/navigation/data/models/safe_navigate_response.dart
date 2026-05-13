@@ -37,7 +37,10 @@ class RouteSegmentModel {
   }
 
   /// Decode the encoded polyline and return a [RouteResult] with points.
-  RouteResult toRouteResult() {
+  ///
+  /// [destinationName] is sourced from the enclosing [SafeNavigateResponse]
+  /// since a single segment doesn't carry it.
+  RouteResult toRouteResult({String? destinationName}) {
     List<LatLng> points = [];
     try {
       points = decodePolyline(encodedPolyline, precisionExponent: 5);
@@ -47,6 +50,7 @@ class RouteSegmentModel {
       distanceMeters: distanceMeters,
       durationSeconds: durationSeconds,
       polylinePoints: points,
+      destinationName: destinationName,
     );
   }
 

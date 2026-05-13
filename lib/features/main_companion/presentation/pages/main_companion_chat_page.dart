@@ -268,17 +268,23 @@ class _SafeRoutePanel extends ConsumerWidget {
             ),
           ),
           for (final segment in allSegments)
-            SafeRouteCard(
-              route: segment.toRouteResult(),
-              assessment: segment.toSafetyAssessment(),
-              isSelected: selected?.encodedPolyline == segment.encodedPolyline,
-              onSelect: () {
-                final result = segment.toRouteResult();
-                if (result.polylinePoints.isNotEmpty) {
-                  ref.read(activeRouteProvider.notifier).set(result);
-                }
-              },
-            ),
+            Builder(builder: (_) {
+              final name = routeData.destinationName.trim();
+              final destName = name.isEmpty ? null : name;
+              return SafeRouteCard(
+                route: segment.toRouteResult(destinationName: destName),
+                assessment: segment.toSafetyAssessment(),
+                isSelected:
+                    selected?.encodedPolyline == segment.encodedPolyline,
+                onSelect: () {
+                  final result =
+                      segment.toRouteResult(destinationName: destName);
+                  if (result.polylinePoints.isNotEmpty) {
+                    ref.read(activeRouteProvider.notifier).set(result);
+                  }
+                },
+              );
+            }),
           const SizedBox(height: 8),
         ],
       ),

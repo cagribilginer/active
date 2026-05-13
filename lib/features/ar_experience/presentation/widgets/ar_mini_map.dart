@@ -43,10 +43,19 @@ final arLocationStreamProvider = StreamProvider.autoDispose<ArLocationUpdate>((
 /// - Heading-up: the map layer rotates beneath a fixed upward arrow using the
 ///   AR session's EMA-smoothed heading.
 /// - Shows the active navigation polyline from [activeRouteProvider].
+/// - When [isCalculatingSafetyRoute] is true, polylines are hidden and a
+///   loading overlay covers the map so stale paths are not shown.
 class ArMiniMap extends ConsumerStatefulWidget {
-  const ArMiniMap({super.key, this.size = 240});
+  const ArMiniMap({
+    super.key,
+    this.size = 240,
+    this.isCalculatingSafetyRoute = false,
+  });
 
   final double size;
+
+  /// When true, suppresses route polylines and shows a loading layer on the map.
+  final bool isCalculatingSafetyRoute;
 
   @override
   ConsumerState<ArMiniMap> createState() => _ArMiniMapState();
@@ -58,6 +67,12 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
 
   // EMA factor for map-rotation smoothing (lower = smoother but laggier).
   static const double _rotationAlpha = 0.12;
+
+  /// Within this radius (m) of the route's final point we treat the user as
+  /// having arrived: drop the arrival anchor and flip the ETA overlay into its
+  /// "Arrived" presentation. Matches typical GPS / VPS accuracy budgets so the
+  /// flag fires reliably without false positives mid-route.
+  static const double _arrivalRadiusMeters = 15.0;
 
   final MapController _mapController = MapController();
   final String _stadiaApiKey = resolveStadiaMapsApiKey();
@@ -333,13 +348,27 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
 
     if (hasFix) _maybeRecenter(center);
 
-    final routePoints = route?.polylinePoints
-        .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
-        .toList(growable: false);
+    final routePoints = (widget.isCalculatingSafetyRoute || route == null)
+        ? null
+        : route.polylinePoints
+              .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
+              .toList(growable: false);
+
+    // Destination is the last point of the polyline. We only mark "arrived"
+    // when we have a real GPS / VPS fix to compare against — otherwise the
+    // fallback center would trigger a false positive at app launch.
+    final LatLng? destination =
+        (routePoints != null && routePoints.isNotEmpty)
+            ? routePoints.last
+            : null;
+    final bool isArrived = destination != null &&
+        hasFix &&
+        const Distance().as(LengthUnit.Meter, center, destination) <=
+            _arrivalRadiusMeters;
 
     List<LatLng>? travelledPoints;
     List<LatLng>? remainingPoints;
-    if (routePoints != null && routePoints.length >= 2) {
+    if (routePoints != null && routePoints.length >= 2 && !isArrived) {
       if (hasFix) {
         final split = _splitAtProjection(routePoints, center);
         travelledPoints = split.travelled;
@@ -347,13 +376,19 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       } else {
         remainingPoints = routePoints;
       }
+    } else if (routePoints != null && isArrived) {
+      // On arrival the whole route is "behind" the user.
+      travelledPoints = routePoints;
     }
 
     // Compute live remaining distance from the polyline split so the ETA pill
     // counts down as the user walks, not stuck at the original API response.
     int liveDistanceMeters = route?.distanceMeters ?? 0;
     int liveDurationSeconds = route?.durationSeconds ?? 0;
-    if (route != null &&
+    if (isArrived) {
+      liveDistanceMeters = 0;
+      liveDurationSeconds = 0;
+    } else if (route != null &&
         remainingPoints != null &&
         remainingPoints.length >= 2) {
       const distance = Distance();
@@ -377,10 +412,18 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (route != null) ...[
+        if (route != null && !widget.isCalculatingSafetyRoute) ...[
           _RouteEtaOverlay(
+            destinationName: route.destinationName,
             distanceMeters: liveDistanceMeters,
             durationSeconds: liveDurationSeconds,
+            isArrived: isArrived,
+            onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (route != null && widget.isCalculatingSafetyRoute) ...[
+          _SafetyRouteCalculatingBar(
             onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
           ),
           const SizedBox(height: 8),
@@ -500,6 +543,38 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                     child: CustomPaint(painter: _UserArrowPainter()),
                   ),
                 ),
+                if (widget.isCalculatingSafetyRoute)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: const Color(0xFF0A1626).withValues(alpha: 0.82),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Color(0xFF4FC3F7),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Scoring safe route…',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white.withValues(alpha: 0.92),
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -531,6 +606,58 @@ class _RouteSplit {
   const _RouteSplit({required this.travelled, required this.remaining});
   final List<LatLng> travelled;
   final List<LatLng> remaining;
+}
+
+/// Top bar while a new safety-scored path is being fetched; matches the
+/// footprint of [_RouteEtaOverlay] so the mini-map stack does not jump.
+class _SafetyRouteCalculatingBar extends StatelessWidget {
+  const _SafetyRouteCalculatingBar({required this.onCancel});
+
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.only(left: 10, right: 8, top: 8, bottom: 8),
+      decoration: BoxDecoration(
+        color: NeoColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: NeoColors.black.withValues(alpha: 0.85),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            'Scoring safe route…',
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: NeoColors.black,
+              height: 1,
+            ),
+          ),
+          const SizedBox(width: 10),
+          _NeoCloseButton(onTap: onCancel),
+        ],
+      ),
+    );
+  }
 }
 
 /// Compact bar shown above the mini-map while a route is active. Displays

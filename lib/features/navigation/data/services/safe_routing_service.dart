@@ -25,7 +25,10 @@ class SafeRoutingService implements RoutingService {
       destLat: destLat,
       destLng: destLng,
     );
-    return response.primaryRoute.toRouteResult();
+    final name = response.destinationName.trim();
+    return response.primaryRoute.toRouteResult(
+      destinationName: name.isEmpty ? null : name,
+    );
   }
 
   /// Full response including safety scores and alternatives.

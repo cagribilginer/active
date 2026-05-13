@@ -179,7 +179,10 @@ class MainCompanionMessageController {
 
       if (response.routeData != null) {
         ref.read(safeRouteDataProvider.notifier).state = response.routeData;
-        final primary = response.routeData!.primaryRoute.toRouteResult();
+        final routeName = response.routeData!.destinationName.trim();
+        final primary = response.routeData!.primaryRoute.toRouteResult(
+          destinationName: routeName.isEmpty ? null : routeName,
+        );
         if (primary.polylinePoints.isNotEmpty) {
           ref.read(activeRouteProvider.notifier).set(primary);
         }
