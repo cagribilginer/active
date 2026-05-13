@@ -47,10 +47,21 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
 }
 
 class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
-  // Static key: persists across State dispose/recreate cycles so Flutter never
-  // tears down the native ARKit view when the widget is temporarily removed and
-  // re-added — this prevents the "Session Reset" loop.
-  static final GlobalKey _arViewKey = GlobalKey();
+  // Per-State GlobalKey for the ARKit platform view.
+  //
+  // Previously this was `static final` so the same key survived State
+  // dispose/recreate cycles. That made `Duplicate GlobalKey detected in
+  // widget tree` crashes inevitable: if Flutter ever had to rebuild the
+  // screen mid-frame (e.g. after a Riverpod error aborted a build pass,
+  // see [_onTiltSuspendEnd]), the same static key ended up attached to both
+  // the half-torn-down sub-tree and the new one.
+  //
+  // An instance `final` is enough — Flutter's normal reconciliation already
+  // keeps the ARGeospatialView's Element stable across rebuilds as long as
+  // its position in the parent `Stack` and its widget type are unchanged.
+  // The key is here so the [ArPowerSaverWrapper]'s `Offstage` swap doesn't
+  // confuse the Element type at this slot.
+  final GlobalKey _arViewKey = GlobalKey();
 
   late final ArSessionService _arSessionService;
   late final dynamic _voiceNotifier;
@@ -69,11 +80,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // permission was granted, so we can initialise it once permission is given.
   ARGeospatialController? _pendingController;
 
-  // True once onViewCreated has fired at least once. Because _arViewKey is
-  // static, the native UiKitView is never torn down between pause/resume
-  // cycles, so onViewCreated only fires once per app launch. We use this flag
-  // to know that a resume should create a fresh controller rather than waiting
-  // for a callback that will never come.
+  // True once onViewCreated has fired at least once. The platform view is
+  // kept in the tree across pause/resume (via [Offstage] inside
+  // [ArPowerSaverWrapper]) and shares the same [_arViewKey], so its Element
+  // is reused and onViewCreated typically only fires once per State instance.
+  // This flag lets a resume create a fresh controller rather than waiting on
+  // a callback that won't be re-emitted.
   bool _nativeViewEverCreated = false;
 
   bool _isArActive = false;
@@ -369,7 +381,14 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     // Mark the AR pipeline as paused so accuracy-poll / placement logic in
     // [ArSessionService] doesn't burn cycles while the lens is at the floor.
     _arSessionService.updateTrackingState('paused');
-    ref.read(cameraTiltSuspendedProvider.notifier).state = true;
+    // Provider mutation must land *after* the current build pass: this
+    // callback can be reached synchronously from
+    // [ArPowerSaverWrapper.didUpdateWidget] → [_forceExitPowerSave], which
+    // runs inside Flutter's build phase. Mutating a Riverpod provider in
+    // that window throws `Tried to modify a provider while the widget tree
+    // was building`, which then cascades into a `Duplicate GlobalKey`
+    // exception when the framework retries the aborted sub-tree.
+    _setCameraTiltSuspended(true);
   }
 
   void _onTiltSuspendEnd() {
@@ -380,7 +399,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     if (_isArActive) {
       _arSessionService.updateTrackingState('normal');
     }
-    ref.read(cameraTiltSuspendedProvider.notifier).state = false;
+    // Defer for the same reason documented in [_onTiltSuspendStart].
+    _setCameraTiltSuspended(false);
+  }
+
+  /// Defers the [cameraTiltSuspendedProvider] write to the next frame so it
+  /// never lands during a build phase. Coalesces against [mounted] so a state
+  /// dispose between scheduling and firing doesn't touch the provider.
+  void _setCameraTiltSuspended(bool value) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(cameraTiltSuspendedProvider.notifier);
+      if (notifier.state == value) return;
+      notifier.state = value;
+    });
   }
 
   Future<void> _openNearbyPlaces() async {
