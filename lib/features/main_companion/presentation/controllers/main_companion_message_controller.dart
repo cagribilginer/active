@@ -12,6 +12,7 @@ import 'package:active/features/companion/presentation/controllers/location_prov
 import 'package:active/features/companion/presentation/controllers/weather_provider.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
+import 'package:active/features/navigation/data/services/routing_service.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/map_pins_provider.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
@@ -177,16 +178,90 @@ class MainCompanionMessageController {
         ref.read(mapPinsProvider.notifier).state = response.mapPins;
       }
 
-      if (response.routeData != null) {
+      // Defensive filter: if the user toggled safety routing OFF, ignore any
+      // route_data the backend mistakenly returned. The contract is enforced
+      // server-side (Phase 2), but a stale backend or in-flight request could
+      // otherwise surprise the user with a SafeRoutePanel they opted out of.
+      if (response.routeData != null && ref.read(safetyRoutingProvider)) {
         ref.read(safeRouteDataProvider.notifier).state = response.routeData;
-        final primary = response.routeData!.primaryRoute.toRouteResult();
+        final primary = response.routeData!.primaryRoute.toRouteResult(
+          origin: response.routeData!.originLatLng,
+          destination: response.routeData!.destinationLatLng,
+        );
         if (primary.polylinePoints.isNotEmpty) {
           ref.read(activeRouteProvider.notifier).set(primary);
         }
       }
 
-      if (!ref.read(ttsMutedProvider) && response.ttsText.isNotEmpty) {
-        unawaited(ref.read(ttsProvider.notifier).speak(response.ttsText));
+      // Toggle-OFF chat route request: backend captured the destination but
+      // did not compute a route. Draw a plain (non-scored) Google route via
+      // the local RoutingService so the user still sees a polyline.
+      //
+      // Notifiers are captured synchronously here so the unawaited future
+      // keeps publishing into Riverpod even if the chat page is popped
+      // before Google Routes responds.
+      if (response.routeIntent != null && !ref.read(safetyRoutingProvider)) {
+        final intent = response.routeIntent!;
+        final originLat = intent.originLat ?? location.latitude;
+        final originLng = intent.originLng ?? location.longitude;
+        final routingService = getIt<RoutingService>();
+        final activeRouteNotifier = ref.read(activeRouteProvider.notifier);
+        final routeStatusNotifier = ref.read(
+          routeRequestStatusProvider.notifier,
+        );
+        routeStatusNotifier.state = RouteRequestStatus.loading;
+        debugPrint(
+          '[Controller] 🛣️ routeIntent received — '
+          'origin=($originLat,$originLng) '
+          'dest=(${intent.destinationLat},${intent.destinationLng}) '
+          'name="${intent.destinationName}" mode=${intent.travelMode}',
+        );
+        unawaited(() async {
+          try {
+            final routeResult = await routingService.getRoute(
+              originLat: originLat,
+              originLng: originLng,
+              destLat: intent.destinationLat,
+              destLng: intent.destinationLng,
+            );
+            if (routeResult.polylinePoints.isNotEmpty) {
+              activeRouteNotifier.set(routeResult);
+              routeStatusNotifier.state = RouteRequestStatus.idle;
+              debugPrint(
+                '[Controller] ✅ routeIntent direct route published — '
+                '${routeResult.polylinePoints.length} pts, '
+                '${routeResult.distanceMeters}m, '
+                '${routeResult.durationSeconds}s',
+              );
+            } else {
+              routeStatusNotifier.state = RouteRequestStatus.failed;
+              debugPrint(
+                '[Controller] ⚠️ routeIntent direct route returned empty '
+                'polyline — minimap will not render '
+                '(dest=${intent.destinationLat},${intent.destinationLng})',
+              );
+            }
+          } catch (e) {
+            routeStatusNotifier.state = RouteRequestStatus.failed;
+            debugPrint(
+              '[Controller] ⚠️ routeIntent direct-route fetch failed '
+              '(dest=${intent.destinationLat},${intent.destinationLng}): $e',
+            );
+          }
+        }());
+      }
+
+      if (response.ttsText.isNotEmpty) {
+        final prompt = response.performancePrompt?.trim();
+        unawaited(
+          ref.read(ttsProvider.notifier).speak(
+                response.ttsText,
+                voice: GeminiVoice.fromBackend(response.voice),
+                performancePrompt: (prompt == null || prompt.isEmpty)
+                    ? kDefaultGeminiTtsPerformancePrompt
+                    : prompt,
+              ),
+        );
       }
 
       debugPrint(

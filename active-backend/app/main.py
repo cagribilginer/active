@@ -75,8 +75,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     context_rules_tool = ContextRulesTool()
     places_tool = PlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
     search_nearby_tool = SearchNearbyPlacesTool(redis, settings.GOOGLE_PLACES_API_KEY)
-    user_profile_tool = UserProfileTool(supabase)
-    update_profile_tool = UpdateUserProfileTool(supabase)
+    user_profile_tool = UserProfileTool(supabase, redis)
+    update_profile_tool = UpdateUserProfileTool(supabase, redis)
     routes_tool = GetRouteSummaryTool(redis, settings.GOOGLE_ROUTES_API_KEY, safety_agent)
 
     tools = {

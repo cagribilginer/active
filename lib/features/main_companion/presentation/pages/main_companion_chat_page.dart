@@ -13,7 +13,6 @@ import 'package:active/features/main_companion/presentation/widgets/chat_message
 import 'package:active/features/main_companion/presentation/widgets/companion_input_bar.dart';
 import 'package:active/features/main_companion/presentation/widgets/mention_text_editing_controller.dart';
 import 'package:active/features/main_companion/presentation/widgets/safe_route_card.dart';
-import 'package:active/features/navigation/data/models/safe_navigate_response.dart';
 import 'package:active/features/navigation/presentation/controllers/active_route_provider.dart';
 import 'package:active/features/navigation/presentation/controllers/safe_route_data_provider.dart';
 import 'package:active/features/voice/presentation/controllers/tts_provider.dart';
@@ -269,11 +268,17 @@ class _SafeRoutePanel extends ConsumerWidget {
           ),
           for (final segment in allSegments)
             SafeRouteCard(
-              route: segment.toRouteResult(),
+              route: segment.toRouteResult(
+                origin: routeData.originLatLng,
+                destination: routeData.destinationLatLng,
+              ),
               assessment: segment.toSafetyAssessment(),
               isSelected: selected?.encodedPolyline == segment.encodedPolyline,
               onSelect: () {
-                final result = segment.toRouteResult();
+                final result = segment.toRouteResult(
+                  origin: routeData.originLatLng,
+                  destination: routeData.destinationLatLng,
+                );
                 if (result.polylinePoints.isNotEmpty) {
                   ref.read(activeRouteProvider.notifier).set(result);
                 }

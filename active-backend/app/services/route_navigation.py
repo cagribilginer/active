@@ -13,8 +13,12 @@ async def get_safe_routes(
     api_key: str,
     redis: RedisClient,
     safety_agent: SafetyAgent,
+    time_of_day: str | None = None,
 ) -> dict:
     """Fetch route alternatives from Google and score each for safety.
+
+    ``time_of_day`` (``HH:MM``) is forwarded to the SafetyAgent so identical
+    routes can score differently at night vs daytime.
 
     Returns a dict with:
         primary_route: safest route with encoded_polyline + safety data
@@ -39,7 +43,7 @@ async def get_safe_routes(
             "travel_mode": mode,
         }
 
-    scored = await safety_agent.evaluate_route_safety(routes)
+    scored = await safety_agent.evaluate_route_safety(routes, time_of_day=time_of_day)
 
     primary_route = scored["primary_route"]
     primary_assessment = scored["primary_assessment"]

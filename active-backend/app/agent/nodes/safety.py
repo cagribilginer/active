@@ -1,6 +1,7 @@
 from app.agent.graph import ActiveState
 from app.agent.prompts import build_context_dict, build_conversation_history, build_system_prompt
-from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins, unwrap_json_reply
+from app.agent.runner import _build_user_message, extract_map_pins, extract_tts_text, unwrap_json_reply
+from app.agent.tts_profile import derive_tts_profile
 from app.utils import logging as log
 
 _SAFETY_TOOLS = {"evaluate_context_rules", "get_user_profile", "get_route_summary", "search_nearby_places"}
@@ -26,12 +27,16 @@ async def safety_node(state: ActiveState) -> dict:
             safety_assessment = await safety_agent.check_current_location_safety(
                 location=location,
                 context=context,
+                time_of_day=packet.physical.time_of_day,
             )
         except Exception as exc:
             log.AGENT.warning(f"[SAFETY] SafetyAgent call failed: {exc}")
 
     location_name: str = state.get("location_name", "")  # type: ignore[assignment]
-    context_dict = build_context_dict(packet, context_rules_output, location_name=location_name)
+    profile = state.get("user_profile")  # type: ignore[call-overload]
+    context_dict = build_context_dict(
+        packet, context_rules_output, location_name=location_name, profile=profile,
+    )
     system_prompt = build_system_prompt("safety", context_dict)
     history = build_conversation_history(packet)
 
@@ -50,32 +55,44 @@ async def safety_node(state: ActiveState) -> dict:
         if tool_name not in safety_tools:
             log.AGENT.warning(f"[SAFETY] Tool {tool_name!r} not available in safety mode — blocked")
             return {"error": f"tool {tool_name!r} not available in safety mode"}
+        # Forward the user's local time to get_route_summary so the safety
+        # scorer can factor day/night context. The key is prefixed with _ so it
+        # remains an internal contract between node and tool — not exposed to
+        # the LLM via the tool's `parameters` schema.
+        if tool_name == "get_route_summary":
+            args = {**args, "_time_of_day": packet.physical.time_of_day}
         result = await safety_tools[tool_name].execute(args)
         tool_results.append({"tool": tool_name, "args": args, "result": result})
         return result
 
-    reply_text = await llm.generate_with_tool_loop(
+    raw_reply = await llm.generate_with_tool_loop(
         system_prompt=system_prompt,
         user_message=user_message,
         history=history,
         tool_executor=tool_executor,
         max_tokens=512,
     )
-    reply_text = unwrap_json_reply(reply_text)
+    raw_reply = unwrap_json_reply(raw_reply)
 
-    tts_text = clean_for_tts(reply_text)
+    reply_text, tts_text = extract_tts_text(raw_reply)
     map_pins = extract_map_pins(reply_text, tool_results)
+    voice_override = profile.voice if profile is not None else (
+        packet.preferences.voice if packet.preferences else None
+    )
+    tts_profile = derive_tts_profile("safety", context_rules_output, voice_override)
 
     route_data = _extract_route_data(tool_results)
 
     log.AGENT.info(
         f"[SAFETY] Completed — alert={safety_assessment.get('alert', False)} "
         f"score={safety_assessment.get('safety_score', 'n/a')} "
-        f"route_data={'yes' if route_data else 'no'}"
+        f"route_data={'yes' if route_data else 'no'} voice={tts_profile.voice}"
     )
     return {
         "reply_text": reply_text,
         "tts_text": tts_text,
+        "voice": tts_profile.voice,
+        "performance_prompt": tts_profile.performance_prompt,
         "map_pins": map_pins,
         "tool_results": tool_results,
         "system_prompt": system_prompt,

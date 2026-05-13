@@ -27,7 +27,9 @@ class BedrockSafetyReasoner(ISafetyReasoner):
         self._system_prompt = load_safety_reasoning_prompt()
         log.AGENT.info("[SAFETY] BedrockSafetyReasoner initialised")
 
-    async def evaluate(self, evaluation: RouteEvaluation) -> SafetyAssessment:
+    async def evaluate(
+        self, evaluation: RouteEvaluation, time_of_day: str | None = None
+    ) -> SafetyAssessment:
         if not evaluation.route_id:
             raise ValueError("route_id must not be empty")
         if evaluation.distance_meters < 0:
@@ -37,10 +39,11 @@ class BedrockSafetyReasoner(ISafetyReasoner):
 
         log.AGENT.info(
             f"[SAFETY] Evaluating route_id={evaluation.route_id} "
-            f"type={evaluation.route_type} distance={evaluation.distance_meters}m"
+            f"type={evaluation.route_type} distance={evaluation.distance_meters}m "
+            f"time_of_day={time_of_day or 'unknown'}"
         )
 
-        user_message = self._format_route_for_llm(evaluation)
+        user_message = self._format_route_for_llm(evaluation, time_of_day=time_of_day)
         response_text = await self._client.generate_json(
             system_prompt=self._system_prompt,
             user_message=user_message,
@@ -66,11 +69,19 @@ class BedrockSafetyReasoner(ISafetyReasoner):
             log.AGENT.warning(f"[SAFETY] Health check failed: {exc}")
             return False
 
-    def _format_route_for_llm(self, evaluation: RouteEvaluation) -> str:
+    def _format_route_for_llm(
+        self, evaluation: RouteEvaluation, time_of_day: str | None = None
+    ) -> str:
         distance_km = evaluation.distance_meters / 1000
         duration_min = evaluation.duration_seconds // 60
         waypoint_count = len(evaluation.route_geometry)
         terrain = ", ".join(evaluation.terrain_types) if evaluation.terrain_types else "unspecified"
+
+        time_line = (
+            f"Local time of day: {time_of_day} (24h HH:MM — factor day/night context into the score)\n"
+            if time_of_day
+            else ""
+        )
 
         return (
             f"Route ID: {evaluation.route_id}\n"
@@ -79,6 +90,7 @@ class BedrockSafetyReasoner(ISafetyReasoner):
             f"Estimated duration: {duration_min} minutes\n"
             f"Waypoints: {waypoint_count}\n"
             f"Terrain: {terrain}\n"
+            f"{time_line}"
             f"Origin: {evaluation.origin[0]:.6f}, {evaluation.origin[1]:.6f}\n"
             f"Destination: {evaluation.destination[0]:.6f}, {evaluation.destination[1]:.6f}"
         )

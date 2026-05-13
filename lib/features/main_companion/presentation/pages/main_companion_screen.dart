@@ -292,6 +292,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     if (wasArActive) {
       await _pauseAr();
     }
+    if (!mounted) return;
     _isChatPageOpen = true;
     await Navigator.push<void>(
       context,

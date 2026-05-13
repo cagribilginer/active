@@ -5,6 +5,7 @@ from typing_extensions import TypedDict
 
 from app.models.agent_response import MapPin
 from app.models.context_packet import ContextPacket
+from app.models.db_models import UserProfileRow
 
 
 class ActiveState(TypedDict):
@@ -18,6 +19,7 @@ class ActiveState(TypedDict):
     # ── Pre-computed in route handler ─────────────────────────────────────────
     context_rules_output: dict  # from evaluate_context_rules (fatigue, safety, weather)
     location_name: str          # reverse-geocoded place name for system prompt
+    user_profile: UserProfileRow | None  # fetched from profiles.profile_data, cached in Redis
 
     # ── Computed (filled by nodes) ─────────────────────────────────────────────
     mode: str             # "companion" | "informational" | "monitor" | "safety"
@@ -26,8 +28,12 @@ class ActiveState(TypedDict):
     tool_results: list[dict]
     reply_text: str
     tts_text: str
+    voice: str | None             # Gemini speaker name (e.g. "Callirrhoe")
+    performance_prompt: str | None  # Tone instruction prepended to spoken text by the Flutter client
+    suppress: bool               # Phase D — monitor mode no-op signal; route handler skips persistence when True
     map_pins: list[MapPin]
     route_data: dict | None  # populated by safety_node when route tool is called
+    route_intent: dict | None  # populated by companion_node when toggle OFF blocks a route tool call
 
 
 # ── Node stubs (replaced in nodes/ sub-package) ───────────────────────────────

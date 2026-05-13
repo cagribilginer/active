@@ -37,11 +37,24 @@ class RouteSegmentModel {
   }
 
   /// Decode the encoded polyline and return a [RouteResult] with points.
-  RouteResult toRouteResult() {
-    List<LatLng> points = [];
-    try {
-      points = decodePolyline(encodedPolyline, precisionExponent: 5);
-    } catch (_) {}
+  ///
+  /// When [origin] and [destination] are provided, the decoder tries both
+  /// precision 5 and 6 and picks whichever yields endpoints closest to the
+  /// expected coordinates. This avoids drawing routes through buildings when
+  /// the backend returns a precision-6 polyline.
+  RouteResult toRouteResult({LatLng? origin, LatLng? destination}) {
+    List<LatLng> points = const [];
+    if (origin != null && destination != null) {
+      points = decodePolylineWithValidation(
+        encoded: encodedPolyline,
+        origin: origin,
+        destination: destination,
+      );
+    } else {
+      try {
+        points = decodePolyline(encodedPolyline, precisionExponent: 5);
+      } catch (_) {}
+    }
     return RouteResult(
       encodedPolyline: encodedPolyline,
       distanceMeters: distanceMeters,
@@ -94,6 +107,41 @@ class SafeNavigateResponse {
       destinationName: json['destination_name'] as String? ?? '',
       travelMode: json['travel_mode'] as String? ?? 'walk',
       processingTimeMs: json['processing_time_ms'] as int? ?? 0,
+    );
+  }
+
+  LatLng get originLatLng => LatLng(origin[0], origin[1]);
+  LatLng get destinationLatLng => LatLng(destination[0], destination[1]);
+}
+
+/// Destination hint surfaced when the user asked for a route via chat but
+/// safety routing is disabled. The frontend uses this to invoke its direct
+/// (Google) routing service and draw a plain polyline on the minimap.
+class RouteIntent {
+  const RouteIntent({
+    required this.destinationLat,
+    required this.destinationLng,
+    this.originLat,
+    this.originLng,
+    this.destinationName = '',
+    this.travelMode = 'walk',
+  });
+
+  final double destinationLat;
+  final double destinationLng;
+  final double? originLat;
+  final double? originLng;
+  final String destinationName;
+  final String travelMode;
+
+  factory RouteIntent.fromJson(Map<String, dynamic> json) {
+    return RouteIntent(
+      destinationLat: (json['destination_latitude'] as num).toDouble(),
+      destinationLng: (json['destination_longitude'] as num).toDouble(),
+      originLat: (json['origin_latitude'] as num?)?.toDouble(),
+      originLng: (json['origin_longitude'] as num?)?.toDouble(),
+      destinationName: json['destination_name'] as String? ?? '',
+      travelMode: json['travel_mode'] as String? ?? 'walk',
     );
   }
 }

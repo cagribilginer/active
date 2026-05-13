@@ -13,9 +13,19 @@ class SafetyAgent:
     def __init__(self, safety_reasoner: ISafetyReasoner) -> None:
         self._reasoner = safety_reasoner
 
-    async def evaluate_route_safety(self, routes: list[dict]) -> dict:
-        """Score multiple routes and return the safest as primary plus alternatives."""
-        log.AGENT.info(f"[SAFETY] evaluate_route_safety called with {len(routes)} route(s)")
+    async def evaluate_route_safety(
+        self, routes: list[dict], time_of_day: str | None = None
+    ) -> dict:
+        """Score multiple routes and return the safest as primary plus alternatives.
+
+        ``time_of_day`` is the user's local time in ``HH:MM`` (24h). When
+        provided, it's forwarded to the reasoner so nighttime routes through
+        the same area can score lower than daytime ones.
+        """
+        log.AGENT.info(
+            f"[SAFETY] evaluate_route_safety called with {len(routes)} route(s) "
+            f"time_of_day={time_of_day or 'unknown'}"
+        )
 
         scored: list[tuple[dict, SafetyAssessment]] = []
         for route in routes:
@@ -29,7 +39,7 @@ class SafetyAgent:
                 route_type=route.get("type", "mixed"),
                 terrain_types=route.get("terrain_types", []),
             )
-            assessment = await self._reasoner.evaluate(evaluation)
+            assessment = await self._reasoner.evaluate(evaluation, time_of_day=time_of_day)
             log.AGENT.info(
                 f"[SAFETY] Route {route['id']!r} scored {assessment.safety_score} "
                 f"(confidence={assessment.confidence})"
@@ -58,10 +68,15 @@ class SafetyAgent:
             "alternatives": alternatives,
         }
 
-    async def check_current_location_safety(self, location: tuple, context: dict) -> dict:
+    async def check_current_location_safety(
+        self, location: tuple, context: dict, time_of_day: str | None = None
+    ) -> dict:
         """Check whether the user's current location requires a safety alert."""
         lat, lng = location
-        log.AGENT.info(f"[SAFETY] check_current_location_safety for ({lat}, {lng})")
+        log.AGENT.info(
+            f"[SAFETY] check_current_location_safety for ({lat}, {lng}) "
+            f"time_of_day={time_of_day or 'unknown'}"
+        )
 
         evaluation = RouteEvaluation(
             route_id="current_location",
@@ -74,7 +89,7 @@ class SafetyAgent:
             terrain_types=context.get("terrain_types", []),
         )
 
-        assessment = await self._reasoner.evaluate(evaluation)
+        assessment = await self._reasoner.evaluate(evaluation, time_of_day=time_of_day)
         score = assessment.safety_score
 
         if score < 50:

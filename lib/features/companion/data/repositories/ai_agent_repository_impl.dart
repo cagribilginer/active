@@ -54,8 +54,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       TravelPace.fast => 'Fast',
     };
 
-    final safetySensitivity = prefs.safetyRouting ? 'High' : 'Low';
-
+    final voice = prefs.voice?.trim();
     return {
       'interests': persona.interests.map((i) => i.label).toList(),
       'travel_pace': travelPace,
@@ -65,7 +64,12 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       'dietary_needs': prefs.dietPreferences.isEmpty
           ? null
           : prefs.dietPreferences,
-      'safety_sensitivity': safetySensitivity,
+      // Binary toggle (replaces the legacy 'safety_sensitivity' string).
+      // Backend gates SafetyNode routing and get_route_summary on this field.
+      'safety_routing': prefs.safetyRouting,
+      // Optional Gemini TTS voice override; backend defaults to Callirrhoe
+      // when omitted.
+      if (voice != null && voice.isNotEmpty) 'voice': voice,
       'behavioral_settings': {'likes': beh.likes, 'dislikes': beh.dislikes},
     };
   }
@@ -212,11 +216,20 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       }
     } catch (_) {}
 
+    RouteIntent? routeIntent;
+    try {
+      final raw = rawJson?['route_intent'];
+      if (raw is Map<String, dynamic>) {
+        routeIntent = RouteIntent.fromJson(raw);
+      }
+    } catch (_) {}
+
     return CompanionResponseEntity(
       id: model.requestId,
       messageText: _cleanReplyText(model.replyText),
       ttsText: model.ttsText,
       voice: model.voice,
+      performancePrompt: model.performancePrompt,
       mode: model.mode,
       mapPins: model.mapPins
           .map(
@@ -231,6 +244,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
       responseTime: Duration(milliseconds: model.processingTimeMs),
       timestamp: DateTime.tryParse(model.timestamp) ?? DateTime.now().toUtc(),
       routeData: routeData,
+      routeIntent: routeIntent,
     );
   }
 

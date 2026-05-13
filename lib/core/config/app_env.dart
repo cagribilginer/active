@@ -183,33 +183,34 @@ String resolveArGeospatialApiKey() {
   return fromDefine;
 }
 
-/// Gemini API key used solely for the TTS pipeline.
+/// Gemini API key for the **Google AI Studio** TTS pipeline
+/// (`generativelanguage.googleapis.com`).
 ///
-/// LLM / chat calls go through the A.C.T.I.V.E. backend (Claude on Bedrock);
-/// Gemini is used in this app **only** to synthesise speech.
+/// Resolution order:
+/// 1. CI / release injection via `LATEST_GEMINI_TTS_API_KEY_PLACEHOLDER` in
+///    [app_env.dart] (Xcode Cloud env `LATEST_GEMINI_TTS_API_KEY`, see
+///    `ios/ci_scripts/ci_post_clone.sh`).
+/// 2. `.env` `LATEST_GEMINI_TTS_API_KEY`
+/// 3. `--dart-define=LATEST_GEMINI_TTS_API_KEY=...`
+/// 4. Legacy `.env` `TTS_GEMINI_API_KEY` / `--dart-define=TTS_GEMINI_API_KEY=...`
 ///
-/// Read from `.env` `TTS_GEMINI_API_KEY` or
-/// `--dart-define=TTS_GEMINI_API_KEY=...`. Returns empty when unset —
-/// [GeminiTtsDatasource] treats that as "TTS disabled".
-String resolveTtsGeminiApiKey() {
-  const injectedValue = 'dummy';
+/// Returns empty when unset — [GeminiTtsDatasource] treats that as "TTS disabled".
+String resolveLatestGeminiTtsApiKey() {
+  const injectedValue = 'LATEST_GEMINI_TTS_API_KEY_PLACEHOLDER';
   const placeholderSentinel =
-      'TTS_KEY'
+      'LATEST_GEMINI_TTS_API_KEY'
       '_PLACEHOLDER';
   if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
     return injectedValue;
   }
-  final specific = _dot('TTS_GEMINI_API_KEY');
-  if (specific.isNotEmpty) return specific;
-  const specificDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
-  if (specificDefine.isNotEmpty) return specificDefine;
-  return '';
-}
-
-/// Returns the on-disk iOS path where Xcode Cloud writes the
-/// `GCP_SERVICE_ACCOUNT_JSON` payload for TTS credential loading.
-String resolveTtsServiceAccountPath() {
-  return 'assets/keys/gcp_credentials.json';
+  final primary = _dot('LATEST_GEMINI_TTS_API_KEY');
+  if (primary.isNotEmpty) return primary;
+  const primaryDefine = String.fromEnvironment('LATEST_GEMINI_TTS_API_KEY');
+  if (primaryDefine.isNotEmpty) return primaryDefine;
+  final legacy = _dot('TTS_GEMINI_API_KEY');
+  if (legacy.isNotEmpty) return legacy;
+  const legacyDefine = String.fromEnvironment('TTS_GEMINI_API_KEY');
+  return legacyDefine;
 }
 
 /// Google Cloud Speech-to-Text API key.

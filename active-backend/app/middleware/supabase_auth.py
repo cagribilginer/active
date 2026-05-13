@@ -132,13 +132,21 @@ async def require_supabase_user(request: Request) -> str:
             return "dev-user"
         if api_key_header == expected:
             log.API.warning("[AUTH] X-API-Key accepted — migrate Flutter client to Supabase JWT bearer token")
+            # Phase D — do NOT trust body.user_id under the legacy API-key path.
+            # The shared key authenticates the caller as "the app", not as any
+            # particular human; per-user binding must come from the JWT path.
+            # We still peek at body.user_id for visibility but never use it.
             try:
                 body = await request.json()
-                uid = str(body.get("user_id", "api-key-user"))
+                claimed = body.get("user_id")
+                if claimed:
+                    log.API.info(
+                        f"[AUTH] API-key path: ignoring body user_id={claimed!r}; using static api-key-user"
+                    )
             except Exception:
-                uid = "api-key-user"
-            request.state.user_id = uid
-            return uid
+                pass
+            request.state.user_id = "api-key-user"
+            return "api-key-user"
         raise HTTPException(
             status_code=401,
             detail={"error": "unauthorized", "message": "Invalid API key"},

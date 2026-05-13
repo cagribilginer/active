@@ -12,6 +12,7 @@ import pytest
 
 from app.agent.prompts import (
     COMPANION_BLOCK,
+    EMOTION_TAG_INSTRUCTION,
     INFORMATIONAL_BLOCK,
     SHARED_PREAMBLE,
     build_context_dict,
@@ -315,3 +316,143 @@ def test_context_dict_includes_recently_mentioned(
 ) -> None:
     ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
     assert "recently_mentioned_place_ids" in ctx
+
+
+# ── EMOTION_TAG_INSTRUCTION — Phase B mode gating ────────────────────────────
+
+_TAG_MARKER = "[laughs]"  # appears in EMOTION_TAG_INSTRUCTION; cheap identifier
+
+
+def test_emotion_tag_instruction_appended_in_companion_prompt(
+    voice_tired_packet: ContextPacket,
+    voice_tired_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(voice_tired_packet, voice_tired_context_rules)
+    prompt = build_system_prompt("companion", ctx)
+    assert _TAG_MARKER in prompt
+    assert "SPOKEN EXPRESSIVITY" in prompt
+
+
+def test_emotion_tag_instruction_appended_in_monitor_prompt(
+    voice_tired_packet: ContextPacket,
+    voice_tired_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(voice_tired_packet, voice_tired_context_rules)
+    prompt = build_system_prompt("monitor", ctx)
+    assert _TAG_MARKER in prompt
+    assert "SPOKEN EXPRESSIVITY" in prompt
+
+
+def test_emotion_tag_instruction_absent_in_informational_prompt(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
+    prompt = build_system_prompt("informational", ctx)
+    assert _TAG_MARKER not in prompt
+    assert "SPOKEN EXPRESSIVITY" not in prompt
+
+
+def test_emotion_tag_instruction_absent_in_safety_prompt(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(hagia_sophia_packet, hagia_sophia_context_rules)
+    prompt = build_system_prompt("safety", ctx)
+    assert _TAG_MARKER not in prompt
+    assert "SPOKEN EXPRESSIVITY" not in prompt
+
+
+def test_emotion_tag_instruction_lists_all_sixteen_whitelisted_tags() -> None:
+    # Keep the prompt whitelist in sync with EMOTION_TAGS in runner.py.
+    from app.agent.runner import EMOTION_TAGS
+    for tag in EMOTION_TAGS:
+        assert f"[{tag}]" in EMOTION_TAG_INSTRUCTION, f"missing [{tag}] in instruction"
+
+
+# ── Phase C — profile-sourced context dict ───────────────────────────────────
+
+def _phase_c_profile_row():
+    from app.models.db_models import UserProfileRow
+    return UserProfileRow(
+        user_id="usr_mert_42",
+        interests=["byzantine_history", "vinyl_records"],
+        avoidances=["crowded_places"],
+        pace_preference="slow",
+        health_conditions=["knee_injury"],
+        dietary_needs=["vegetarian"],
+        likes=["rooftop_views", "third_wave_coffee"],
+        dislikes=["loud_music", "tourist_traps"],
+        voice="Kore",
+    )
+
+
+def test_context_dict_sources_interests_from_profile_when_provided(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    profile = _phase_c_profile_row()
+    ctx = build_context_dict(
+        hagia_sophia_packet, hagia_sophia_context_rules, profile=profile,
+    )
+    # Profile interests override packet.preferences.interests
+    assert "byzantine_history" in ctx["interests"]
+    assert "vinyl_records" in ctx["interests"]
+    # The packet's own interests (history / architecture / street_food) are
+    # NOT used when profile is present.
+    assert "street_food" not in ctx["interests"]
+
+
+def test_context_dict_falls_back_to_packet_when_profile_is_none(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(
+        hagia_sophia_packet, hagia_sophia_context_rules, profile=None,
+    )
+    # Defensive fallback path — uses packet.preferences as before.
+    assert "history" in ctx["interests"]
+
+
+def test_context_dict_includes_phase_c_personalisation_fields(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    profile = _phase_c_profile_row()
+    ctx = build_context_dict(
+        hagia_sophia_packet, hagia_sophia_context_rules, profile=profile,
+    )
+    assert "knee_injury" in ctx["health_conditions"]
+    assert "vegetarian" in ctx["dietary_needs"]
+    assert "rooftop_views" in ctx["likes"]
+    assert "loud_music" in ctx["dislikes"]
+
+
+def test_phase_c_fields_default_to_none_string_when_profile_absent(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    ctx = build_context_dict(
+        hagia_sophia_packet, hagia_sophia_context_rules, profile=None,
+    )
+    assert ctx["health_conditions"] == "none"
+    assert ctx["dietary_needs"] == "none"
+    assert ctx["likes"] == "none"
+    assert ctx["dislikes"] == "none"
+
+
+def test_shared_preamble_renders_with_full_profile_context(
+    hagia_sophia_packet: ContextPacket,
+    hagia_sophia_context_rules: dict,
+) -> None:
+    profile = _phase_c_profile_row()
+    ctx = build_context_dict(
+        hagia_sophia_packet, hagia_sophia_context_rules, profile=profile,
+    )
+    # New SHARED_PREAMBLE placeholders all resolve without KeyError
+    prompt = build_system_prompt("companion", ctx)
+    assert "knee_injury" in prompt
+    assert "vegetarian" in prompt
+    assert "rooftop_views" in prompt
+    assert "loud_music" in prompt
+    assert "byzantine_history" in prompt

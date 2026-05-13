@@ -125,9 +125,6 @@ venv/
 __pycache__/
 *.pyc
 
-# Google Cloud Service Account Key
-assets/keys/gcp_credentials.json
-
 # --------------------------------------------------------------
 # Graphify exports (generated graph.json, Obsidian vault, manifest)
 # Repo root is active/ — ignore only if outputs live under this tree.

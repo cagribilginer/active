@@ -1,3 +1,6 @@
+/// Default style / persona line for Gemini TTS (API `prompt` / tone field).
+const kDefaultGeminiTtsPerformancePrompt = 'Friendly and casual friend.';
+
 /// Officially supported Gemini pre-built TTS voices.
 ///
 /// Pass to [SpeakTextParams.voice] / [TtsNotifier.speak] to override the
@@ -77,5 +80,5 @@ enum GeminiVoice {
   }
 
   /// The default voice used when none is explicitly specified.
-  static const defaultVoice = GeminiVoice.kore;
+  static const defaultVoice = GeminiVoice.callirrhoe;
 }

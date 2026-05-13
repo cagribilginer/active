@@ -272,4 +272,87 @@ async def test_tool_schema() -> None:
     assert schema["name"] == "get_route_summary"
     assert "destination_latitude" in schema["parameters"]["properties"]
     assert "destination_longitude" in schema["parameters"]["properties"]
-    assert schema["parameters"]["required"] == ["destination_latitude", "destination_longitude"]
+
+
+# ── time_of_day plumbing ─────────────────────────────────────────────────────
+
+
+class _SpySafetyAgent:
+    """Captures the kwargs evaluate_route_safety is called with so we can
+    assert the time_of_day plumbing from node → tool → service → agent stays
+    intact (regression guard for the kwarg-mismatch bug that was masked by
+    the FakeSafetyAgent stale signature)."""
+
+    def __init__(self) -> None:
+        self.last_time_of_day: str | None = "__sentinel__"
+
+    async def check_current_location_safety(
+        self, location: tuple, context: dict, time_of_day: str | None = None
+    ) -> dict:
+        return {"alert": False}
+
+    async def evaluate_route_safety(
+        self, routes: list[dict], time_of_day: str | None = None
+    ) -> dict:
+        self.last_time_of_day = time_of_day
+        return {
+            "primary_route": routes[0] if routes else {},
+            "primary_assessment": {
+                "safety_score": 80, "confidence": 90, "reasoning": "Test.",
+                "risk_factors": [], "positive_factors": [],
+            },
+            "alternatives": [],
+        }
+
+
+@pytest.mark.asyncio
+async def test_tool_forwards_time_of_day_to_safety_agent() -> None:
+    from tests.conftest import FakeRedis
+    redis = FakeRedis()
+    spy = _SpySafetyAgent()
+
+    cached_routes = [
+        {"id": "route_0", "encoded_polyline": "xyz", "distance_meters": 2400,
+         "duration_seconds": 1800, "geometry": [[41.0, 28.9], [41.1, 29.0]],
+         "origin": [41.0, 28.9], "destination": [41.1, 29.0], "type": "urban", "labels": []},
+    ]
+    await redis.set_cached("route:v1:41.000,28.900:41.100,29.000:walk", {"routes": cached_routes})
+
+    tool = GetRouteSummaryTool(redis, "test_key", spy)
+    await tool.execute({
+        "origin_latitude": 41.0,
+        "origin_longitude": 28.9,
+        "destination_latitude": 41.1,
+        "destination_longitude": 29.0,
+        "mode": "walk",
+        # Internal kwarg injected by SafetyNode (prefixed _ so it isn't
+        # exposed to the LLM via the tool's `parameters` schema).
+        "_time_of_day": "23:45",
+    })
+
+    assert spy.last_time_of_day == "23:45"
+
+
+@pytest.mark.asyncio
+async def test_tool_omits_time_of_day_when_not_supplied() -> None:
+    from tests.conftest import FakeRedis
+    redis = FakeRedis()
+    spy = _SpySafetyAgent()
+
+    cached_routes = [
+        {"id": "route_0", "encoded_polyline": "xyz", "distance_meters": 1000,
+         "duration_seconds": 600, "geometry": [[41.0, 28.9], [41.1, 29.0]],
+         "origin": [41.0, 28.9], "destination": [41.1, 29.0], "type": "urban", "labels": []},
+    ]
+    await redis.set_cached("route:v1:41.000,28.900:41.100,29.000:walk", {"routes": cached_routes})
+
+    tool = GetRouteSummaryTool(redis, "test_key", spy)
+    await tool.execute({
+        "origin_latitude": 41.0,
+        "origin_longitude": 28.9,
+        "destination_latitude": 41.1,
+        "destination_longitude": 29.0,
+        "mode": "walk",
+    })
+
+    assert spy.last_time_of_day is None

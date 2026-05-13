@@ -13,18 +13,25 @@ class SpeakTextUseCase {
 
   final TtsRepository _repository;
 
-  Future<void> call(SpeakTextParams params) =>
-      _repository.speak(params.text, voice: params.voice);
+  Future<void> call(SpeakTextParams params) => _repository.speak(
+        params.text,
+        voice: params.voice,
+        performancePrompt: params.performancePrompt,
+      );
 }
 
 class SpeakTextParams {
   const SpeakTextParams({
     required this.text,
     this.voice = GeminiVoice.defaultVoice,
+    this.performancePrompt = kDefaultGeminiTtsPerformancePrompt,
   });
 
-  final String      text;
+  final String text;
 
   /// The Gemini voice to use for this utterance.
   final GeminiVoice voice;
+
+  /// Tone / character instructions (Gemini TTS `prompt` field).
+  final String performancePrompt;
 }

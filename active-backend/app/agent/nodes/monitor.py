@@ -1,9 +1,14 @@
 from app.agent.graph import ActiveState
 from app.agent.prompts import build_context_dict, build_conversation_history, build_system_prompt
-from app.agent.runner import _build_user_message, clean_for_tts, extract_map_pins, unwrap_json_reply
+from app.agent.runner import _build_user_message, extract_map_pins, extract_tts_text, unwrap_json_reply
+from app.agent.tts_profile import derive_tts_profile
 from app.utils import logging as log
 
 _MONITOR_TOOLS = {"evaluate_context_rules", "get_user_profile"}
+
+# Sentinel the monitor LLM returns when it has decided there is nothing
+# worth saying. Documented in MONITOR_BLOCK of app/agent/prompts.py.
+NO_MESSAGE_SENTINEL = "__no_message__"
 
 
 async def monitor_node(state: ActiveState) -> dict:
@@ -15,7 +20,10 @@ async def monitor_node(state: ActiveState) -> dict:
     monitor_tools = {k: v for k, v in all_tools.items() if k in _MONITOR_TOOLS}
 
     location_name: str = state.get("location_name", "")  # type: ignore[assignment]
-    context = build_context_dict(packet, context_rules_output, location_name=location_name)
+    profile = state.get("user_profile")  # type: ignore[call-overload]
+    context = build_context_dict(
+        packet, context_rules_output, location_name=location_name, profile=profile,
+    )
     system_prompt = build_system_prompt("monitor", context)
     history = build_conversation_history(packet)
     user_message = _build_user_message(packet)
@@ -30,22 +38,44 @@ async def monitor_node(state: ActiveState) -> dict:
         tool_results.append({"tool": tool_name, "args": args, "result": result})
         return result
 
-    reply_text = await llm.generate_with_tool_loop(
+    raw_reply = await llm.generate_with_tool_loop(
         system_prompt=system_prompt,
         user_message=user_message,
         history=history,
         tool_executor=tool_executor,
         max_tokens=256,
     )
-    reply_text = unwrap_json_reply(reply_text)
+    raw_reply = unwrap_json_reply(raw_reply)
 
-    tts_text = clean_for_tts(reply_text)
+    reply_text, tts_text = extract_tts_text(raw_reply)
     map_pins = extract_map_pins(reply_text, tool_results)
+    voice_override = profile.voice if profile is not None else (
+        packet.preferences.voice if packet.preferences else None
+    )
+    tts_profile = derive_tts_profile("monitor", context_rules_output, voice_override)
 
-    log.AGENT.info(f"[MONITOR] Completed — reply={reply_text[:60]!r}")
+    # Phase D — detect the __no_message__ sentinel and blank out the user-
+    # facing fields. Exact match (post-strip) only — substring matches do
+    # NOT suppress, so a real reply that quotes the sentinel still surfaces.
+    suppress = (
+        reply_text.strip() == NO_MESSAGE_SENTINEL
+        or tts_text.strip() == NO_MESSAGE_SENTINEL
+    )
+    if suppress:
+        log.AGENT.info("[MONITOR] No-message sentinel — suppressing response")
+        reply_text = ""
+        tts_text = ""
+        map_pins = []
+
+    log.AGENT.info(
+        f"[MONITOR] Completed — suppress={suppress} reply={reply_text[:60]!r} voice={tts_profile.voice}"
+    )
     return {
         "reply_text": reply_text,
         "tts_text": tts_text,
+        "voice": tts_profile.voice,
+        "performance_prompt": tts_profile.performance_prompt,
+        "suppress": suppress,
         "map_pins": map_pins,
         "tool_results": tool_results,
         "system_prompt": system_prompt,

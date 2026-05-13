@@ -30,6 +30,10 @@ class ProcessResponseModel with _$ProcessResponseModel {
     /// Optional backend-selected voice preset for TTS.
     @JsonKey(name: 'voice') String? voice,
 
+    /// Optional natural-language tone instruction for Gemini TTS, derived
+    /// per-turn from mode + ContextRulesTool signals + user preference.
+    @JsonKey(name: 'performance_prompt') String? performancePrompt,
+
     /// Places the agent mentioned or discovered; destined for the map.
     @JsonKey(name: 'map_pins') @Default(<MapPinModel>[]) List<MapPinModel> mapPins,
 

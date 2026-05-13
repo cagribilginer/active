@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:active/features/navigation/data/models/route_result.dart';
@@ -25,7 +26,10 @@ class SafeRoutingService implements RoutingService {
       destLat: destLat,
       destLng: destLng,
     );
-    return response.primaryRoute.toRouteResult();
+    return response.primaryRoute.toRouteResult(
+      origin: LatLng(originLat, originLng),
+      destination: LatLng(destLat, destLng),
+    );
   }
 
   /// Full response including safety scores and alternatives.
@@ -45,6 +49,7 @@ class SafeRoutingService implements RoutingService {
         'destination_coords': [destLat, destLng],
         'destination_name': destinationName,
         'mode': mode,
+        'time_of_day': _currentTimeOfDay(),
       },
       options: Options(
         headers: {
@@ -55,4 +60,14 @@ class SafeRoutingService implements RoutingService {
     );
     return SafeNavigateResponse.fromJson(response.data!);
   }
+}
+
+/// Format the device's current local time as HH:MM (24h) for the backend
+/// safety scorer. Stays in the user's timezone so day/night context lines up
+/// with where the user actually is.
+String _currentTimeOfDay() {
+  final now = DateTime.now();
+  final hh = now.hour.toString().padLeft(2, '0');
+  final mm = now.minute.toString().padLeft(2, '0');
+  return '$hh:$mm';
 }

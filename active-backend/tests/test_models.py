@@ -79,6 +79,36 @@ def test_agent_response_serialization() -> None:
     assert restored.mode == response.mode
     assert restored.reply_text == response.reply_text
     assert restored.tts_text == response.tts_text
+    assert restored.voice is None
+    assert restored.performance_prompt is None
     assert len(restored.map_pins) == 1
     assert restored.map_pins[0].place_id == "ChIJy5JKYE65yhQRbNhkMtBBv2M"
     assert restored.processing_time_ms == 342
+
+
+def test_agent_response_serialization_with_tts_profile() -> None:
+    response = AgentResponse(
+        request_id="req_test_002",
+        mode="companion",
+        reply_text="That's the Hagia Sophia ahead.",
+        tts_text="The Hagia Sophia is right ahead.",
+        voice="Callirrhoe",
+        performance_prompt="Warm, slightly playful — speak with expressive intonation.",
+        processing_time_ms=421,
+        timestamp="2026-04-12T15:32:10Z",
+    )
+
+    json_str = response.model_dump_json()
+    restored = AgentResponse.model_validate_json(json_str)
+
+    assert restored.voice == "Callirrhoe"
+    assert restored.performance_prompt == "Warm, slightly playful — speak with expressive intonation."
+
+
+def test_user_preferences_voice_field() -> None:
+    from app.models.context_packet import UserPreferences
+
+    prefs = UserPreferences(voice="Kore")
+    assert prefs.voice == "Kore"
+    # Default is None — backwards-compatible with existing clients.
+    assert UserPreferences().voice is None

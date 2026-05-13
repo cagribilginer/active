@@ -10,7 +10,7 @@
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `user_id` | string | ✅ | Unique identifier for the user. Used to look up profile and persist history. |
+| `user_id` | string | ✅ | Unique identifier for the user. **MUST equal the `sub` claim of the JWT in `Authorization: Bearer ...`** — the backend rejects mismatched requests with `403 user_id_mismatch` (Phase D identity binding). The legacy API-key auth path treats this field as informational only; it is never used to bind identity. |
 | `session_id` | string | ✅ | Identifies a continuous usage session (one walk, one exploration). Resets when the user explicitly starts a new session or after 2h of inactivity. Used for conversation history grouping. |
 | `request_id` | string | ✅ | UUID for this specific request. Used for logging, deduplication, and tracing. |
 | `timestamp` | string (ISO 8601) | ✅ | When the mobile client created this packet. UTC. |
@@ -65,14 +65,28 @@
 |---|---|---|---|
 | `history` | array | ❌ | Recent conversation turns from this session. Each entry: `{ "role": "user" | "assistant", "text": "..." }`. Mobile client sends last 5–10 turns. Backend also reads from `chat_history` table if needed for longer context. |
 
-### User Preferences (Client-Side Cache)
+### User Preferences
+
+> **Phase C — source of truth has shifted.** The canonical profile lives in
+> Supabase (`profiles.profile_data` JSON column, written by the Flutter
+> profile screen). The backend reads it server-side in the pre-graph stage
+> (cached in Redis for 10 min) and uses it as the authoritative source for
+> interests / avoidances / pace / health conditions / dietary needs /
+> likes / dislikes / voice. The `preferences` block on the packet is
+> retained for backward compatibility but **only `safety_routing` is read
+> from it** — that field is per-request and must stay fresh. The other
+> fields are accepted by the schema and silently ignored on read (the
+> backend only consults them as a defensive fallback when the Supabase
+> fetch returned `None`).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `preferences` | object | ❌ | Lightweight client-side copy of known preferences. The backend has the full profile in Supabase but this avoids an extra DB read on every request when basic prefs are already known. |
-| `preferences.interests` | string[] | ❌ | e.g. `["history", "street_food", "photography"]` |
-| `preferences.avoidances` | string[] | ❌ | e.g. `["crowded_places", "spicy_food"]` |
-| `preferences.pace` | string | ❌ | `relaxed`, `moderate`, or `fast` |
+| `preferences` | object | ❌ | Inline preferences block. Optional under Phase C; future clients may omit it entirely. |
+| `preferences.safety_routing` | bool | ❌ | **Authoritative on the packet.** When `true` (default), the backend may route safety-related queries to the SafetyNode and surface scored routes via `route_data`. When `false`, safety routing is fully bypassed — safety questions are answered conversationally and `route_data` is never returned. The mobile client uses direct Google routing for the Navigate button in that case. Per-request semantics — toggling this in the Flutter UI must take effect immediately. |
+| `preferences.interests` | string[] | ❌ | **Deprecated read-side.** Canonical source: Supabase `profiles.profile_data.travelPersona.interests[*].label`. Backend ignores this on read unless the Supabase fetch returned `None`. |
+| `preferences.avoidances` | string[] | ❌ | **Deprecated read-side.** Canonical source: Supabase `profiles.profile_data.preferences.avoidances`. |
+| `preferences.pace` | string | ❌ | **Deprecated read-side.** Canonical source: Supabase `profiles.profile_data.travelPersona.pace` (`Slow` / `Balanced` / `Fast`, normalised to `slow` / `moderate` / `fast` server-side). |
+| `preferences.voice` | string | ❌ | **Deprecated read-side.** Canonical source: Supabase `profiles.profile_data.preferences.voice`. Optional Gemini 3.1 Flash TTS speaker override (e.g. `"Callirrhoe"`, `"Kore"`). When unset, the backend defaults to `Callirrhoe`. Unknown names are tolerated by the frontend parser. |
 
 ---
 

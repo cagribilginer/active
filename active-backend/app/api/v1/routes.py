@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.agent.graph import active_graph
@@ -24,6 +24,13 @@ _MAX_PAYLOAD_BYTES = 100 * 1024   # 100 KB
 _MAX_HISTORY_TURNS = 50
 _TRIM_HISTORY_TO = 20
 _MAX_TEXT_CHARS = 2000
+
+# Phase D — authenticated identity sentinels that signal "no real user
+# context" (dev mode, legacy API-key shared-secret, test bypass). Requests
+# with one of these as `request.state.user_id` skip the strict packet
+# user_id check; everything else (i.e. real JWT-derived sub claims) must
+# match `packet.user_id` exactly or we return 403.
+_LOOSE_AUTH_IDS: frozenset[str] = frozenset({"dev-user", "api-key-user", "test-user"})
 
 
 async def _store_session_memory(memory_service: object, packet: ContextPacket, reply_text: str) -> None:
@@ -64,6 +71,29 @@ async def process_request(
             content={"error": "payload_too_large", "detail": "Request body must not exceed 100KB"},
         )
 
+    # ── Identity binding (Phase D) ────────────────────────────────────────────
+    # The auth dependency wrote a verified id into `request.state.user_id`.
+    # Reject any packet whose body-claimed `user_id` disagrees — that's
+    # either a bug or a deliberate attempt to splice another user's memory
+    # / profile / chat history into this request.
+    auth_user_id: str = (getattr(request.state, "user_id", "") or "").strip()
+    if (
+        auth_user_id
+        and auth_user_id not in _LOOSE_AUTH_IDS
+        and auth_user_id != packet.user_id
+    ):
+        log.API.warning(
+            f"[AUTH] user_id mismatch: auth={auth_user_id!r} packet={packet.user_id!r} "
+            f"request_id={packet.request_id} session_id={packet.session_id}"
+        )
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "user_id_mismatch",
+                "detail": "Authenticated identity does not match packet.user_id",
+            },
+        )
+
     # ── Input sanitisation ────────────────────────────────────────────────────
     if len(packet.history) > _MAX_HISTORY_TURNS:
         log.API.warning(
@@ -93,8 +123,9 @@ async def process_request(
         )
 
     try:
-        # ── Pre-graph: context rules + reverse geocode (parallel) ────────────
+        # ── Pre-graph: context rules + geocode + profile (parallel) ──────────
         context_rules_tool = request.app.state.tools["evaluate_context_rules"]
+        supabase = request.app.state.supabase
         context_rules_coro = context_rules_tool.execute({
             "step_count": packet.physical.step_count,
             "time_of_day": packet.physical.time_of_day,
@@ -104,9 +135,23 @@ async def process_request(
             "longitude": packet.location.longitude,
         })
         geocode_coro = reverse_geocode(packet.location.latitude, packet.location.longitude)
-        context_rules_output, location_name = await asyncio.gather(
-            context_rules_coro, geocode_coro
+        profile_coro = supabase.get_user_profile_cached(packet.user_id, redis)
+        # Suppress profile errors so a Supabase blip doesn't take the request
+        # down — nodes degrade gracefully to packet.preferences when profile
+        # is None.
+        context_rules_output, location_name, user_profile_result = await asyncio.gather(
+            context_rules_coro, geocode_coro, profile_coro, return_exceptions=True
         )
+        if isinstance(context_rules_output, BaseException):
+            raise context_rules_output
+        if isinstance(location_name, BaseException):
+            log.API.warning(f"reverse_geocode failed: {location_name}")
+            location_name = ""
+        if isinstance(user_profile_result, BaseException):
+            log.API.warning(f"profile fetch failed: {user_profile_result}")
+            user_profile = None
+        else:
+            user_profile = user_profile_result
 
         # ── Graph invocation ──────────────────────────────────────────────────
         final_state = await active_graph.ainvoke({
@@ -117,36 +162,50 @@ async def process_request(
             "safety_agent": request.app.state.safety_agent,
             "context_rules_output": context_rules_output,
             "location_name": location_name,
+            "user_profile": user_profile,
             "mode": "",
             "memory_context": "none",
             "system_prompt": "",
             "tool_results": [],
             "reply_text": "",
             "tts_text": "",
+            "voice": None,
+            "performance_prompt": None,
+            "suppress": False,
             "map_pins": [],
             "route_data": None,
+            "route_intent": None,
         })
 
         mode = final_state["mode"]
         reply_text = final_state["reply_text"]
         tts_text = final_state["tts_text"]
+        voice = final_state.get("voice")
+        performance_prompt = final_state.get("performance_prompt")
+        suppress = bool(final_state.get("suppress", False))
         map_pins = final_state["map_pins"]
         tool_results = final_state["tool_results"]
         route_data_raw = final_state.get("route_data")
+        route_intent_raw = final_state.get("route_intent")
 
         # ── Assemble response ─────────────────────────────────────────────────
         import datetime
-        from app.models.agent_response import RouteData
+        from app.models.agent_response import RouteData, RouteIntent
 
         processing_time_ms = int((time.monotonic() - start_ms) * 1000)
         route_data = RouteData(**route_data_raw) if route_data_raw else None
+        route_intent = RouteIntent(**route_intent_raw) if route_intent_raw else None
         response = AgentResponse(
             request_id=packet.request_id,
             mode=mode,  # type: ignore[arg-type]
             reply_text=reply_text,
             tts_text=tts_text,
+            voice=voice,
+            performance_prompt=performance_prompt,
+            suppress=suppress,
             map_pins=map_pins,
             route_data=route_data,
+            route_intent=route_intent,
             processing_time_ms=processing_time_ms,
             timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         )
@@ -161,10 +220,15 @@ async def process_request(
         places_tool = request.app.state.tools.get("get_place_details")
         memory_service = request.app.state.memory_service
 
-        background_tasks.add_task(persist_conversation_turn, supabase, packet, response)
+        # Phase D — when monitor returns __no_message__ the response is a
+        # no-op for the user; do NOT pollute chat_history or Qdrant with a
+        # bogus turn. Profile updates from tool calls (if any) are still
+        # legitimate because they're driven by tool_results, not reply_text.
+        if not suppress:
+            background_tasks.add_task(persist_conversation_turn, supabase, packet, response)
+            background_tasks.add_task(_store_session_memory, memory_service, packet, reply_text)
         background_tasks.add_task(update_profile_from_conversation, supabase, packet.user_id, tool_results)
-        background_tasks.add_task(_store_session_memory, memory_service, packet, reply_text)
-        if places_tool is not None:
+        if places_tool is not None and reply_text:
             background_tasks.add_task(precache_mentioned_places, places_tool, response.reply_text)
 
         return response
@@ -185,6 +249,40 @@ async def process_request(
 
     finally:
         await redis.release_lock(lock_key)
+
+
+@router.delete(
+    "/profile/cache",
+    status_code=204,
+    dependencies=[Depends(require_supabase_user)],
+)
+async def invalidate_profile_cache(request: Request) -> Response:
+    """Bust the cached profile for the authenticated user.
+
+    The Flutter Profile screen writes ``profile_data`` directly to
+    Supabase; the backend's Redis cache (TTL 10 min) doesn't know about
+    that write and would keep serving the stale row for up to 10 minutes.
+    The client calls this endpoint right after a successful profile save
+    so the very next /v1/process invocation sees fresh data.
+
+    Identity is taken exclusively from ``request.state.user_id`` (set by
+    the auth dependency). The endpoint deletes only the authenticated
+    user's key — there is no query/body parameter that can redirect the
+    delete to another user's cache. Idempotent: a missing key returns 204
+    quietly.
+    """
+    user_id = (getattr(request.state, "user_id", "") or "").strip()
+    if not user_id:
+        # Defensive — require_supabase_user always populates this; if it
+        # didn't, treat as unauthorised rather than guess.
+        return JSONResponse(
+            status_code=401,
+            content={"error": "unauthorized", "detail": "no authenticated user_id"},
+        )
+    redis = request.app.state.redis
+    await redis.delete_cached(f"profile:{user_id}")
+    log.API.info(f"[CACHE] Invalidated profile cache for user_id={user_id}")
+    return Response(status_code=204)
 
 
 @router.get("/health")

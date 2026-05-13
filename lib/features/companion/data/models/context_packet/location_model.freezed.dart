@@ -12,7 +12,8 @@ part of 'location_model.dart';
 T _$identity<T>(T value) => value;
 
 final _privateConstructorUsedError = UnsupportedError(
-    'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models');
+  'It seems like you constructed your class using `MyClass._()`. This constructor is only meant to be used by freezed and you are not supposed to need it nor use it.\nPlease check the documentation here for more information: https://github.com/rrousselGit/freezed#adding-getters-and-methods-to-our-models',
+);
 
 LocationModel _$LocationModelFromJson(Map<String, dynamic> json) {
   return _LocationModel.fromJson(json);
@@ -37,8 +38,12 @@ mixin _$LocationModel {
   @JsonKey(name: 'speed_mps')
   double get speedMps => throw _privateConstructorUsedError;
 
+  /// Serializes this LocationModel to a JSON map.
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
-  @JsonKey(ignore: true)
+
+  /// Create a copy of LocationModel
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
   $LocationModelCopyWith<LocationModel> get copyWith =>
       throw _privateConstructorUsedError;
 }
@@ -46,15 +51,17 @@ mixin _$LocationModel {
 /// @nodoc
 abstract class $LocationModelCopyWith<$Res> {
   factory $LocationModelCopyWith(
-          LocationModel value, $Res Function(LocationModel) then) =
-      _$LocationModelCopyWithImpl<$Res, LocationModel>;
+    LocationModel value,
+    $Res Function(LocationModel) then,
+  ) = _$LocationModelCopyWithImpl<$Res, LocationModel>;
   @useResult
-  $Res call(
-      {double latitude,
-      double longitude,
-      @JsonKey(name: 'accuracy_meters') double accuracyMeters,
-      double heading,
-      @JsonKey(name: 'speed_mps') double speedMps});
+  $Res call({
+    double latitude,
+    double longitude,
+    @JsonKey(name: 'accuracy_meters') double accuracyMeters,
+    double heading,
+    @JsonKey(name: 'speed_mps') double speedMps,
+  });
 }
 
 /// @nodoc
@@ -67,6 +74,8 @@ class _$LocationModelCopyWithImpl<$Res, $Val extends LocationModel>
   // ignore: unused_field
   final $Res Function($Val) _then;
 
+  /// Create a copy of LocationModel
+  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -76,28 +85,31 @@ class _$LocationModelCopyWithImpl<$Res, $Val extends LocationModel>
     Object? heading = null,
     Object? speedMps = null,
   }) {
-    return _then(_value.copyWith(
-      latitude: null == latitude
-          ? _value.latitude
-          : latitude // ignore: cast_nullable_to_non_nullable
-              as double,
-      longitude: null == longitude
-          ? _value.longitude
-          : longitude // ignore: cast_nullable_to_non_nullable
-              as double,
-      accuracyMeters: null == accuracyMeters
-          ? _value.accuracyMeters
-          : accuracyMeters // ignore: cast_nullable_to_non_nullable
-              as double,
-      heading: null == heading
-          ? _value.heading
-          : heading // ignore: cast_nullable_to_non_nullable
-              as double,
-      speedMps: null == speedMps
-          ? _value.speedMps
-          : speedMps // ignore: cast_nullable_to_non_nullable
-              as double,
-    ) as $Val);
+    return _then(
+      _value.copyWith(
+            latitude: null == latitude
+                ? _value.latitude
+                : latitude // ignore: cast_nullable_to_non_nullable
+                      as double,
+            longitude: null == longitude
+                ? _value.longitude
+                : longitude // ignore: cast_nullable_to_non_nullable
+                      as double,
+            accuracyMeters: null == accuracyMeters
+                ? _value.accuracyMeters
+                : accuracyMeters // ignore: cast_nullable_to_non_nullable
+                      as double,
+            heading: null == heading
+                ? _value.heading
+                : heading // ignore: cast_nullable_to_non_nullable
+                      as double,
+            speedMps: null == speedMps
+                ? _value.speedMps
+                : speedMps // ignore: cast_nullable_to_non_nullable
+                      as double,
+          )
+          as $Val,
+    );
   }
 }
 
@@ -105,16 +117,18 @@ class _$LocationModelCopyWithImpl<$Res, $Val extends LocationModel>
 abstract class _$$LocationModelImplCopyWith<$Res>
     implements $LocationModelCopyWith<$Res> {
   factory _$$LocationModelImplCopyWith(
-          _$LocationModelImpl value, $Res Function(_$LocationModelImpl) then) =
-      __$$LocationModelImplCopyWithImpl<$Res>;
+    _$LocationModelImpl value,
+    $Res Function(_$LocationModelImpl) then,
+  ) = __$$LocationModelImplCopyWithImpl<$Res>;
   @override
   @useResult
-  $Res call(
-      {double latitude,
-      double longitude,
-      @JsonKey(name: 'accuracy_meters') double accuracyMeters,
-      double heading,
-      @JsonKey(name: 'speed_mps') double speedMps});
+  $Res call({
+    double latitude,
+    double longitude,
+    @JsonKey(name: 'accuracy_meters') double accuracyMeters,
+    double heading,
+    @JsonKey(name: 'speed_mps') double speedMps,
+  });
 }
 
 /// @nodoc
@@ -122,9 +136,12 @@ class __$$LocationModelImplCopyWithImpl<$Res>
     extends _$LocationModelCopyWithImpl<$Res, _$LocationModelImpl>
     implements _$$LocationModelImplCopyWith<$Res> {
   __$$LocationModelImplCopyWithImpl(
-      _$LocationModelImpl _value, $Res Function(_$LocationModelImpl) _then)
-      : super(_value, _then);
+    _$LocationModelImpl _value,
+    $Res Function(_$LocationModelImpl) _then,
+  ) : super(_value, _then);
 
+  /// Create a copy of LocationModel
+  /// with the given fields replaced by the non-null parameter values.
   @pragma('vm:prefer-inline')
   @override
   $Res call({
@@ -134,40 +151,43 @@ class __$$LocationModelImplCopyWithImpl<$Res>
     Object? heading = null,
     Object? speedMps = null,
   }) {
-    return _then(_$LocationModelImpl(
-      latitude: null == latitude
-          ? _value.latitude
-          : latitude // ignore: cast_nullable_to_non_nullable
-              as double,
-      longitude: null == longitude
-          ? _value.longitude
-          : longitude // ignore: cast_nullable_to_non_nullable
-              as double,
-      accuracyMeters: null == accuracyMeters
-          ? _value.accuracyMeters
-          : accuracyMeters // ignore: cast_nullable_to_non_nullable
-              as double,
-      heading: null == heading
-          ? _value.heading
-          : heading // ignore: cast_nullable_to_non_nullable
-              as double,
-      speedMps: null == speedMps
-          ? _value.speedMps
-          : speedMps // ignore: cast_nullable_to_non_nullable
-              as double,
-    ));
+    return _then(
+      _$LocationModelImpl(
+        latitude: null == latitude
+            ? _value.latitude
+            : latitude // ignore: cast_nullable_to_non_nullable
+                  as double,
+        longitude: null == longitude
+            ? _value.longitude
+            : longitude // ignore: cast_nullable_to_non_nullable
+                  as double,
+        accuracyMeters: null == accuracyMeters
+            ? _value.accuracyMeters
+            : accuracyMeters // ignore: cast_nullable_to_non_nullable
+                  as double,
+        heading: null == heading
+            ? _value.heading
+            : heading // ignore: cast_nullable_to_non_nullable
+                  as double,
+        speedMps: null == speedMps
+            ? _value.speedMps
+            : speedMps // ignore: cast_nullable_to_non_nullable
+                  as double,
+      ),
+    );
   }
 }
 
 /// @nodoc
 @JsonSerializable()
 class _$LocationModelImpl implements _LocationModel {
-  const _$LocationModelImpl(
-      {required this.latitude,
-      required this.longitude,
-      @JsonKey(name: 'accuracy_meters') required this.accuracyMeters,
-      required this.heading,
-      @JsonKey(name: 'speed_mps') required this.speedMps});
+  const _$LocationModelImpl({
+    required this.latitude,
+    required this.longitude,
+    @JsonKey(name: 'accuracy_meters') required this.accuracyMeters,
+    required this.heading,
+    @JsonKey(name: 'speed_mps') required this.speedMps,
+  });
 
   factory _$LocationModelImpl.fromJson(Map<String, dynamic> json) =>
       _$$LocationModelImplFromJson(json);
@@ -215,12 +235,20 @@ class _$LocationModelImpl implements _LocationModel {
                 other.speedMps == speedMps));
   }
 
-  @JsonKey(ignore: true)
+  @JsonKey(includeFromJson: false, includeToJson: false)
   @override
   int get hashCode => Object.hash(
-      runtimeType, latitude, longitude, accuracyMeters, heading, speedMps);
+    runtimeType,
+    latitude,
+    longitude,
+    accuracyMeters,
+    heading,
+    speedMps,
+  );
 
-  @JsonKey(ignore: true)
+  /// Create a copy of LocationModel
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
   @override
   @pragma('vm:prefer-inline')
   _$$LocationModelImplCopyWith<_$LocationModelImpl> get copyWith =>
@@ -228,48 +256,48 @@ class _$LocationModelImpl implements _LocationModel {
 
   @override
   Map<String, dynamic> toJson() {
-    return _$$LocationModelImplToJson(
-      this,
-    );
+    return _$$LocationModelImplToJson(this);
   }
 }
 
 abstract class _LocationModel implements LocationModel {
-  const factory _LocationModel(
-      {required final double latitude,
-      required final double longitude,
-      @JsonKey(name: 'accuracy_meters') required final double accuracyMeters,
-      required final double heading,
-      @JsonKey(name: 'speed_mps')
-      required final double speedMps}) = _$LocationModelImpl;
+  const factory _LocationModel({
+    required final double latitude,
+    required final double longitude,
+    @JsonKey(name: 'accuracy_meters') required final double accuracyMeters,
+    required final double heading,
+    @JsonKey(name: 'speed_mps') required final double speedMps,
+  }) = _$LocationModelImpl;
 
   factory _LocationModel.fromJson(Map<String, dynamic> json) =
       _$LocationModelImpl.fromJson;
 
-  @override
-
   /// WGS-84 latitude in decimal degrees.
-  double get latitude;
   @override
+  double get latitude;
 
   /// WGS-84 longitude in decimal degrees.
-  double get longitude;
   @override
+  double get longitude;
 
   /// Estimated horizontal accuracy radius in metres.
+  @override
   @JsonKey(name: 'accuracy_meters')
   double get accuracyMeters;
-  @override
 
   /// True-north compass heading in degrees (0–360).
-  double get heading;
   @override
+  double get heading;
 
   /// Ground speed in metres per second.
+  @override
   @JsonKey(name: 'speed_mps')
   double get speedMps;
+
+  /// Create a copy of LocationModel
+  /// with the given fields replaced by the non-null parameter values.
   @override
-  @JsonKey(ignore: true)
+  @JsonKey(includeFromJson: false, includeToJson: false)
   _$$LocationModelImplCopyWith<_$LocationModelImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }

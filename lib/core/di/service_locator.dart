@@ -2,6 +2,7 @@ import 'package:active/core/config/app_env.dart';
 import 'package:active/core/session/session_service.dart';
 import 'package:active/features/companion/data/repositories/ai_agent_repository_impl.dart';
 import 'package:active/features/companion/domain/repositories/ai_agent_repository.dart';
+import 'package:active/features/profile/data/services/profile_cache_client.dart';
 import 'package:active/features/health/data/datasources/health_kit_datasource.dart';
 import 'package:active/features/health/data/repositories/health_repository_impl.dart';
 import 'package:active/features/health/domain/repositories/health_repository.dart';
@@ -9,7 +10,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:active/features/voice/data/datasources/google_cloud_stt_datasource.dart';
-import 'package:active/features/voice/data/repositories/google_cloud_tts_repository_impl.dart';
+import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
+import 'package:active/features/voice/data/repositories/gemini_tts_repository_impl.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/ar_experience/data/datasources/ar_native_datasource.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
@@ -75,6 +77,7 @@ Future<void> setupServiceLocator() async {
   _setupCloudTts();
   _setupVoiceRepository();
   _setupAIAgentRepository();
+  _setupProfileCacheClient();
   _setupHealthRepository();
   _setupUserProfileRepository();
   _setupAdaptiveUiRepository();
@@ -170,6 +173,17 @@ void _setupAIAgentRepository() {
     ),
   );
   debugPrint('✅ [DI] AIAgentRepository registered');
+}
+
+/// Register [ProfileCacheClient]. Tells the backend to drop its Redis cache
+/// of the user's profile after a successful Supabase write so the next
+/// /v1/process call uses fresh preferences instead of the (up to) 10-min
+/// stale row. Depends on the shared [Dio]; call AFTER [_setupDio].
+void _setupProfileCacheClient() {
+  getIt.registerLazySingleton<ProfileCacheClient>(
+    () => ProfileCacheClient(dio: getIt<Dio>()),
+  );
+  debugPrint('✅ [DI] ProfileCacheClient registered');
 }
 
 /// Register AR feature repositories
@@ -274,18 +288,14 @@ void _setupHttpClient() {
   getIt.registerSingleton<http.Client>(http.Client());
 }
 
-/// Register Google Cloud TTS (gRPC SynthesizeSpeech, MP3 file playback) + repository.
-///
-/// Service account JSON: `assets/keys/gcp_credentials.json`.
+/// Register Gemini 3.1 Flash TTS (Google AI Studio REST) + [GeminiTtsRepositoryImpl].
 void _setupCloudTts() {
-  getIt.registerLazySingleton<GoogleCloudTtsRepositoryImpl>(
-    () => GoogleCloudTtsRepositoryImpl(httpClient: getIt<http.Client>()),
-  );
-
   getIt.registerLazySingleton<TtsRepository>(
-    () => getIt<GoogleCloudTtsRepositoryImpl>(),
+    () => GeminiTtsRepositoryImpl(
+      datasource: GeminiTtsDatasource(client: getIt<http.Client>()),
+    ),
   );
-  debugPrint('✅ [DI] GoogleCloudTtsRepository (SynthesizeSpeech MP3) registered');
+  debugPrint('✅ [DI] GeminiTtsRepository (gemini-3.1-flash-tts-preview) registered');
 }
 
 /// Register Voice / STT feature repositories.

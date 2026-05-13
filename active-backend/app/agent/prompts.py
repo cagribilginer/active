@@ -1,9 +1,33 @@
 import re
 
 from app.models.context_packet import ContextPacket
+from app.models.db_models import UserProfileRow
 
 _PLACE_ID_RE = re.compile(r"\bCh[IJ][A-Za-z0-9_\-]{10,}\b")
 _MAX_RECENT_PLACE_IDS = 8
+
+# Appended only to companion and monitor system prompts. Invites the LLM to
+# embed Gemini-documented audio cue tags inline. Backend strips these from
+# reply_text but preserves them in tts_text so the synthesizer renders them
+# as non-verbal sounds. See app/agent/runner.py EMOTION_TAGS for the
+# whitelist (must stay in sync with the list below).
+EMOTION_TAG_INSTRUCTION = """SPOKEN EXPRESSIVITY (optional, use sparingly):
+
+To make your reply sound more natural when spoken aloud, you MAY embed audio-cue tags inline in your text. The text-to-speech engine renders these as non-verbal sounds (a laugh, a sigh) rather than reading them literally. The chat bubble shown to the user has these tags stripped automatically — so the same single response covers both display and audio.
+
+ALLOWED TAGS (use ONLY these — anything else will be stripped before synthesis):
+  [amazed]   [crying]    [curious]    [excited]
+  [sighs]    [gasp]      [giggles]    [laughs]
+  [mischievously]  [panicked]  [sarcastic]  [serious]
+  [shouting] [tired]     [trembling]  [whispers]
+
+Rules:
+- At most one or two tags per reply. They are seasoning, not punctuation.
+- Place a tag adjacent to the words it colors, e.g. "That's wild! [laughs] You should have seen the line."
+- Do not narrate the tag in surrounding prose ("I laughed [laughs]" is redundant — pick one).
+- Skip tags entirely when the moment doesn't call for one. Neutral replies are fine.
+- Never put tags inside lists, place names, code, or quoted speech."""
+
 
 # ── Shared preamble ───────────────────────────────────────────────────────────
 
@@ -38,6 +62,10 @@ Current context (injected at runtime):
 - User interests: {interests}
 - User avoidances: {avoidances}
 - Pace preference: {pace}
+- Health conditions: {health_conditions}
+- Dietary needs: {dietary_needs}
+- User likes / favorites: {likes}
+- User dislikes / things to avoid: {dislikes}
 - Places already mentioned this session: {recently_mentioned_place_ids}
 - Relevant memories from past sessions: {memory_context}
 
@@ -73,6 +101,14 @@ You are in companion mode. The user wants to have a conversation, not just get i
 
 CRITICAL — Tool use rule:
 Whenever the user asks for a recommendation, suggestion, or "what's good/nearby/around here", you MUST call search_nearby_places BEFORE composing your reply. Never guess or fabricate place names. If search_nearby_places returns results, optionally call get_place_details on the top 1-3 to get richer detail. Only after seeing real results should you craft your recommendation. If the search returns nothing useful, say so honestly.
+
+CRITICAL — Route / directions / navigation tool use rule:
+Whenever the user asks for directions, a route, the way to a place, "how do I get to X", "navigate / take me / walk to X", or asks the duration / distance to a destination — anything that implies they want to GO somewhere — you MUST resolve the destination and call get_route_summary BEFORE answering. Steps:
+  1. If you do not already have the destination's coordinates, call search_nearby_places (or get_place_details when a place_id is known) to resolve them.
+  2. Call get_route_summary with destination_latitude, destination_longitude, and the user's origin coordinates from [USER CURRENT COORDINATES] (always provided in the user message). Use mode "walk" unless the user specified otherwise.
+  3. If the tool returns "Route safety scoring is disabled for this user", DO NOT mention this internal message and DO NOT apologise. The system has already captured the destination so the mobile client can draw a plain route polyline on the AR mini-map. Just answer the user conversationally with the destination, distance, and walking duration you already have, and confirm the route is now showing on their map.
+  4. Otherwise, mention duration and distance naturally in your reply.
+NEVER skip get_route_summary for a route / direction / navigation request. The mobile client depends on this call to render the polyline — without it the user gets a reply with no visible route.
 
 Response guidelines:
 - Respond in 3–8 sentences. Be generous but not rambling. Match the energy they're giving you.
@@ -159,11 +195,35 @@ def build_context_dict(
     context_rules_output: dict,
     memory_context: str = "none",
     location_name: str = "",
+    profile: UserProfileRow | None = None,
 ) -> dict:
-    """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting."""
+    """Extract all template variables into a flat dict for SHARED_PREAMBLE formatting.
+
+    Phase C: profile data comes from Supabase (``profiles.profile_data``,
+    fetched pre-graph). The packet's ``preferences`` block is only consulted
+    as a defensive fallback when ``profile`` is ``None`` (e.g. Supabase
+    blip) — the canonical source is the server-side profile.
+    """
     weather = packet.physical.weather
-    prefs = packet.preferences
     recent_ids = extract_recently_mentioned_place_ids(packet)
+
+    if profile is not None:
+        interests = profile.interests
+        avoidances = profile.avoidances
+        pace = profile.pace_preference
+        health_conditions = profile.health_conditions
+        dietary_needs = profile.dietary_needs
+        likes = profile.likes
+        dislikes = profile.dislikes
+    else:
+        prefs = packet.preferences
+        interests = list(prefs.interests) if (prefs and prefs.interests) else []
+        avoidances = list(prefs.avoidances) if (prefs and prefs.avoidances) else []
+        pace = (prefs.pace if (prefs and prefs.pace) else "moderate")
+        health_conditions = []
+        dietary_needs = []
+        likes = []
+        dislikes = []
 
     return {
         "latitude": packet.location.latitude,
@@ -175,9 +235,13 @@ def build_context_dict(
         "step_count": packet.physical.step_count if packet.physical.step_count is not None else "unknown",
         "fatigue_level": context_rules_output.get("fatigue_level", "unknown"),
         "safety_note": context_rules_output.get("safety_note", "none"),
-        "interests": ", ".join(prefs.interests) if (prefs and prefs.interests) else "not specified",
-        "avoidances": ", ".join(prefs.avoidances) if (prefs and prefs.avoidances) else "none",
-        "pace": prefs.pace if (prefs and prefs.pace) else "moderate",
+        "interests": ", ".join(interests) if interests else "not specified",
+        "avoidances": ", ".join(avoidances) if avoidances else "none",
+        "pace": pace,
+        "health_conditions": ", ".join(health_conditions) if health_conditions else "none",
+        "dietary_needs": ", ".join(dietary_needs) if dietary_needs else "none",
+        "likes": ", ".join(likes) if likes else "none",
+        "dislikes": ", ".join(dislikes) if dislikes else "none",
         "recently_mentioned_place_ids": ", ".join(recent_ids) if recent_ids else "none",
         "memory_context": memory_context,
     }
@@ -198,7 +262,13 @@ def extract_recently_mentioned_place_ids(packet: ContextPacket) -> list[str]:
 
 
 def build_system_prompt(mode: str, context: dict) -> str:
-    """Combine shared preamble with the mode-specific block."""
+    """Combine shared preamble with the mode-specific block.
+
+    Companion and monitor modes get the EMOTION_TAG_INSTRUCTION appended;
+    informational and safety modes do not, to avoid Gemini classifier
+    false-rejections on serious/factual content and to keep those replies
+    tonally neutral.
+    """
     preamble = SHARED_PREAMBLE.format(**context)
     if mode == "informational":
         mode_block = INFORMATIONAL_BLOCK
@@ -208,7 +278,8 @@ def build_system_prompt(mode: str, context: dict) -> str:
         mode_block = SAFETY_BLOCK
     else:
         mode_block = COMPANION_BLOCK
-    return f"{preamble}\n\n{mode_block}"
+    suffix = f"\n\n{EMOTION_TAG_INSTRUCTION}" if mode in ("companion", "monitor") else ""
+    return f"{preamble}\n\n{mode_block}{suffix}"
 
 
 def build_conversation_history(packet: ContextPacket) -> list[dict]:

@@ -1,4 +1,5 @@
 from app.models.db_models import UserProfileRow
+from app.services.redis_client import RedisClient
 from app.services.supabase_client import SupabaseClient
 from app.tools.base import Tool
 from app.utils import logging as log
@@ -7,14 +8,25 @@ _DEFAULT_PROFILE = {
     "interests": [],
     "avoidances": [],
     "pace_preference": "moderate",
+    "health_conditions": [],
+    "dietary_needs": [],
+    "likes": [],
+    "dislikes": [],
     "visited_place_ids": [],
     "is_new_user": True,
 }
 
 
 class UserProfileTool(Tool):
-    def __init__(self, supabase_client: SupabaseClient) -> None:
+    """Read the user's profile from ``profiles.profile_data`` (cached in Redis)."""
+
+    def __init__(
+        self,
+        supabase_client: SupabaseClient,
+        redis: RedisClient | None = None,
+    ) -> None:
         self._supabase = supabase_client
+        self._redis = redis
 
     @property
     def name(self) -> str:
@@ -24,8 +36,8 @@ class UserProfileTool(Tool):
     def description(self) -> str:
         return (
             "Read the user's profile including their interests, avoidances, pace preference, "
-            "and previously visited places. Use this to personalize recommendations and avoid "
-            "suggesting things the user dislikes."
+            "health conditions, dietary needs, likes/dislikes, and previously visited places. "
+            "Use this to personalize recommendations and avoid suggesting things the user dislikes."
         )
 
     @property
@@ -44,7 +56,10 @@ class UserProfileTool(Tool):
     async def execute(self, args: dict) -> dict:
         user_id: str = args.get("user_id", "")
         try:
-            profile = await self._supabase.get_user_profile(user_id)
+            if self._redis is not None:
+                profile = await self._supabase.get_user_profile_cached(user_id, self._redis)
+            else:
+                profile = await self._supabase.get_user_profile(user_id)
         except Exception as exc:
             log.TOOLS.warning(f"get_user_profile → Supabase unavailable for {user_id}: {exc}")
             return {**_DEFAULT_PROFILE, "profile_source": "default_fallback"}
@@ -58,14 +73,25 @@ class UserProfileTool(Tool):
             "interests": profile.interests,
             "avoidances": profile.avoidances,
             "pace_preference": profile.pace_preference,
+            "health_conditions": profile.health_conditions,
+            "dietary_needs": profile.dietary_needs,
+            "likes": profile.likes,
+            "dislikes": profile.dislikes,
             "visited_place_ids": profile.visited_place_ids,
             "is_new_user": False,
         }
 
 
 class UpdateUserProfileTool(Tool):
-    def __init__(self, supabase_client: SupabaseClient) -> None:
+    """LLM-driven profile updates. Writes to ``profiles.profile_data`` via JSON merge."""
+
+    def __init__(
+        self,
+        supabase_client: SupabaseClient,
+        redis: RedisClient | None = None,
+    ) -> None:
         self._supabase = supabase_client
+        self._redis = redis
 
     @property
     def name(self) -> str:
@@ -105,7 +131,7 @@ class UpdateUserProfileTool(Tool):
                 },
                 "pace_preference": {
                     "type": "string",
-                    "description": "Updated pace preference: relaxed, moderate, or fast.",
+                    "description": "Updated pace preference: slow, moderate, or fast.",
                 },
             },
             "required": ["user_id"],
@@ -114,7 +140,6 @@ class UpdateUserProfileTool(Tool):
     async def execute(self, args: dict) -> dict:
         user_id: str = args.get("user_id", "")
 
-        # Fetch current profile or start from defaults
         try:
             current = await self._supabase.get_user_profile(user_id)
         except Exception as exc:
@@ -124,7 +149,6 @@ class UpdateUserProfileTool(Tool):
         if current is None:
             current = UserProfileRow(user_id=user_id)
 
-        # Merge lists — deduplicate preserving order
         new_interests: list[str] = args.get("add_interests") or []
         new_avoidances: list[str] = args.get("add_avoidances") or []
         new_visited: list[str] = args.get("add_visited_place_ids") or []
@@ -134,29 +158,30 @@ class UpdateUserProfileTool(Tool):
         merged_avoidances = _merge_unique(current.avoidances, new_avoidances)
         merged_visited = _merge_unique(current.visited_place_ids, new_visited)
 
-        updated = UserProfileRow(
-            user_id=user_id,
-            display_name=current.display_name,
-            preferred_language=current.preferred_language,
-            interests=merged_interests,
-            avoidances=merged_avoidances,
-            pace_preference=new_pace if new_pace else current.pace_preference,
-            visited_place_ids=merged_visited,
-        )
+        patch: dict = {}
+        if new_interests:
+            patch["interests"] = merged_interests
+        if new_avoidances:
+            patch["avoidances"] = merged_avoidances
+        if new_visited:
+            patch["visited_place_ids"] = merged_visited
+        if new_pace:
+            patch["pace_preference"] = new_pace
 
-        try:
-            await self._supabase.upsert_user_profile(updated)
-        except Exception as exc:
-            log.TOOLS.warning(f"update_user_profile → Supabase upsert failed for {user_id}: {exc}")
-            return {**_DEFAULT_PROFILE, "profile_source": "default_fallback"}
+        if patch:
+            try:
+                await self._supabase.upsert_user_profile(user_id, patch, redis=self._redis)
+            except Exception as exc:
+                log.TOOLS.warning(f"update_user_profile → Supabase upsert failed for {user_id}: {exc}")
+                return {**_DEFAULT_PROFILE, "profile_source": "default_fallback"}
 
-        log.TOOLS.info(f"update_user_profile → upserted profile for {user_id}")
+            log.TOOLS.info(f"update_user_profile → upserted profile for {user_id}")
 
         return {
-            "interests": updated.interests,
-            "avoidances": updated.avoidances,
-            "pace_preference": updated.pace_preference,
-            "visited_place_ids": updated.visited_place_ids,
+            "interests": merged_interests,
+            "avoidances": merged_avoidances,
+            "pace_preference": new_pace if new_pace else current.pace_preference,
+            "visited_place_ids": merged_visited,
             "is_new_user": False,
         }
 

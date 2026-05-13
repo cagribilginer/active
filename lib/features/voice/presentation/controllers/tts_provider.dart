@@ -3,8 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/voice/data/audio/tts_audio_session.dart';
-import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
-import 'package:active/features/voice/data/repositories/google_cloud_tts_repository_impl.dart';
+import 'package:active/features/voice/data/gemini_tts_exception.dart';
 import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:active/features/voice/domain/usecases/speak_text_usecase.dart';
@@ -14,12 +13,6 @@ import 'package:active/features/voice/domain/usecases/speak_text_usecase.dart';
 /// Exposes the [TtsRepository] singleton registered in GetIt.
 final ttsRepositoryProvider = Provider<TtsRepository>(
   (ref) => getIt<TtsRepository>(),
-);
-
-/// Same TTS stack as [ttsRepositoryProvider], typed as [GoogleCloudTtsRepositoryImpl]
-/// so callers can use [GoogleCloudTtsRepositoryImpl.streamTextToSpeech].
-final googleCloudTtsRepositoryProvider = Provider<GoogleCloudTtsRepositoryImpl>(
-  (ref) => getIt<GoogleCloudTtsRepositoryImpl>(),
 );
 
 /// Exposes [SpeakTextUseCase] backed by the [ttsRepositoryProvider].
@@ -86,9 +79,13 @@ class TtsNotifier extends StateNotifier<TtsControllerState> {
   final SpeakTextUseCase _speakUseCase;
   final TtsRepository _repository;
 
+  /// Output level restored after unmute (mute forces `0.0` without stopping playback).
+  double _volumeWhenAudible = 1.0;
+
   Future<void> speak(
     String text, {
     GeminiVoice voice = GeminiVoice.defaultVoice,
+    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
   }) async {
     if (state.phase is TtsStateSpeaking) {
       await _repository.stop();
@@ -101,14 +98,25 @@ class TtsNotifier extends StateNotifier<TtsControllerState> {
       await ensureTtsPlaybackThroughSilentSwitch();
       // ignore: avoid_print
       print('🎧 AFTER ensureTtsPlaybackThroughSilentSwitch');
-      await _speakUseCase(SpeakTextParams(text: text, voice: voice));
-      await _repository.setPlaybackVolume(state.isMuted ? 0.0 : 1.0);
+
+      final effectiveVolume = state.isMuted ? 0.0 : _volumeWhenAudible;
+      await _repository.setPlaybackVolume(effectiveVolume);
+      debugPrint(
+        '[Gemini TTS] TtsNotifier.speak: muted=${state.isMuted} '
+        'playerVolume=$effectiveVolume',
+      );
+
+      await _speakUseCase(
+        SpeakTextParams(
+          text: text,
+          voice: voice,
+          performancePrompt: performancePrompt,
+        ),
+      );
+
+      await _repository.setPlaybackVolume(effectiveVolume);
       state = state.copyWith(phase: const TtsStateIdle());
     } on GeminiTtsException catch (e) {
-      // ignore: avoid_print
-      print('❌ TTS ERROR: $e');
-      state = state.copyWith(phase: TtsStateError(e.message));
-    } on GoogleCloudTtsException catch (e) {
       // ignore: avoid_print
       print('❌ TTS ERROR: $e');
       state = state.copyWith(phase: TtsStateError(e.message));
@@ -128,14 +136,25 @@ class TtsNotifier extends StateNotifier<TtsControllerState> {
     }
   }
 
-  /// Sets volume to 0 when [isMuted] is true, or restores it to 1.0 when false.
+  /// Sets player volume to `0.0` when muted without stopping synthesis or playback.
   ///
-  /// Playback and background synthesis are intentionally unaffected — the
-  /// [AudioPlayer] keeps running at zero volume (TV-style mute). Calling this
-  /// while [TtsStateSpeaking] is active leaves the state as [TtsStateSpeaking].
+  /// Unmuting restores [_volumeWhenAudible] (default `1.0`) so dialogue continues
+  /// from the current playback position.
   Future<void> toggleMute(bool isMuted) async {
     state = state.copyWith(isMuted: isMuted);
-    await _repository.setPlaybackVolume(isMuted ? 0.0 : 1.0);
+    final v = isMuted ? 0.0 : _volumeWhenAudible;
+    await _repository.setPlaybackVolume(v);
+    debugPrint(
+      '[Gemini TTS] toggleMute: muted=$isMuted playerVolume=$v',
+    );
+  }
+
+  /// Updates the level used when unmuted. Does not apply while muted.
+  void setAudibleVolumeLevel(double volume) {
+    _volumeWhenAudible = volume.clamp(0.0, 1.0);
+    if (!state.isMuted) {
+      _repository.setPlaybackVolume(_volumeWhenAudible).ignore();
+    }
   }
 }
 

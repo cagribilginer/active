@@ -8,7 +8,7 @@ import re
 
 from app.models.agent_response import AgentResponse
 from app.models.context_packet import ContextPacket
-from app.models.db_models import ChatHistoryRow, UserProfileRow
+from app.models.db_models import ChatHistoryRow
 from app.services.supabase_client import SupabaseClient
 from app.tools.places import PlacesTool
 from app.utils import logging as log
@@ -91,14 +91,17 @@ async def update_profile_from_conversation(
 
     try:
         existing = await supabase.get_user_profile(user_id)
-        if existing is None:
-            existing = UserProfileRow(user_id=user_id)
+        existing_ids = existing.visited_place_ids if existing is not None else []
+        existing_names = existing.visited_place_names if existing is not None else {}
 
         new_ids = [pid for pid, _ in visited_entries]
-        merged_ids = list(dict.fromkeys(existing.visited_place_ids + new_ids))
-        merged_names = {**existing.visited_place_names, **{pid: name for pid, name in visited_entries if name}}
-        updated = existing.model_copy(update={"visited_place_ids": merged_ids, "visited_place_names": merged_names})
-        await supabase.upsert_user_profile(updated)
+        merged_ids = list(dict.fromkeys(existing_ids + new_ids))
+        merged_names = {**existing_names, **{pid: name for pid, name in visited_entries if name}}
+
+        await supabase.upsert_user_profile(
+            user_id,
+            {"visited_place_ids": merged_ids, "visited_place_names": merged_names},
+        )
         log.DB.info(f"Updated profile for {user_id} (+{len(visited_entries)} places)")
     except Exception as exc:
         log.DB.warning(f"Failed to update profile for {user_id}: {exc}")

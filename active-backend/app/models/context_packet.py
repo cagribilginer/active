@@ -57,9 +57,32 @@ class HistoryTurn(BaseModel):
 
 
 class UserPreferences(BaseModel):
-    interests: list[str] = []
-    avoidances: list[str] = []
-    pace: str | None = None
+    """User preferences shipped inline in each context packet.
+
+    Phase C — canonical source for profile data is ``profiles.profile_data``
+    in Supabase, fetched server-side in the pre-graph stage. The following
+    fields are accepted for backward compatibility but are NOT consulted on
+    read (the prompt builder reads them only when the Supabase fetch returned
+    ``None``, as a defensive fallback):
+
+      * ``interests``
+      * ``avoidances``
+      * ``pace``
+      * ``voice``
+
+    The Flutter team can drop them from ``_buildPreferencesPayload`` in a
+    follow-up release.
+
+    The single field that REMAINS authoritative on the packet is
+    ``safety_routing`` — its semantics are "right now, this session, do I
+    want safety-scored routes?", which demands per-request freshness rather
+    than a 10-min cached profile read.
+    """
+    interests: list[str] = []   # deprecated read-side — see class docstring
+    avoidances: list[str] = []  # deprecated read-side
+    pace: str | None = None     # deprecated read-side
+    safety_routing: bool = True
+    voice: str | None = None    # deprecated read-side
 
 
 class ContextPacket(BaseModel):

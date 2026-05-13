@@ -167,3 +167,52 @@ async def test_health_route_unprotected() -> None:
     async with AsyncClient(transport=ASGITransport(app=_make_app()), base_url="http://test") as client:
         resp = await client.get("/health")
     assert resp.status_code == 200
+
+
+# ── Phase D — API-key path must NOT trust body.user_id ───────────────────────
+
+
+def _make_post_app() -> FastAPI:
+    """POST-accepting app with the auth dependency mounted."""
+    app = FastAPI()
+
+    @app.post("/echo-uid")
+    async def echo_uid(user_id: str = Depends(require_supabase_user)) -> dict:
+        return {"user_id": user_id}
+
+    return app
+
+
+@pytest.mark.asyncio
+async def test_api_key_path_ignores_body_user_id(patch_settings) -> None:
+    """Sending a valid X-API-Key with a body that claims `user_id=evil-id`
+    must resolve to the static `api-key-user` identity. The body field is
+    never consulted for identity binding under the legacy API-key path."""
+    patch_settings(jwt_secret="", api_key=_TEST_API_KEY)
+
+    async with AsyncClient(transport=ASGITransport(app=_make_post_app()), base_url="http://test") as client:
+        resp = await client.post(
+            "/echo-uid",
+            headers={"X-API-Key": _TEST_API_KEY},
+            json={"user_id": "evil-id", "session_id": "s", "request_id": "r"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["user_id"] == "api-key-user"
+
+
+@pytest.mark.asyncio
+async def test_api_key_path_with_empty_body_still_static_uid(patch_settings) -> None:
+    """No body / unreadable JSON body → still resolve to 'api-key-user'."""
+    patch_settings(jwt_secret="", api_key=_TEST_API_KEY)
+
+    async with AsyncClient(transport=ASGITransport(app=_make_post_app()), base_url="http://test") as client:
+        # Empty body — request.json() will fail; auth must still resolve.
+        resp = await client.post(
+            "/echo-uid",
+            headers={"X-API-Key": _TEST_API_KEY, "Content-Type": "application/json"},
+            content=b"",
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["user_id"] == "api-key-user"

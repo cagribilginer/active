@@ -21,8 +21,9 @@ def make_packet(
     modality: str = "voice",
     text: str = "",
     history: list[dict] | None = None,
+    safety_routing: bool | None = None,
 ) -> ContextPacket:
-    return ContextPacket.model_validate({
+    payload: dict = {
         "user_id": "usr_test",
         "session_id": "sess_test",
         "request_id": "req_test",
@@ -31,7 +32,10 @@ def make_packet(
         "location": {"latitude": 41.0086, "longitude": 28.9802},
         "physical": {"time_of_day": "15:00"},
         "history": history or [],
-    })
+    }
+    if safety_routing is not None:
+        payload["preferences"] = {"safety_routing": safety_routing}
+    return ContextPacket.model_validate(payload)
 
 
 def make_history(n: int) -> list[dict]:
@@ -265,4 +269,43 @@ def test_safe_route_packet_is_safety() -> None:
     with open(PACKETS_DIR / "istanbul_safe_route.json") as f:
         data = json.load(f)
     packet = ContextPacket.model_validate(data)
+    assert classify_mode(packet) == "safety"
+
+
+# ── safety_routing toggle ────────────────────────────────────────────────────
+
+
+def test_safety_keyword_with_safety_routing_disabled_routes_to_companion() -> None:
+    """Toggle-OFF contract: safety-flavored questions stay in companion mode
+    so the user is never surprised with a SafetyAgent response after opting out."""
+    packet = make_packet(text="Is it safe to walk here at night?", safety_routing=False)
+    assert classify_mode(packet) == "companion"
+
+
+def test_safety_route_phrasing_with_safety_routing_disabled_routes_to_companion() -> None:
+    """A "safest route" / "walk safely" ask must NOT escape to safety mode
+    when the user has disabled safety routing — companion is responsible
+    for the route_intent path the Flutter client uses to draw the polyline.
+
+    The phrasing here intentionally avoids the factual-starter rule
+    ("what is", "where is", ...) so the test exercises the safety-keyword
+    gate rather than getting short-circuited into informational mode.
+    """
+    packet = make_packet(
+        text="Walk me safely to the Grand Bazaar from here",
+        safety_routing=False,
+    )
+    assert classify_mode(packet) == "companion"
+
+
+def test_safety_keyword_with_safety_routing_enabled_still_routes_to_safety() -> None:
+    """Sanity guard so the toggle gate above does not regress the default."""
+    packet = make_packet(text="Is it safe to walk here at night?", safety_routing=True)
+    assert classify_mode(packet) == "safety"
+
+
+def test_route_question_without_preferences_defaults_to_safety_when_keyword_present() -> None:
+    """preferences=None must behave like safety_routing=True (Phase C default)."""
+    packet = make_packet(text="Is there a safe route to my hotel?")
+    assert packet.preferences is None
     assert classify_mode(packet) == "safety"
