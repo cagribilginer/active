@@ -101,9 +101,8 @@ class DevRoutingService implements RoutingService {
   }) async {
     if (_apiKey.isEmpty) {
       throw Exception(
-        'Routes API key is missing. Set the platform key in .env '
-        '(e.g. GOOGLE_MAPS_ANDROID_API_KEY / GOOGLE_MAPS_IOS_API_KEY / WEB_MAPS_API_KEY) '
-        'or use --dart-define. See .env.example and README.',
+        'Routes API key is missing. Set AR_GEOSPATIAL_API_KEY in .env '
+        'or pass --dart-define=AR_GEOSPATIAL_API_KEY=...',
       );
     }
 

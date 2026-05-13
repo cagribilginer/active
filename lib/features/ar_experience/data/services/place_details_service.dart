@@ -124,7 +124,9 @@ class PlaceDetailsService {
 
     final apiKey = resolvePlacesApiKey();
     if (apiKey.isEmpty) {
-      debugPrint('[PlaceDetails] No Places API key — skipping enrichment');
+      debugPrint(
+        '[PlaceDetails] AR_GEOSPATIAL_API_KEY missing — skipping enrichment',
+      );
       return null;
     }
 

@@ -1,7 +1,8 @@
 import Foundation
 
 /// Reads repo-root `.env` values bundled as a Flutter asset (`pubspec.yaml` → `flutter_assets/.env`).
-/// Used for native Google Maps + ARCore keys without Xcode xcconfig / Info.plist injection.
+/// Used for the shared Google Maps + Places + Routes + ARCore key without
+/// Xcode xcconfig / Info.plist injection.
 enum IOSDotEnv {
   private static var values: [String: String] = [:]
   private static var didLoad = false
@@ -20,7 +21,7 @@ enum IOSDotEnv {
 
   static var googleMapsIosApiKey: String? {
     loadIfNeeded()
-    return nonEmptyString(for: "GOOGLE_MAPS_IOS_API_KEY")
+    return arGeospatialApiKey
   }
 
   static var arGeospatialApiKey: String? {

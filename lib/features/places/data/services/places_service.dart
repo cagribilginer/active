@@ -57,8 +57,8 @@ class PlacesService {
   }) async {
     if (_apiKey.isEmpty) {
       throw Exception(
-        'Places API key is missing. Set PLACES_API_KEY in your .env '
-        'and ensure "Places API (New)" is enabled in Google Cloud Console.',
+        'Places API key is missing. Set AR_GEOSPATIAL_API_KEY in your .env '
+        'and ensure Places API (New) is enabled for that key.',
       );
     }
 

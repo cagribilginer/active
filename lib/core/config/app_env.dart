@@ -1,5 +1,4 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 /// Loads `.env` from Flutter assets (see `pubspec.yaml` and `.env.example`).
@@ -21,95 +20,21 @@ bool _isPlaceholderValue(String value) {
       (value.startsWith('SUPABASE_') && value.endsWith('_PLACEHOLDER'));
 }
 
-/// Routes API key used by [DevRoutingService], matched to the same Google key
-/// you use for the native map SDK on each platform.
+/// Routes API key used by [DevRoutingService].
 ///
-/// CI build (Xcode Cloud) injects `$AR_GEOSPATIAL_API_KEY` into
-/// `dummy` directly, since that single Google Cloud key has
-/// Routes API + Places (New) + ARCore Geospatial enabled. Local dev still
-/// falls back to platform-specific Maps keys / `--dart-define`.
-///
-/// - Web: `WEB_MAPS_API_KEY` (or `--dart-define=WEB_MAPS_API_KEY=...`)
-/// - Android: `GOOGLE_MAPS_ANDROID_API_KEY` (legacy: `ROUTES_API_KEY`)
-/// - iOS: `GOOGLE_MAPS_IOS_API_KEY` (legacy: `ROUTES_API_KEY`)
+/// Routes, Places, Maps JS/native Maps setup, and ARCore Geospatial all share
+/// `AR_GEOSPATIAL_API_KEY`. Do not fall back to legacy Maps/Routes/Places keys
+/// for frontend map-related calls; quota/service enablement is managed on this
+/// single Google Cloud credential.
 String resolveRoutesApiKey() {
-  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
-  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
-  const placeholderSentinel =
-      'ROUTES_KEY'
-      '_PLACEHOLDER';
-  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
-    return injectedValue;
-  }
-
-  if (kIsWeb) {
-    final fromDot = _dot('WEB_MAPS_API_KEY');
-    if (fromDot.isNotEmpty) return fromDot;
-    const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
-    if (fromDefine.isNotEmpty) return fromDefine;
-    return _legacyRoutesKey();
-  }
-
-  switch (defaultTargetPlatform) {
-    case TargetPlatform.android:
-      final fromDot = _dot('GOOGLE_MAPS_ANDROID_API_KEY');
-      if (fromDot.isNotEmpty) return fromDot;
-      const fromDefine = String.fromEnvironment('GOOGLE_MAPS_ANDROID_API_KEY');
-      if (fromDefine.isNotEmpty) return fromDefine;
-      return _legacyRoutesKey();
-    case TargetPlatform.iOS:
-      final fromDot = _dot('GOOGLE_MAPS_IOS_API_KEY');
-      if (fromDot.isNotEmpty) return fromDot;
-      const fromDefine = String.fromEnvironment('GOOGLE_MAPS_IOS_API_KEY');
-      if (fromDefine.isNotEmpty) return fromDefine;
-      return _legacyRoutesKey();
-    default:
-      return _legacyRoutesKey();
-  }
+  return resolveArGeospatialApiKey();
 }
 
 /// Google Places Web Service API key used for Nearby Search / Details HTTP APIs.
 ///
-/// Preference order:
-/// 1) `PLACES_API_KEY` (recommended dedicated server/web-service key)
-/// 2) `AR_GEOSPATIAL_API_KEY` (project fallback when Places is enabled there)
-/// 3) `GOOGLE_MAPS_ANDROID_API_KEY` / `GOOGLE_MAPS_IOS_API_KEY` (fallback)
-/// 4) `ROUTES_API_KEY` (legacy fallback)
-///
-/// Note: Nearby Search is an HTTP web service call, so if you use platform map
-/// keys here, they must also be authorized for Places Web Service usage.
+/// Uses the same `AR_GEOSPATIAL_API_KEY` as routes and ARCore Geospatial.
 String resolvePlacesApiKey() {
-  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
-  const injectedValue = 'PLACES_KEY_PLACEHOLDER';
-  const placeholderSentinel =
-      'PLACES_KEY'
-      '_PLACEHOLDER';
-  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
-    return injectedValue;
-  }
-  final fromDot = _dot('PLACES_API_KEY');
-  if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('PLACES_API_KEY');
-  if (fromDefine.isNotEmpty) return fromDefine;
-  // Fallback to the AR Geospatial key (also supports CI injection now).
-  final arKey = resolveArGeospatialApiKey();
-  if (arKey.isNotEmpty) return arKey;
-  return resolveRoutesApiKey();
-}
-
-String _legacyRoutesKey() {
-  // Replaced at CI build time by `ios/ci_scripts/ci_post_clone.sh`.
-  const injectedValue = 'ROUTES_KEY_PLACEHOLDER';
-  const placeholderSentinel =
-      'ROUTES_KEY'
-      '_PLACEHOLDER';
-  if (injectedValue != placeholderSentinel && injectedValue.isNotEmpty) {
-    return injectedValue;
-  }
-  final fromDot = _dot('ROUTES_API_KEY');
-  if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('ROUTES_API_KEY');
-  return fromDefine;
+  return resolveArGeospatialApiKey();
 }
 
 /// Supabase project URL.
@@ -148,20 +73,14 @@ String resolveSupabaseAnonKey() {
   return '';
 }
 
-/// Web Maps JavaScript API: `.env` `WEB_MAPS_API_KEY`, else `--dart-define=WEB_MAPS_API_KEY=...`.
+/// Web Maps JavaScript API key. Uses `AR_GEOSPATIAL_API_KEY`.
 String resolveWebMapsApiKey() {
-  final fromDot = _dot('WEB_MAPS_API_KEY');
-  if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('WEB_MAPS_API_KEY');
-  return fromDefine;
+  return resolveArGeospatialApiKey();
 }
 
-/// iOS Google Maps SDK key (same `GOOGLE_MAPS_IOS_API_KEY` as native `GMSServices`, read from `.env`).
+/// iOS Google Maps SDK key. Uses `AR_GEOSPATIAL_API_KEY`.
 String resolveGoogleMapsIosApiKey() {
-  final fromDot = _dot('GOOGLE_MAPS_IOS_API_KEY');
-  if (fromDot.isNotEmpty) return fromDot;
-  const fromDefine = String.fromEnvironment('GOOGLE_MAPS_IOS_API_KEY');
-  return fromDefine;
+  return resolveArGeospatialApiKey();
 }
 
 /// ARCore Geospatial / GARSession API key.

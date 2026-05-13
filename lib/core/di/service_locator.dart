@@ -33,7 +33,7 @@ import 'package:active/features/ar_experience/domain/usecases/check_vps_availabi
 import 'package:active/features/ar_experience/domain/usecases/place_geospatial_anchor_usecase.dart';
 
 /// Service Locator using GetIt for dependency injection
-/// 
+///
 /// This follows the Service Locator pattern to manage all application dependencies
 /// and provide them to the presentation layer without tight coupling.
 ///
@@ -254,10 +254,9 @@ void _setupMonitorAgentService() {
 /// client — acceptable only during local development.
 void _setupRoutingService() {
   // --- DEV MODE (direct Google Routes API call) ---
-  // Replace the key below with your Routes-enabled Google API key, or
-  // inject it via environment variable / flutter_dotenv at runtime.
+  // Direct frontend routing uses AR_GEOSPATIAL_API_KEY via app_env.dart.
   //
-  // const devApiKey = String.fromEnvironment('ROUTES_API_KEY');
+  // const devApiKey = String.fromEnvironment('AR_GEOSPATIAL_API_KEY');
   // getIt.registerSingleton<RoutingService>(
   //   DevRoutingService(apiKey: devApiKey),
   // );
@@ -268,7 +267,7 @@ void _setupRoutingService() {
   //   ProxyRoutingService(baseUrl: 'https://api.active-travel.com'),
   // );
 
-  // Default: dev direct-call — key from `.env` (per-platform) / `--dart-define=...`
+  // Default: dev direct-call — shared Google key from `.env` / `--dart-define`.
   getIt.registerSingleton<RoutingService>(
     DevRoutingService(apiKey: resolveRoutesApiKey()),
   );

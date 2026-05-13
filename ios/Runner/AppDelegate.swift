@@ -32,14 +32,20 @@ import UIKit
     // Keys come from `.env` bundled as a Flutter asset (see pubspec.yaml), not xcconfig.
     IOSDotEnv.loadIfNeeded()
 
-    // Google Maps / Geospatial — `AR_GEOSPATIAL_PLACEHOLDER` is replaced in CI (ci_post_clone.sh).
-    let arKey = "AR_GEOSPATIAL_PLACEHOLDER"
-    if !arKey.contains("PLACEHOLDER") {
-      GMSServices.provideAPIKey(arKey)
+    // Google Maps + ARCore Geospatial share AR_GEOSPATIAL_API_KEY.
+    // `AR_GEOSPATIAL_PLACEHOLDER` is replaced in CI; local builds read `.env`.
+    let injectedArKey = "AR_GEOSPATIAL_PLACEHOLDER"
+    let arGeospatialApiKey: String
+    if injectedArKey.contains("PLACEHOLDER") {
+      arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? ""
+    } else {
+      arGeospatialApiKey = injectedArKey
+    }
+    if !arGeospatialApiKey.isEmpty {
+      GMSServices.provideAPIKey(arGeospatialApiKey)
     }
 
     // ── ARCore Geospatial — pre-flight (GARSession reads the same key in AR views) ──
-    let arGeospatialApiKey = IOSDotEnv.arGeospatialApiKey ?? ""
     if !arGeospatialApiKey.isEmpty {
       print("[AppDelegate] ✅ AR_GEOSPATIAL_API_KEY present (len=\(arGeospatialApiKey.count)) — GARSession will use com.ku.activeapp restriction")
     } else {

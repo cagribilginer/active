@@ -103,27 +103,16 @@ Keys the app reads (resolved in `lib/core/config/app_env.dart`):
 | `BASE_URL` | FastAPI backend base URL (e.g. `https://api.active-study.duckdns.org`) |
 | `BACKEND_API_KEY` | Optional shared secret for the backend `X-API-Key` header |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Profile auth + cloud sync |
-| `GOOGLE_MAPS_ANDROID_API_KEY` | Android native Maps SDK + Routes |
-| `GOOGLE_MAPS_IOS_API_KEY` | iOS Routes / fallbacks (native SDK key is read from `Secrets.xcconfig`, see below) |
-| `WEB_MAPS_API_KEY` | Web Maps JS API + Routes |
-| `AR_GEOSPATIAL_API_KEY` | ARCore Geospatial (also used as Places/Routes fallback) |
-| `PLACES_API_KEY` | Optional dedicated Places (New) key |
+| `AR_GEOSPATIAL_API_KEY` | Shared frontend Google key for ARCore, native Maps/Maps JS, Routes, and Places |
 | `GOOGLE_CLOUD_STT_API_KEY` | Google Cloud Speech-to-Text v1 REST |
 | `LATEST_GEMINI_TTS_API_KEY` | Gemini 3.1 Flash TTS (Google AI Studio) |
 | `STADIA_MAPS_API_KEY` | Raster tiles for the AR mini-map |
-| `ROUTES_API_KEY` | Legacy fallback (used only when the platform-specific Maps key is empty) |
 
-`.env` is gitignored. Flutter loads it via `flutter_dotenv` (declared under `assets:` in `pubspec.yaml`). Android Gradle also reads it to inject `GOOGLE_MAPS_ANDROID_API_KEY` into the manifest. Anything in `.env` can also be passed via `--dart-define=NAME=value`.
+`.env` is gitignored. Flutter loads it via `flutter_dotenv` (declared under `assets:` in `pubspec.yaml`). Android Gradle also reads it to inject `AR_GEOSPATIAL_API_KEY` into the native Google Maps manifest entry. Anything in `.env` can also be passed via `--dart-define=NAME=value` for Dart-only consumers.
 
 ### 3. iOS native Maps key
 
-The iOS native Maps SDK does **not** read from `.env`. Before building on iOS:
-
-```bash
-dart run tool/sync_ios_env.dart
-```
-
-This writes `ios/Flutter/Secrets.xcconfig` from your `.env`; Xcode merges it via `Debug.xcconfig` / `Release.xcconfig`. `Secrets.xcconfig` is gitignored; see `ios/Flutter/Secrets.xcconfig.example`.
+iOS native Maps and GARSession read `AR_GEOSPATIAL_API_KEY` from the bundled `.env`. In CI, `ios/ci_scripts/ci_post_clone.sh` injects the same value into the Swift placeholders before archive.
 
 ### 4. iOS signing (one-time per machine)
 

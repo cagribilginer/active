@@ -29,10 +29,8 @@ fun loadDotEnv(repoRoot: File): Map<String, String> {
 
 val repoRoot: File = rootProject.projectDir.parentFile!!
 val dotEnvKeys: Map<String, String> = loadDotEnv(repoRoot)
-val googleMapsAndroidKey: String =
-    dotEnvKeys["GOOGLE_MAPS_ANDROID_API_KEY"]?.takeIf { it.isNotBlank() }
-        ?: dotEnvKeys["ROUTES_API_KEY"]?.takeIf { it.isNotBlank() }
-        ?: ""
+val arGeospatialApiKey: String =
+    dotEnvKeys["AR_GEOSPATIAL_API_KEY"]?.takeIf { it.isNotBlank() } ?: ""
 
 plugins {
     id("com.android.application")
@@ -63,7 +61,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        manifestPlaceholders["GOOGLE_MAPS_ANDROID_KEY"] = googleMapsAndroidKey
+        manifestPlaceholders["AR_GEOSPATIAL_API_KEY"] = arGeospatialApiKey
     }
 
     buildTypes {

@@ -465,11 +465,11 @@ Claude Haiku 4.5, and Amazon Titan Text Embeddings V2. `us-east-1` and
 ## Required environment variables — mobile
 
 See [`../README.md`](../README.md). Summary: `BASE_URL`, `BACKEND_API_KEY`,
-`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_MAPS_ANDROID_API_KEY`,
-`GOOGLE_MAPS_IOS_API_KEY`, `WEB_MAPS_API_KEY`, `AR_GEOSPATIAL_API_KEY`,
-`PLACES_API_KEY`, `GOOGLE_CLOUD_STT_API_KEY`, `LATEST_GEMINI_TTS_API_KEY`,
-`STADIA_MAPS_API_KEY`, optionally legacy `ROUTES_API_KEY`. All are read through
-`active/lib/core/config/app_env.dart`.
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AR_GEOSPATIAL_API_KEY`,
+`GOOGLE_CLOUD_STT_API_KEY`, `LATEST_GEMINI_TTS_API_KEY`, and
+`STADIA_MAPS_API_KEY`. Frontend Maps, Routes, Places, and ARCore all use
+`AR_GEOSPATIAL_API_KEY`; legacy Maps/Places/Routes keys are not resolved for
+those calls.
 
 ---
 
