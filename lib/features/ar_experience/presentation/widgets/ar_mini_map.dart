@@ -43,21 +43,47 @@ final arLocationStreamProvider = StreamProvider.autoDispose<ArLocationUpdate>((
 /// - Heading-up: the map layer rotates beneath a fixed upward arrow using the
 ///   AR session's EMA-smoothed heading.
 /// - Shows the active navigation polyline from [activeRouteProvider].
+/// - When [isCalculatingSafetyRoute] is true, polylines are hidden and a
+///   loading overlay covers the map so stale paths are not shown.
+/// - The destination-name + distance ETA strip is only rendered when there
+///   is a fully calculated route on the map AND no fetch is in flight. The
+///   "in flight" check OR-s [isCalculatingSafetyRoute] with
+///   [routeRequestStatusProvider]'s loading state so non-safety fetches also
+///   suppress the stale destination pill while a request is pending.
 class ArMiniMap extends ConsumerStatefulWidget {
-  const ArMiniMap({super.key, this.size = 240});
+  const ArMiniMap({
+    super.key,
+    this.size = 240,
+    this.isCalculatingSafetyRoute = false,
+  });
 
   final double size;
+
+  /// When true, suppresses route polylines and shows a loading layer on the map.
+  final bool isCalculatingSafetyRoute;
 
   @override
   ConsumerState<ArMiniMap> createState() => _ArMiniMapState();
 }
 
-class _ArMiniMapState extends ConsumerState<ArMiniMap> {
+class _ArMiniMapState extends ConsumerState<ArMiniMap>
+    with SingleTickerProviderStateMixin {
   static const double _zoom = 17.5;
   static const LatLng _fallbackCenter = LatLng(41.0082, 28.9784);
 
   // EMA factor for map-rotation smoothing (lower = smoother but laggier).
   static const double _rotationAlpha = 0.12;
+
+  /// Within this radius (m) of the route's final point we treat the user as
+  /// having arrived: drop the arrival anchor and flip the ETA overlay into its
+  /// "Arrived" presentation. Matches typical GPS / VPS accuracy budgets so the
+  /// flag fires reliably without false positives mid-route.
+  static const double _arrivalRadiusMeters = 15.0;
+
+  /// Duration of the smooth re-center animation triggered by the recenter
+  /// button. Long enough to read as deliberate camera travel, short enough
+  /// to feel responsive on a 240 px overlay.
+  static const Duration _recenterDuration = Duration(milliseconds: 420);
 
   final MapController _mapController = MapController();
   final String _stadiaApiKey = resolveStadiaMapsApiKey();
@@ -71,6 +97,40 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   );
   LatLng? _lastRecentredAt;
   bool _tileErrorReported = false;
+
+  /// True once the user manually pans the mini-map away from auto-follow.
+  /// Suspends [_maybeRecenter] and reveals the recenter button until the user
+  /// taps it (or until the animation back to the user position completes).
+  bool _userHasPanned = false;
+
+  /// Drives the smooth interpolation from the panned camera center back to
+  /// the user's live position when the recenter button is tapped.
+  ///
+  /// Created **once** in [initState] and reused across taps. Recreating it
+  /// per tap would call [TickerProvider.createTicker] more than once, which
+  /// throws under [SingleTickerProviderStateMixin] — see the rapid-fire
+  /// recenter regression. Repeated taps just call [_animateToUser] again,
+  /// which resets the controller value to 0 and re-runs `forward()` on the
+  /// same ticker.
+  late final AnimationController _recenterAnim;
+
+  /// Curve applied on top of [_recenterAnim]. Owns its own listener and must
+  /// also be disposed.
+  late final CurvedAnimation _recenterCurve;
+
+  /// Start point captured when a recenter animation begins; the per-tick
+  /// listener interpolates from here toward [_recenterTarget].
+  LatLng _recenterStart = _fallbackCenter;
+
+  /// Live GPS target captured at the moment the user taps the recenter
+  /// button — held constant across the animation so a mid-flight location
+  /// update doesn't keep moving the target ahead of the camera.
+  LatLng _recenterTarget = _fallbackCenter;
+
+  /// True while [_animateToUser] is mid-flight; used to ignore the
+  /// `hasGesture: false` programmatic position updates flutter_map fires on
+  /// every interpolation tick so they don't re-arm [_userHasPanned].
+  bool _isAnimatingRecenter = false;
 
   // Smoothed heading state (degrees, 0–360 clockwise from north).
   double? _smoothedHeadingDeg;
@@ -92,6 +152,21 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       );
     }
     unawaited(_tileCacheStore.clean());
+
+    // Single ticker for the entire lifetime of this state. Subsequent
+    // recenter taps reuse it via [_animateToUser] instead of allocating a
+    // fresh AnimationController each time (which would explode under the
+    // SingleTickerProviderStateMixin invariant of one ticker per state).
+    _recenterAnim = AnimationController(
+      vsync: this,
+      duration: _recenterDuration,
+    )
+      ..addListener(_onRecenterTick)
+      ..addStatusListener(_onRecenterStatus);
+    _recenterCurve = CurvedAnimation(
+      parent: _recenterAnim,
+      curve: Curves.easeOutCubic,
+    );
 
     // Subscribe to raw sensors for heading fallback.
     _accelSub =
@@ -148,6 +223,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   void dispose() {
     _accelSub?.cancel();
     _magSub?.cancel();
+    _recenterCurve.dispose();
+    _recenterAnim.dispose();
     _tileCacheStore.close();
     super.dispose();
   }
@@ -286,6 +363,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
   }
 
   void _maybeRecenter(LatLng next) {
+    // While the user is exploring the panned camera (or a recenter animation
+    // is in flight) we must never yank the viewport back to their position.
+    if (_userHasPanned || _isAnimatingRecenter) return;
     final prev = _lastRecentredAt;
     if (prev != null) {
       final metres = const Distance().as(LengthUnit.Meter, prev, next);
@@ -298,10 +378,82 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
     });
   }
 
+  /// Detect manual pans coming from flutter_map and flip into "exploring"
+  /// mode. Programmatic [MapController.move] calls (auto-follow / recenter
+  /// animation) fire this with `hasGesture: false` and are ignored.
+  void _onMapPositionChanged(MapCamera camera, bool hasGesture) {
+    if (!hasGesture) return;
+    if (_isAnimatingRecenter) {
+      // User grabbed the map mid-animation — abort the recenter and treat the
+      // new position as their intent. `stop()` halts the ticker but doesn't
+      // dispose the controller, so the next recenter tap can re-run it.
+      _recenterAnim.stop();
+      _isAnimatingRecenter = false;
+    }
+    if (!_userHasPanned) {
+      setState(() => _userHasPanned = true);
+    }
+  }
+
+  /// Per-tick interpolation: linearly blend [_recenterStart] → [_recenterTarget]
+  /// using the curved 0..1 progress and push the result into the map camera.
+  void _onRecenterTick() {
+    if (!mounted) return;
+    final t = _recenterCurve.value;
+    final lat = _recenterStart.latitude +
+        (_recenterTarget.latitude - _recenterStart.latitude) * t;
+    final lng = _recenterStart.longitude +
+        (_recenterTarget.longitude - _recenterStart.longitude) * t;
+    _mapController.move(LatLng(lat, lng), _zoom);
+  }
+
+  /// Resume auto-follow once the recenter animation actually reaches the user
+  /// position. `stop()` calls during a manual pan don't change status, so this
+  /// only fires on a clean `completed` transition.
+  void _onRecenterStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _isAnimatingRecenter = false;
+    _lastRecentredAt = _recenterTarget;
+    if (mounted) setState(() => _userHasPanned = false);
+  }
+
+  /// Kicks off (or restarts) the recenter animation toward [target]. Reuses
+  /// the single [_recenterAnim] ticker, so rapid repeated taps just retarget
+  /// the same controller instead of allocating a new one each time.
+  void _animateToUser(LatLng target) {
+    // If a previous animation is mid-flight, halt it cleanly. We then capture
+    // the current camera centre as the new start so the camera doesn't snap.
+    if (_recenterAnim.isAnimating) {
+      _recenterAnim.stop();
+    }
+    _recenterStart = _mapController.camera.center;
+    _recenterTarget = target;
+    _isAnimatingRecenter = true;
+    _recenterAnim.value = 0.0;
+    _recenterAnim.forward();
+  }
+
   @override
   Widget build(BuildContext context) {
     final locationAsync = ref.watch(arLocationStreamProvider);
     final route = ref.watch(activeRouteProvider);
+
+    // Any in-flight route request — safety-scored or otherwise — counts as
+    // "loading". The destination/distance overlay must be hidden whenever
+    // any fetch is in progress, not just safety scoring, because chat-driven
+    // and "Go" flows can flip [routeRequestStatusProvider] to loading without
+    // [isCalculatingSafetyRouteProvider] following (e.g. non-safe routing).
+    // Without this combined gate, the old route's destination name + ETA
+    // would briefly leak alongside the on-map spinner.
+    final routeRequestStatus = ref.watch(routeRequestStatusProvider);
+    final isRouteLoading = widget.isCalculatingSafetyRoute ||
+        routeRequestStatus == RouteRequestStatus.loading;
+
+    // A route is "fully calculated" only when it has at least two polyline
+    // points to draw — guards against transient routes that arrive with an
+    // empty geometry and against the model's initial null state.
+    final hasCalculatedRoute =
+        route != null && route.polylinePoints.length >= 2;
 
     // Prefer the AR session stream (gives us a smoothed heading), but when AR
     // is inactive the stream never emits — fall back to the general geolocator
@@ -333,13 +485,31 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
 
     if (hasFix) _maybeRecenter(center);
 
-    final routePoints = route?.polylinePoints
-        .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
-        .toList(growable: false);
+    // Polyline / chevron / destination-pin geometry uses the same
+    // "fully calculated and not currently re-fetching" gate as the
+    // destination overlay, so the on-map artefacts and the top strip swap
+    // in/out of view together.
+    final routePoints = (isRouteLoading || !hasCalculatedRoute)
+        ? null
+        : route.polylinePoints
+              .map((gmaps.LatLng p) => LatLng(p.latitude, p.longitude))
+              .toList(growable: false);
+
+    // Destination is the last point of the polyline. We only mark "arrived"
+    // when we have a real GPS / VPS fix to compare against — otherwise the
+    // fallback center would trigger a false positive at app launch.
+    final LatLng? destination =
+        (routePoints != null && routePoints.isNotEmpty)
+            ? routePoints.last
+            : null;
+    final bool isArrived = destination != null &&
+        hasFix &&
+        const Distance().as(LengthUnit.Meter, center, destination) <=
+            _arrivalRadiusMeters;
 
     List<LatLng>? travelledPoints;
     List<LatLng>? remainingPoints;
-    if (routePoints != null && routePoints.length >= 2) {
+    if (routePoints != null && routePoints.length >= 2 && !isArrived) {
       if (hasFix) {
         final split = _splitAtProjection(routePoints, center);
         travelledPoints = split.travelled;
@@ -347,13 +517,19 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       } else {
         remainingPoints = routePoints;
       }
+    } else if (routePoints != null && isArrived) {
+      // On arrival the whole route is "behind" the user.
+      travelledPoints = routePoints;
     }
 
     // Compute live remaining distance from the polyline split so the ETA pill
     // counts down as the user walks, not stuck at the original API response.
     int liveDistanceMeters = route?.distanceMeters ?? 0;
     int liveDurationSeconds = route?.durationSeconds ?? 0;
-    if (route != null &&
+    if (isArrived) {
+      liveDistanceMeters = 0;
+      liveDurationSeconds = 0;
+    } else if (route != null &&
         remainingPoints != null &&
         remainingPoints.length >= 2) {
       const distance = Distance();
@@ -374,17 +550,51 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
       }
     }
 
+    // Top-strip rules — strictly mutually exclusive, derived from a single
+    // pair of booleans so the destination overlay can never coexist with
+    // the loading state.
+    //
+    //   showRouteEtaOverlay     → route exists, has geometry, NOT loading.
+    //   showCalculatingBar      → a safety-scored fetch is in flight.
+    //
+    // The on-map loading overlay (further down) is keyed off the same
+    // [widget.isCalculatingSafetyRoute] as the top calculating bar, so the
+    // map-level spinner and the destination pill are mutually exclusive by
+    // construction.
+    final showRouteEtaOverlay = hasCalculatedRoute && !isRouteLoading;
+    final showCalculatingBar = widget.isCalculatingSafetyRoute;
+
+    Widget? topStrip;
+    if (showRouteEtaOverlay) {
+      topStrip = _RouteEtaOverlay(
+        key: const ValueKey('mini-map.eta'),
+        destinationName: route.destinationName,
+        distanceMeters: liveDistanceMeters,
+        durationSeconds: liveDurationSeconds,
+        isArrived: isArrived,
+        onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+      );
+    } else if (showCalculatingBar) {
+      topStrip = _SafetyRouteCalculatingBar(
+        key: const ValueKey('mini-map.calculating'),
+        onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+      );
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (route != null) ...[
-          _RouteEtaOverlay(
-            distanceMeters: liveDistanceMeters,
-            durationSeconds: liveDurationSeconds,
-            onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
-          ),
-          const SizedBox(height: 8),
-        ],
+        // AnimatedSwitcher gives a 180 ms cross-fade between the two states
+        // so transitions feel intentional rather than snappy. SizedBox.shrink
+        // is the empty-state child so the slot collapses cleanly when
+        // neither route geometry nor an in-flight fetch is present.
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: topStrip ?? const SizedBox.shrink(key: ValueKey('mini-map.empty')),
+        ),
+        if (topStrip != null) const SizedBox(height: 8),
         Container(
           width: widget.size,
           height: widget.size,
@@ -407,23 +617,29 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
               children: [
                 // Map rotates beneath the fixed upward arrow.
                 // Oversized by √2 so rotating corners never expose the background.
+                //
+                // No IgnorePointer here: the map must receive pan gestures so
+                // the user can drag it away from auto-follow. Pinch-zoom and
+                // rotation stay disabled (zoom is locked; rotation is driven
+                // by the outer Transform.rotate based on the AR heading).
                 Transform.rotate(
                   angle: -headingRad,
-                  child: IgnorePointer(
-                    child: OverflowBox(
-                      maxWidth: widget.size * math.sqrt2,
-                      maxHeight: widget.size * math.sqrt2,
-                      child: SizedBox(
-                        width: widget.size * math.sqrt2,
-                        height: widget.size * math.sqrt2,
-                        child: FlutterMap(
+                  child: OverflowBox(
+                    maxWidth: widget.size * math.sqrt2,
+                    maxHeight: widget.size * math.sqrt2,
+                    child: SizedBox(
+                      width: widget.size * math.sqrt2,
+                      height: widget.size * math.sqrt2,
+                      child: FlutterMap(
                       mapController: _mapController,
                       options: MapOptions(
                         initialCenter: center,
                         initialZoom: _zoom,
                         interactionOptions: const InteractionOptions(
-                          flags: InteractiveFlag.none,
+                          flags: InteractiveFlag.drag |
+                              InteractiveFlag.flingAnimation,
                         ),
+                        onPositionChanged: _onMapPositionChanged,
                         backgroundColor: const Color(0xFF0A1626),
                       ),
                       children: [
@@ -467,10 +683,51 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                                 ),
                             ],
                           ),
-                        if (remainingPoints != null &&
+                        if (!isArrived &&
+                            remainingPoints != null &&
                             remainingPoints.length >= 2)
                           MarkerLayer(
                             markers: _buildDirectionChevrons(remainingPoints),
+                          ),
+                        // Destination pin — always rendered when the route has
+                        // an endpoint, bound to the polyline's last LatLng (NOT
+                        // the camera centre) so the user can see where the
+                        // route ends even after panning. Counter-rotated by
+                        // [headingRad] so the pin glyph reads upright in
+                        // screen space despite the outer Transform.rotate.
+                        if (destination != null)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: destination,
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                child: Transform.rotate(
+                                  angle: headingRad,
+                                  child: const _DestinationPinMarker(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        // Arrival anchor — celebratory pin layered over the
+                        // destination pin once the user is within
+                        // [_arrivalRadiusMeters]. `isArrived` already implies
+                        // destination is non-null.
+                        if (isArrived)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: destination,
+                                width: 44,
+                                height: 44,
+                                alignment: Alignment.center,
+                                child: Transform.rotate(
+                                  angle: headingRad,
+                                  child: const _ArrivalAnchorMarker(),
+                                ),
+                              ),
+                            ],
                           ),
                         if (hasFix)
                           CircleLayer(
@@ -485,21 +742,88 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap> {
                               ),
                             ],
                           ),
+                        // User-location pointer — anchored to the live GPS
+                        // [center] inside the map's coordinate space (NOT the
+                        // widget centre), so panning the camera does not drag
+                        // the arrow with it. Counter-rotated by [headingRad]
+                        // so the apex still points "up" (i.e. in the user's
+                        // heading direction) in screen space. Rendered last so
+                        // it always sits on top of the route/pin layers.
+                        if (hasFix)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: center,
+                                width: 28,
+                                height: 28,
+                                alignment: Alignment.center,
+                                child: Transform.rotate(
+                                  angle: headingRad,
+                                  child: const CustomPaint(
+                                    painter: _UserArrowPainter(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                         ),
                       ),
                     ),
                   ),
-                ),
 
-                // Fixed upward-pointing user arrow at the centre.
-                const Center(
-                  child: SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: CustomPaint(painter: _UserArrowPainter()),
+                // Recenter button — fades in only after the user pans the map.
+                // Positioned in the un-rotated frame so it sits in a fixed
+                // corner regardless of the AR heading.
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: ScaleTransition(scale: anim, child: child),
+                    ),
+                    child: _userHasPanned
+                        ? _RecenterButton(
+                            onTap: hasFix ? () => _animateToUser(center) : null,
+                          )
+                        : const SizedBox.shrink(),
                   ),
                 ),
+
+                if (widget.isCalculatingSafetyRoute)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: const Color(0xFF0A1626).withValues(alpha: 0.82),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Color(0xFF4FC3F7),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Scoring safe route…',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.spaceGrotesk(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white.withValues(alpha: 0.92),
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -533,30 +857,12 @@ class _RouteSplit {
   final List<LatLng> remaining;
 }
 
-/// Compact bar shown above the mini-map while a route is active. Displays
-/// distance + walking duration and hosts the X that clears the route
-/// (which in turn hides the mini-map via the route-gated mount point).
-class _RouteEtaOverlay extends StatelessWidget {
-  const _RouteEtaOverlay({
-    required this.distanceMeters,
-    required this.durationSeconds,
-    required this.onCancel,
-  });
+/// Top bar while a new safety-scored path is being fetched; matches the
+/// footprint of [_RouteEtaOverlay] so the mini-map stack does not jump.
+class _SafetyRouteCalculatingBar extends StatelessWidget {
+  const _SafetyRouteCalculatingBar({super.key, required this.onCancel});
 
-  final int distanceMeters;
-  final int durationSeconds;
   final VoidCallback onCancel;
-
-  String get _distanceLabel {
-    if (distanceMeters < 1000) return '$distanceMeters m';
-    return '${(distanceMeters / 1000).toStringAsFixed(1)} km';
-  }
-
-  String get _durationLabel {
-    final minutes = (durationSeconds / 60).round();
-    if (minutes < 1) return '<1 min';
-    return '$minutes min';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -577,43 +883,21 @@ class _RouteEtaOverlay extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: NeoColors.limeYellow,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: NeoColors.black, width: 1.5),
-            ),
-            child: const Icon(
-              Icons.directions_walk_rounded,
-              size: 13,
-              color: NeoColors.black,
+          SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: NeoColors.black.withValues(alpha: 0.85),
             ),
           ),
-          const SizedBox(width: 9),
+          const SizedBox(width: 10),
           Text(
-            _distanceLabel,
+            'Scoring safe route…',
             style: GoogleFonts.spaceGrotesk(
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
               color: NeoColors.black,
-              height: 1,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Container(
-              width: 1.5,
-              height: 11,
-              color: NeoColors.black.withValues(alpha: 0.3),
-            ),
-          ),
-          Text(
-            _durationLabel,
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: NeoColors.textSecondary,
               height: 1,
             ),
           ),
@@ -621,6 +905,324 @@ class _RouteEtaOverlay extends StatelessWidget {
           _NeoCloseButton(onTap: onCancel),
         ],
       ),
+    );
+  }
+}
+
+/// Compact strip shown above the mini-map while a route is active.
+///
+/// Layout (top → bottom):
+///   • Row 1: destination icon chip · destination name (when known) · close
+///   • Row 2: distance · duration  — or "Arrived" pill when [isArrived]
+///
+/// When the destination name is absent and the user has not arrived, the
+/// overlay collapses back to the single distance-+-duration row so legacy
+/// route sources (e.g. no-name proxy routes) keep their original footprint.
+class _RouteEtaOverlay extends StatelessWidget {
+  const _RouteEtaOverlay({
+    super.key,
+    required this.destinationName,
+    required this.distanceMeters,
+    required this.durationSeconds,
+    required this.isArrived,
+    required this.onCancel,
+  });
+
+  final String? destinationName;
+  final int distanceMeters;
+  final int durationSeconds;
+  final bool isArrived;
+  final VoidCallback onCancel;
+
+  String get _distanceLabel {
+    if (distanceMeters < 1000) return '$distanceMeters m';
+    return '${(distanceMeters / 1000).toStringAsFixed(1)} km';
+  }
+
+  String get _durationLabel {
+    final minutes = (durationSeconds / 60).round();
+    if (minutes < 1) return '<1 min';
+    return '$minutes min';
+  }
+
+  bool get _hasName =>
+      destinationName != null && destinationName!.trim().isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isArrived ? NeoColors.pastelmint : NeoColors.limeYellow;
+    final chipIcon = isArrived
+        ? Icons.flag_rounded
+        : Icons.directions_walk_rounded;
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 280),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: NeoColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: accent,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: Icon(chipIcon, size: 13, color: NeoColors.black),
+          ),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_hasName) ...[
+                  Text(
+                    destinationName!.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: NeoColors.black,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
+                _MetaLine(
+                  isArrived: isArrived,
+                  distanceLabel: _distanceLabel,
+                  durationLabel: _durationLabel,
+                  emphasize: !_hasName,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          _NeoCloseButton(onTap: onCancel),
+        ],
+      ),
+    );
+  }
+}
+
+/// Second line of [_RouteEtaOverlay]: either the live distance·duration pair
+/// or a bold "Arrived" label once the user is at the destination.
+class _MetaLine extends StatelessWidget {
+  const _MetaLine({
+    required this.isArrived,
+    required this.distanceLabel,
+    required this.durationLabel,
+    required this.emphasize,
+  });
+
+  final bool isArrived;
+  final String distanceLabel;
+  final String durationLabel;
+
+  /// When true (no destination name), distance is shown bold to match the
+  /// pre-existing single-row overlay weight.
+  final bool emphasize;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isArrived) {
+      return Text(
+        'Arrived',
+        style: GoogleFonts.spaceGrotesk(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: NeoColors.black,
+          letterSpacing: 0.3,
+          height: 1.1,
+        ),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          distanceLabel,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: emphasize ? 13 : 12,
+            fontWeight: emphasize ? FontWeight.w800 : FontWeight.w700,
+            color: NeoColors.black,
+            height: 1.1,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Container(
+            width: 1.5,
+            height: 10,
+            color: NeoColors.black.withValues(alpha: 0.3),
+          ),
+        ),
+        Text(
+          durationLabel,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: emphasize ? 13 : 12,
+            fontWeight: FontWeight.w600,
+            color: NeoColors.textSecondary,
+            height: 1.1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Small neo-brutalist "my location" control overlayed on the bottom-right
+/// corner of the mini-map. Mounted only after the user pans the map, so it
+/// reads as "tap to return to where you are" rather than persistent chrome.
+/// Tap target follows the same press-down translation language as the
+/// satellite and profile buttons so it feels at home in the AR UI.
+class _RecenterButton extends StatefulWidget {
+  const _RecenterButton({required this.onTap});
+
+  /// Null disables the button (no live fix yet) — visual style remains the
+  /// same but the gesture is a no-op.
+  final VoidCallback? onTap;
+
+  @override
+  State<_RecenterButton> createState() => _RecenterButtonState();
+}
+
+class _RecenterButtonState extends State<_RecenterButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap?.call();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(3, 3),
+                    blurRadius: 0,
+                  ),
+                ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: Icon(
+          Icons.my_location_rounded,
+          size: 17,
+          color: enabled
+              ? NeoColors.black
+              : NeoColors.black.withValues(alpha: 0.35),
+        ),
+      ),
+    );
+  }
+}
+
+/// Persistent destination marker rendered at the polyline's last LatLng for
+/// the entire route — distinct from [_ArrivalAnchorMarker] which only
+/// celebrates the moment of arrival. Coral disc with a 2 px black border and
+/// a hard offset shadow so it reads as a "you're going here" pin and stays
+/// legible against the dark Stadia Alidade Smooth tiles.
+class _DestinationPinMarker extends StatelessWidget {
+  const _DestinationPinMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 26,
+      height: 26,
+      decoration: BoxDecoration(
+        color: NeoColors.coral,
+        shape: BoxShape.circle,
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(1.5, 1.5),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: const Icon(
+        Icons.place_rounded,
+        size: 14,
+        color: NeoColors.black,
+      ),
+    );
+  }
+}
+
+/// Neo-brutalist pin dropped on the mini-map at the destination once the
+/// user is within [_ArMiniMapState._arrivalRadiusMeters]. Mint disc with a
+/// 2 px black border and a hard offset shadow so it reads as a placed anchor
+/// rather than a transient indicator.
+class _ArrivalAnchorMarker extends StatelessWidget {
+  const _ArrivalAnchorMarker();
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: NeoColors.pastelmint,
+            shape: BoxShape.circle,
+            border: Border.all(color: NeoColors.black, width: 2),
+            boxShadow: const [
+              BoxShadow(
+                color: NeoColors.black,
+                offset: Offset(2, 2),
+                blurRadius: 0,
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.flag_rounded,
+            size: 18,
+            color: NeoColors.black,
+          ),
+        ),
+      ],
     );
   }
 }

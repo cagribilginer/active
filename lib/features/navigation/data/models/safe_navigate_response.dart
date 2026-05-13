@@ -42,7 +42,16 @@ class RouteSegmentModel {
   /// precision 5 and 6 and picks whichever yields endpoints closest to the
   /// expected coordinates. This avoids drawing routes through buildings when
   /// the backend returns a precision-6 polyline.
-  RouteResult toRouteResult({LatLng? origin, LatLng? destination}) {
+  ///
+  /// [destinationName] is sourced from the enclosing [SafeNavigateResponse]
+  /// (or, for chat-driven routes, from the route intent) and is threaded into
+  /// the resulting [RouteResult] so the mini-map ETA pill can render the POI
+  /// label. Pass `null` (the default) when no friendly name is available.
+  RouteResult toRouteResult({
+    LatLng? origin,
+    LatLng? destination,
+    String? destinationName,
+  }) {
     List<LatLng> points = const [];
     if (origin != null && destination != null) {
       points = decodePolylineWithValidation(
@@ -60,6 +69,7 @@ class RouteSegmentModel {
       distanceMeters: distanceMeters,
       durationSeconds: durationSeconds,
       polylinePoints: points,
+      destinationName: destinationName,
     );
   }
 

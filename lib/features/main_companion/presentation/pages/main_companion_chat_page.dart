@@ -235,6 +235,8 @@ class _SafeRoutePanel extends ConsumerWidget {
 
     final allSegments = [routeData.primaryRoute, ...routeData.alternatives];
     final selected = ref.watch(activeRouteProvider);
+    final trimmedDest = routeData.destinationName.trim();
+    final routeDestLabel = trimmedDest.isEmpty ? null : trimmedDest;
 
     return Container(
       decoration: const BoxDecoration(
@@ -271,6 +273,7 @@ class _SafeRoutePanel extends ConsumerWidget {
               route: segment.toRouteResult(
                 origin: routeData.originLatLng,
                 destination: routeData.destinationLatLng,
+                destinationName: routeDestLabel,
               ),
               assessment: segment.toSafetyAssessment(),
               isSelected: selected?.encodedPolyline == segment.encodedPolyline,
@@ -278,6 +281,7 @@ class _SafeRoutePanel extends ConsumerWidget {
                 final result = segment.toRouteResult(
                   origin: routeData.originLatLng,
                   destination: routeData.destinationLatLng,
+                  destinationName: routeDestLabel,
                 );
                 if (result.polylinePoints.isNotEmpty) {
                   ref.read(activeRouteProvider.notifier).set(result);

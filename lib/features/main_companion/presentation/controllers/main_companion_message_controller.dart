@@ -305,9 +305,12 @@ class MainCompanionMessageController {
     // route_data the backend mistakenly returned.
     if (response.routeData != null && ref.read(safetyRoutingProvider)) {
       ref.read(safeRouteDataProvider.notifier).state = response.routeData;
-      final primary = response.routeData!.primaryRoute.toRouteResult(
-        origin: response.routeData!.originLatLng,
-        destination: response.routeData!.destinationLatLng,
+      final rd = response.routeData!;
+      final routeLabel = rd.destinationName.trim();
+      final primary = rd.primaryRoute.toRouteResult(
+        origin: rd.originLatLng,
+        destination: rd.destinationLatLng,
+        destinationName: routeLabel.isEmpty ? null : routeLabel,
       );
       if (primary.polylinePoints.isNotEmpty) {
         ref.read(activeRouteProvider.notifier).set(primary);
