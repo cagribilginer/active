@@ -361,3 +361,66 @@ def test_companion_mode_default_suppress_is_false(
     response = client.post("/v1/process", json=hagia_sophia_packet_dict)
     assert response.status_code == 200
     assert response.json()["suppress"] is False
+
+
+# ── Phase D — profile cache invalidation endpoint ────────────────────────────
+
+
+def test_invalidate_profile_cache_deletes_authenticated_users_key(
+    client: TestClient,
+) -> None:
+    """DELETE /v1/profile/cache must delete `profile:<auth-user-id>` and only
+    that key. Default test bypass sets `request.state.user_id = "test-user"`."""
+    fake_redis = client.app.state.redis
+    fake_redis._store["profile:test-user"] = {"interests": ["history"]}
+    fake_redis._store["profile:someone-else"] = {"interests": ["should_survive"]}
+
+    response = client.delete("/v1/profile/cache")
+    assert response.status_code == 204
+    assert response.content == b""
+
+    assert "profile:test-user" not in fake_redis._store
+    # Other users' caches are untouched.
+    assert fake_redis._store.get("profile:someone-else") == {"interests": ["should_survive"]}
+
+
+def test_invalidate_profile_cache_idempotent_on_missing_key(client: TestClient) -> None:
+    """No cached profile for the user → still returns 204 quietly."""
+    fake_redis = client.app.state.redis
+    fake_redis._store.pop("profile:test-user", None)
+
+    response = client.delete("/v1/profile/cache")
+    assert response.status_code == 204
+
+
+def test_invalidate_profile_cache_ignores_body_user_id(client: TestClient) -> None:
+    """An attacker shouldn't be able to redirect the delete to a different
+    user's cache via a body / query parameter. The endpoint reads only
+    `request.state.user_id`."""
+    fake_redis = client.app.state.redis
+    fake_redis._store["profile:victim"] = {"interests": ["leak_me"]}
+    fake_redis._store["profile:test-user"] = {"interests": ["mine"]}
+
+    # Send body and query params hopefully redirecting to victim — must be ignored
+    response = client.request(
+        "DELETE",
+        "/v1/profile/cache?user_id=victim",
+        json={"user_id": "victim"},
+    )
+    assert response.status_code == 204
+    assert fake_redis._store.get("profile:victim") == {"interests": ["leak_me"]}
+    assert "profile:test-user" not in fake_redis._store
+
+
+def test_invalidate_profile_cache_under_strict_auth_deletes_real_user_key() -> None:
+    """End-to-end with a non-loose auth identity — exercise the production
+    path where the authenticated user_id is a real Supabase ``sub`` value."""
+    with _build_strict_auth_client("usr_real_user") as c:
+        # Seed both keys before delete
+        c.app.state.redis._store["profile:usr_real_user"] = {"interests": ["x"]}
+        c.app.state.redis._store["profile:other_user"] = {"interests": ["y"]}
+
+        response = c.delete("/v1/profile/cache")
+        assert response.status_code == 204
+        assert "profile:usr_real_user" not in c.app.state.redis._store
+        assert c.app.state.redis._store["profile:other_user"] == {"interests": ["y"]}

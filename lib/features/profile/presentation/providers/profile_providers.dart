@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:get_it/get_it.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:active/features/profile/data/services/profile_cache_client.dart';
 import 'package:active/features/profile/data/services/profile_supabase_service.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 import 'package:active/features/profile/presentation/controllers/profile_controller.dart';
@@ -9,6 +11,12 @@ import 'package:active/features/profile/presentation/controllers/profile_control
 final profileSupabaseServiceProvider =
     Provider<ProfileSupabaseService>((ref) {
   return ProfileSupabaseService();
+});
+
+/// Backend cache invalidator — read from the GetIt service locator so the
+/// provider doesn't need to know how the Dio singleton is configured.
+final profileCacheClientProvider = Provider<ProfileCacheClient>((ref) {
+  return GetIt.instance<ProfileCacheClient>();
 });
 
 final authStateProvider = StreamProvider<Session?>((ref) {
@@ -22,6 +30,7 @@ final profileStateProvider =
     StateNotifierProvider<ProfileController, ProfileState>((ref) {
   return ProfileController(
     ref.read(profileSupabaseServiceProvider),
+    cacheClient: ref.read(profileCacheClientProvider),
   );
 });
 

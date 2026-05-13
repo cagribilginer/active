@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.agent.graph import active_graph
@@ -249,6 +249,40 @@ async def process_request(
 
     finally:
         await redis.release_lock(lock_key)
+
+
+@router.delete(
+    "/profile/cache",
+    status_code=204,
+    dependencies=[Depends(require_supabase_user)],
+)
+async def invalidate_profile_cache(request: Request) -> Response:
+    """Bust the cached profile for the authenticated user.
+
+    The Flutter Profile screen writes ``profile_data`` directly to
+    Supabase; the backend's Redis cache (TTL 10 min) doesn't know about
+    that write and would keep serving the stale row for up to 10 minutes.
+    The client calls this endpoint right after a successful profile save
+    so the very next /v1/process invocation sees fresh data.
+
+    Identity is taken exclusively from ``request.state.user_id`` (set by
+    the auth dependency). The endpoint deletes only the authenticated
+    user's key — there is no query/body parameter that can redirect the
+    delete to another user's cache. Idempotent: a missing key returns 204
+    quietly.
+    """
+    user_id = (getattr(request.state, "user_id", "") or "").strip()
+    if not user_id:
+        # Defensive — require_supabase_user always populates this; if it
+        # didn't, treat as unauthorised rather than guess.
+        return JSONResponse(
+            status_code=401,
+            content={"error": "unauthorized", "detail": "no authenticated user_id"},
+        )
+    redis = request.app.state.redis
+    await redis.delete_cached(f"profile:{user_id}")
+    log.API.info(f"[CACHE] Invalidated profile cache for user_id={user_id}")
+    return Response(status_code=204)
 
 
 @router.get("/health")

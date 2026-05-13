@@ -8,6 +8,7 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:active/features/profile/data/services/location_service.dart';
+import 'package:active/features/profile/data/services/profile_cache_client.dart';
 import 'package:active/features/profile/data/services/profile_supabase_service.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 
@@ -50,12 +51,17 @@ class ProfileState {
 }
 
 class ProfileController extends StateNotifier<ProfileState> {
-  ProfileController(this.supabaseService) : super(ProfileState.initial()) {
+  ProfileController(
+    this.supabaseService, {
+    required ProfileCacheClient cacheClient,
+  })  : _cacheClient = cacheClient,
+        super(ProfileState.initial()) {
     _bootstrap();
     _observeAuthState();
   }
 
   final ProfileSupabaseService supabaseService;
+  final ProfileCacheClient _cacheClient;
   final ImagePicker _imagePicker = ImagePicker();
   final LocationService _locationService = LocationService();
 
@@ -430,6 +436,11 @@ class ProfileController extends StateNotifier<ProfileState> {
     _debounceTimer = Timer(const Duration(milliseconds: 500), () async {
       try {
         await syncToSupabase(state.profile);
+        // Profile row in Supabase is fresh — tell the backend to drop its
+        // 10-min Redis cache so the next /v1/process call picks up the
+        // change immediately. Fire-and-forget; failures are logged inside
+        // the client and never surface to the user.
+        unawaited(_cacheClient.invalidate());
       } catch (error) {
         state = state.copyWith(errorMessage: error.toString());
       }
