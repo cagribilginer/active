@@ -14,6 +14,8 @@ from app.agent.prompts import (
     COMPANION_BLOCK,
     EMOTION_TAG_INSTRUCTION,
     INFORMATIONAL_BLOCK,
+    MONITOR_BLOCK,
+    SAFETY_BLOCK,
     SHARED_PREAMBLE,
     build_context_dict,
     build_conversation_history,
@@ -456,3 +458,101 @@ def test_shared_preamble_renders_with_full_profile_context(
     assert "rooftop_views" in prompt
     assert "loud_music" in prompt
     assert "byzantine_history" in prompt
+
+
+# ── Concise voice — verbosity defaults ────────────────────────────────────────
+#
+# These tests lock in the "Concise A.C.T.I.V.E. Voice" prompt-only behavior.
+# They guard against regressions in two directions:
+#   1. Sentence-range guidelines drifting back toward "3–8 sentences" etc.
+#   2. Route / tool-use instructions getting accidentally trimmed when someone
+#      tightens verbosity rules in the future.
+#
+# The plan deliberately keeps `clean_for_tts()` truncation-free, so any
+# perceived chattiness must be solved here, at the prompt level.
+
+def test_shared_preamble_has_brevity_rule() -> None:
+    # The brevity rule must be loud and clear in SHARED_PREAMBLE so every
+    # mode inherits it.
+    assert "BREVITY BY DEFAULT" in SHARED_PREAMBLE
+    assert "1–3 short sentences" in SHARED_PREAMBLE
+
+
+def test_shared_preamble_forbids_forced_followups_and_option_lists() -> None:
+    # Loose textual assertions — survives small editorial tweaks but catches
+    # accidental removal of either rule.
+    assert "follow-up question" in SHARED_PREAMBLE
+    assert "multiple options" in SHARED_PREAMBLE
+
+
+def test_companion_block_defaults_to_one_to_three_sentences() -> None:
+    assert "1–3 short sentences" in COMPANION_BLOCK
+    # The old, more verbose guidance must be gone.
+    assert "3–8 sentences" not in COMPANION_BLOCK
+
+
+def test_companion_block_allows_longer_replies_only_on_explicit_ask() -> None:
+    # Longer replies are conditional, not the default. We expect the prompt
+    # to reference history / explanation / comparison / planning as the
+    # explicit-ask triggers.
+    assert "4–5 sentences" in COMPANION_BLOCK
+    for trigger in ("history", "explanation", "comparison", "planning"):
+        assert trigger in COMPANION_BLOCK, f"missing explicit-ask trigger: {trigger}"
+
+
+def test_informational_block_is_short_by_default() -> None:
+    assert "1–3 short sentences" in INFORMATIONAL_BLOCK
+    # The previous "2–4 sentences" / "60 words" defaults must be gone.
+    assert "2–4 sentences" not in INFORMATIONAL_BLOCK
+    assert "60 words" not in INFORMATIONAL_BLOCK
+
+
+def test_safety_block_is_concise_and_action_first() -> None:
+    assert "1–3 short sentences" in SAFETY_BLOCK
+    assert "Action-first" in SAFETY_BLOCK
+    # The old "2–5 sentences" baseline must be gone, but the prompt should
+    # still permit up to 5 for genuinely risky cases.
+    assert "2–5 sentences" not in SAFETY_BLOCK
+    assert "5 sentences" in SAFETY_BLOCK
+
+
+def test_monitor_block_stays_brief() -> None:
+    # MONITOR_BLOCK was already concise; the plan says to leave it alone, so
+    # we just guard the existing 1–3 sentence ceiling and the silence rule.
+    assert "1–3 sentences" in MONITOR_BLOCK
+    assert "__no_message__" in MONITOR_BLOCK
+
+
+def test_companion_block_preserves_route_tool_use_rule() -> None:
+    # Critical: tightening verbosity must NOT remove the explicit instruction
+    # that the LLM call get_route_summary for any directions/navigation ask.
+    # Without this rule, the mobile client cannot render the polyline when
+    # the user has disabled safety routing.
+    assert "get_route_summary" in COMPANION_BLOCK
+    assert "Route / directions / navigation tool use rule" in COMPANION_BLOCK
+    assert "NEVER skip get_route_summary" in COMPANION_BLOCK
+    assert "[USER CURRENT COORDINATES]" in COMPANION_BLOCK
+
+
+def test_companion_block_preserves_safety_off_route_handling() -> None:
+    # When safety routing is disabled, the backend intercepts the tool call
+    # and the LLM must NOT apologise or surface the internal message. The
+    # mobile client still draws a plain polyline from the captured intent.
+    assert "Route safety scoring is disabled for this user" in COMPANION_BLOCK
+    assert "DO NOT apologise" in COMPANION_BLOCK
+    # Route reply must stay short — one or two sentences, not chatty.
+    assert "one or two sentences" in COMPANION_BLOCK
+
+
+def test_companion_block_preserves_search_tool_use_rule() -> None:
+    # Recommendations must still be grounded in real search results.
+    assert "search_nearby_places" in COMPANION_BLOCK
+    assert "Never guess or fabricate" in COMPANION_BLOCK
+
+
+def test_safety_block_preserves_route_tool_use_rule() -> None:
+    # The safety-mode route flow is a separate, scored path and must remain
+    # mandatory regardless of brevity tightening.
+    assert "get_route_summary" in SAFETY_BLOCK
+    assert "NEVER skip the get_route_summary call" in SAFETY_BLOCK
+    assert "[USER CURRENT COORDINATES]" in SAFETY_BLOCK
