@@ -77,7 +77,13 @@ class MainCompanionMessageController {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final requestId = ++_requestCounter;
-    ref.read(aiResponseInProgressProvider.notifier).state = true;
+
+    // Auto (proactive monitor) checks run silently in the background — do not
+    // lock the input bar or show a loading indicator for the user.
+    final bool isAuto = modality == 'auto';
+    if (!isAuto) {
+      ref.read(aiResponseInProgressProvider.notifier).state = true;
+    }
 
     debugPrint(
       '[Controller] 🎯 sendMessage called: placeId=$placeId, modality=$modality',
@@ -86,19 +92,23 @@ class MainCompanionMessageController {
     ref.read(ttsProvider.notifier).stop().ignore();
 
     const uuid = Uuid();
-    final userMsg = ChatMessage(
-      id: uuid.v4(),
-      role: ChatRole.user,
-      text: trimmed,
-      isStreaming: false,
-      timestamp: DateTime.now(),
-      mention: mention,
-      placeId: placeId,
-    );
-    ref.read(chatMessagesProvider.notifier).state = [
-      ...ref.read(chatMessagesProvider),
-      userMsg,
-    ];
+
+    // Auto modality is a proactive background check — no user message bubble.
+    if (!isAuto) {
+      final userMsg = ChatMessage(
+        id: uuid.v4(),
+        role: ChatRole.user,
+        text: trimmed,
+        isStreaming: false,
+        timestamp: DateTime.now(),
+        mention: mention,
+        placeId: placeId,
+      );
+      ref.read(chatMessagesProvider.notifier).state = [
+        ...ref.read(chatMessagesProvider),
+        userMsg,
+      ];
+    }
 
     final placeholderId = uuid.v4();
     ref.read(chatMessagesProvider.notifier).state = [
@@ -111,6 +121,12 @@ class MainCompanionMessageController {
         timestamp: DateTime.now(),
       ),
     ];
+
+    void removePlaceholder() {
+      final current = ref.read(chatMessagesProvider);
+      ref.read(chatMessagesProvider.notifier).state =
+          current.where((m) => m.id != placeholderId).toList(growable: false);
+    }
 
     void replacePlaceholder(
       String value, {
@@ -164,8 +180,18 @@ class MainCompanionMessageController {
 
       if (_stoppedRequests.contains(requestId)) {
         debugPrint('[Controller] ⏹️ Ignoring stopped request $requestId.');
+        if (isAuto) removePlaceholder();
         return;
       }
+
+      // suppress=true: monitor decided nothing is worth saying — remove the
+      // streaming placeholder silently. No bubble, no TTS.
+      if (response.suppress) {
+        removePlaceholder();
+        debugPrint('[Controller] 🔕 Monitor suppressed — no chat bubble or TTS.');
+        return;
+      }
+
       replacePlaceholder(
         response.messageText,
         isStreaming: false,
@@ -271,6 +297,12 @@ class MainCompanionMessageController {
     } catch (e) {
       debugPrint('[AIAgent] ❌ dispatch failed: $e');
 
+      // Auto checks are silent — errors don't show a bubble.
+      if (isAuto) {
+        removePlaceholder();
+        return;
+      }
+
       final errorText = e.toString();
       var userMessage =
           'Sorry, the AI backend is unreachable right now. Please try again.';
@@ -284,7 +316,7 @@ class MainCompanionMessageController {
       replacePlaceholder(userMessage, isStreaming: false);
     } finally {
       _stoppedRequests.remove(requestId);
-      if (requestId == _requestCounter) {
+      if (!isAuto && requestId == _requestCounter) {
         ref.read(aiResponseInProgressProvider.notifier).state = false;
       }
     }

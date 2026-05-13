@@ -37,6 +37,10 @@ class ProcessResponseModel with _$ProcessResponseModel {
     /// Places the agent mentioned or discovered; destined for the map.
     @JsonKey(name: 'map_pins') @Default(<MapPinModel>[]) List<MapPinModel> mapPins,
 
+    /// When true, the monitor agent decided there is nothing worth saying.
+    /// The client must treat this as a no-op: no chat bubble, no TTS.
+    @Default(false) bool suppress,
+
     @JsonKey(name: 'processing_time_ms') required int processingTimeMs,
 
     /// ISO 8601 UTC timestamp generated server-side.

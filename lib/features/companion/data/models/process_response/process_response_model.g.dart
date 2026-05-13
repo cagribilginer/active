@@ -20,6 +20,7 @@ _$ProcessResponseModelImpl _$$ProcessResponseModelImplFromJson(
           ?.map((e) => MapPinModel.fromJson(e as Map<String, dynamic>))
           .toList() ??
       const <MapPinModel>[],
+  suppress: json['suppress'] as bool? ?? false,
   processingTimeMs: (json['processing_time_ms'] as num).toInt(),
   timestamp: json['timestamp'] as String,
 );
@@ -34,6 +35,7 @@ Map<String, dynamic> _$$ProcessResponseModelImplToJson(
   'voice': instance.voice,
   'performance_prompt': instance.performancePrompt,
   'map_pins': instance.mapPins.map((e) => e.toJson()).toList(),
+  'suppress': instance.suppress,
   'processing_time_ms': instance.processingTimeMs,
   'timestamp': instance.timestamp,
 };

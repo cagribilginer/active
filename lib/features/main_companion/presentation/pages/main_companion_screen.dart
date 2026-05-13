@@ -59,6 +59,9 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // one the chat page's own listener already schedules.
   bool _isChatPageOpen = false;
 
+  Timer? _proactiveMonitorTimer;
+  bool _proactiveCheckInProgress = false;
+
   // Holds the controller that arrived via onViewCreated before camera
   // permission was granted, so we can initialise it once permission is given.
   ARGeospatialController? _pendingController;
@@ -90,6 +93,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestCameraAndStartAr();
+      _startProactiveMonitor();
     });
 
     // Listen for AR node taps and show the POI info card.
@@ -97,8 +101,34 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _vpsBlockSub = _arSessionService.vpsBlockStream.listen(_onVpsBlockEvent);
   }
 
+  void _startProactiveMonitor() {
+    _proactiveMonitorTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => _fireProactiveCheck(),
+    );
+  }
+
+  Future<void> _fireProactiveCheck() async {
+    if (_proactiveCheckInProgress) return;
+    if (_isChatPageOpen) return;
+    if (ref.read(isGuestProvider)) return;
+    if (ref.read(appAuthStateProvider) != AppAuthState.authenticated) return;
+
+    _proactiveCheckInProgress = true;
+    try {
+      await MainCompanionMessageController.sendMessage(
+        ref: ref,
+        text: '__monitor__',
+        modality: 'auto',
+      );
+    } finally {
+      _proactiveCheckInProgress = false;
+    }
+  }
+
   @override
   void dispose() {
+    _proactiveMonitorTimer?.cancel();
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
     _voiceNotifier.reset();
