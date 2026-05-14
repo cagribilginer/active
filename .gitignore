@@ -136,3 +136,4 @@ __pycache__/
 resultbundle.xcresult/
 tmp/resultBundleStream*.json
 ios/Runner.xcodeproj/project.pbxproj
+ios/Runner.xcodeproj/project.pbxproj

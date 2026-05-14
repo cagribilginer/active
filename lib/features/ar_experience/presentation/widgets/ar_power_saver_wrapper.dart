@@ -244,39 +244,126 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
 // Power-save overlay
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _PowerSaveOverlay extends StatelessWidget {
+class _PowerSaveOverlay extends StatefulWidget {
   const _PowerSaveOverlay();
 
   @override
+  State<_PowerSaveOverlay> createState() => _PowerSaveOverlayState();
+}
+
+class _PowerSaveOverlayState extends State<_PowerSaveOverlay> {
+  @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: Colors.black,
+    return const ColoredBox(
+      // OLED black for maximum power saving
+      color: Color(0xFF000000),
       child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.battery_saver_outlined,
-              color: Color(0x66FFFFFF),
-              size: 52,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Power Saver Active',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: const Color(0x99FFFFFF),
-                    letterSpacing: 0.5,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Raise your phone to resume AR',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: const Color(0x4DFFFFFF),
-                  ),
-            ),
-          ],
+        child: _PowerSaveContent(),
+      ),
+    );
+  }
+}
+
+class _PowerSaveContent extends StatefulWidget {
+  const _PowerSaveContent();
+
+  @override
+  State<_PowerSaveContent> createState() => _PowerSaveContentState();
+}
+
+class _PowerSaveContentState extends State<_PowerSaveContent>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _breathingController;
+  late final Animation<double> _breathingAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _breathingController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2500),
+    )..repeat(reverse: true);
+
+    _breathingAnimation = Tween<double>(
+      begin: 0.85,
+      end: 1.0,
+    ).animate(CurvedAnimation(
+      parent: _breathingController,
+      curve: Curves.easeInOut,
+    ));
+  }
+
+  @override
+  void dispose() {
+    _breathingController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 32),
+      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 32),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          // Subtle neon yellow-green glow
+          color: const Color(0x2626D07C),
+          width: 1.5,
         ),
+        // Very subtle dark container
+        color: const Color(0xFF0A0A0A),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1426D07C),
+            blurRadius: 24,
+            spreadRadius: 0,
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Modern stylized battery icon with breathing animation
+          ScaleTransition(
+            scale: _breathingAnimation,
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0x1F26D07C),
+              ),
+              child: const Icon(
+                Icons.battery_charging_full_rounded,
+                color: Color(0xFF26D07C),
+                size: 56,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          // Prominent headline with rounded style
+          Text(
+            'Power Saver Active',
+            style: theme.textTheme.headlineMedium?.copyWith(
+              color: const Color(0xFFFFFFFF),
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          // Softer subtitle with subtle opacity
+          Text(
+            'Raise your phone to resume AR',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: const Color(0x99FFFFFF),
+              letterSpacing: 0.2,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
       ),
     );
   }
