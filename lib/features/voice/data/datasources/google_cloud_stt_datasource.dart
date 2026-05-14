@@ -19,12 +19,12 @@ import 'platform/recorder_web.dart'
 /// REST API using the global inline recognizer and returns a
 /// [TranscriptEntity].
 ///
-/// ## Why v2 + latest_short
+/// ## Why v2 + latest_long
 /// - Google rejects `chirp_2` on the global implicit recognizer (`_`) with
-///   `INVALID_ARGUMENT`; `latest_short` is accepted and fits hold-to-talk
-///   utterances better than the long-form model.
-/// - `language_codes: ["tr-TR", "en-US"]` lets Google select between the two
-///   product languages and still returns `language_code` per result.
+///   `INVALID_ARGUMENT`. `latest_long` handles arbitrarily long hold-to-talk
+///   utterances; `latest_short` was truncating transcription after the first phrase.
+/// - `language_codes: ["en-US", "tr-TR"]` covers both product languages;
+///   en-US is listed first so the model favours English on equal confidence.
 /// - `useEnhanced` is a v1 config field and is rejected by v2.
 /// - Word-level confidence is available; automatic punctuation is on by default.
 ///
@@ -82,11 +82,14 @@ class GoogleCloudSttDatasource {
   static const _cloudPlatformScope =
       'https://www.googleapis.com/auth/cloud-platform';
 
-  static const _sttModel = 'latest_short';
+  // latest_long handles arbitrarily long utterances; latest_short was cutting
+  // off after the first phrase on hold-to-talk recordings longer than ~2s.
+  static const _sttModel = 'latest_long';
+  // en-US listed first so the model favours English when confidence is equal.
   static const _languageCodes = ['en-US', 'tr-TR'];
 
   /// Builds the v2 inline-recognizer URL for the given [projectId].
-  /// Location is `global` because the implicit recognizer `_` is global-only.
+  /// The implicit recognizer `_` is global-only; latest_short is available there.
   String _buildUrl(String projectId) =>
       '$_sttHost/v2/projects/$projectId/locations/global'
       '/recognizers/_:recognize';
@@ -382,8 +385,8 @@ class GoogleCloudSttDatasource {
       weightedConfSum += segConf * text.length;
       totalChars += text.length;
 
-      // v2 exposes detected language per result
-      detectedLanguage ??= map['language_code'] as String?;
+      // v2 REST response uses camelCase — field is `languageCode`
+      detectedLanguage ??= map['languageCode'] as String?;
     }
 
     final finalConf = totalChars > 0 ? weightedConfSum / totalChars : 0.0;
