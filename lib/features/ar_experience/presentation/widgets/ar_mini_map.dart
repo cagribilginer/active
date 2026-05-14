@@ -157,12 +157,10 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     // recenter taps reuse it via [_animateToUser] instead of allocating a
     // fresh AnimationController each time (which would explode under the
     // SingleTickerProviderStateMixin invariant of one ticker per state).
-    _recenterAnim = AnimationController(
-      vsync: this,
-      duration: _recenterDuration,
-    )
-      ..addListener(_onRecenterTick)
-      ..addStatusListener(_onRecenterStatus);
+    _recenterAnim =
+        AnimationController(vsync: this, duration: _recenterDuration)
+          ..addListener(_onRecenterTick)
+          ..addStatusListener(_onRecenterStatus);
     _recenterCurve = CurvedAnimation(
       parent: _recenterAnim,
       curve: Curves.easeOutCubic,
@@ -400,9 +398,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
   void _onRecenterTick() {
     if (!mounted) return;
     final t = _recenterCurve.value;
-    final lat = _recenterStart.latitude +
+    final lat =
+        _recenterStart.latitude +
         (_recenterTarget.latitude - _recenterStart.latitude) * t;
-    final lng = _recenterStart.longitude +
+    final lng =
+        _recenterStart.longitude +
         (_recenterTarget.longitude - _recenterStart.longitude) * t;
     _mapController.move(LatLng(lat, lng), _zoom);
   }
@@ -446,7 +446,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     // Without this combined gate, the old route's destination name + ETA
     // would briefly leak alongside the on-map spinner.
     final routeRequestStatus = ref.watch(routeRequestStatusProvider);
-    final isRouteLoading = widget.isCalculatingSafetyRoute ||
+    final isRouteLoading =
+        widget.isCalculatingSafetyRoute ||
         routeRequestStatus == RouteRequestStatus.loading;
 
     // A route is "fully calculated" only when it has at least two polyline
@@ -498,11 +499,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     // Destination is the last point of the polyline. We only mark "arrived"
     // when we have a real GPS / VPS fix to compare against — otherwise the
     // fallback center would trigger a false positive at app launch.
-    final LatLng? destination =
-        (routePoints != null && routePoints.isNotEmpty)
-            ? routePoints.last
-            : null;
-    final bool isArrived = destination != null &&
+    final LatLng? destination = (routePoints != null && routePoints.isNotEmpty)
+        ? routePoints.last
+        : null;
+    final bool isArrived =
+        destination != null &&
         hasFix &&
         const Distance().as(LengthUnit.Meter, center, destination) <=
             _arrivalRadiusMeters;
@@ -592,7 +593,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
           duration: const Duration(milliseconds: 180),
           switchInCurve: Curves.easeOut,
           switchOutCurve: Curves.easeIn,
-          child: topStrip ?? const SizedBox.shrink(key: ValueKey('mini-map.empty')),
+          child:
+              topStrip ??
+              const SizedBox.shrink(key: ValueKey('mini-map.empty')),
         ),
         if (topStrip != null) const SizedBox(height: 8),
         Container(
@@ -631,146 +634,148 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                       width: widget.size * math.sqrt2,
                       height: widget.size * math.sqrt2,
                       child: FlutterMap(
-                      mapController: _mapController,
-                      options: MapOptions(
-                        initialCenter: center,
-                        initialZoom: _zoom,
-                        interactionOptions: const InteractionOptions(
-                          flags: InteractiveFlag.drag |
-                              InteractiveFlag.flingAnimation,
+                        mapController: _mapController,
+                        options: MapOptions(
+                          initialCenter: center,
+                          initialZoom: _zoom,
+                          interactionOptions: const InteractionOptions(
+                            flags:
+                                InteractiveFlag.drag |
+                                InteractiveFlag.flingAnimation,
+                          ),
+                          onPositionChanged: _onMapPositionChanged,
+                          backgroundColor: const Color(0xFF0A1626),
                         ),
-                        onPositionChanged: _onMapPositionChanged,
-                        backgroundColor: const Color(0xFF0A1626),
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate: _stadiaApiKey.isEmpty
-                              ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-                              : 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={api_key}',
-                          additionalOptions: {'api_key': _stadiaApiKey},
-                          retinaMode: RetinaMode.isHighDensity(context),
-                          maxNativeZoom: 20,
-                          userAgentPackageName: 'com.active.app',
-                          tileProvider: CachedTileProvider(
-                            store: _tileCacheStore,
-                            maxStale: const Duration(days: 14),
-                            dio: _tileDio,
+                        children: [
+                          TileLayer(
+                            urlTemplate: _stadiaApiKey.isEmpty
+                                ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+                                : 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={api_key}',
+                            additionalOptions: {'api_key': _stadiaApiKey},
+                            retinaMode: RetinaMode.isHighDensity(context),
+                            maxNativeZoom: 20,
+                            userAgentPackageName: 'com.active.app',
+                            tileProvider: CachedTileProvider(
+                              store: _tileCacheStore,
+                              maxStale: const Duration(days: 14),
+                              dio: _tileDio,
+                            ),
+                            minZoom: 1,
+                            maxZoom: 19,
+                            errorImage: MemoryImage(_kTransparentPng),
+                            tileBuilder: _buildTile,
+                            evictErrorTileStrategy:
+                                EvictErrorTileStrategy.notVisibleRespectMargin,
+                            errorTileCallback: _onTileError,
                           ),
-                          minZoom: 1,
-                          maxZoom: 19,
-                          errorImage: MemoryImage(_kTransparentPng),
-                          tileBuilder: _buildTile,
-                          evictErrorTileStrategy:
-                              EvictErrorTileStrategy.notVisibleRespectMargin,
-                          errorTileCallback: _onTileError,
-                        ),
-                        if (travelledPoints != null || remainingPoints != null)
-                          PolylineLayer(
-                            polylines: [
-                              if (travelledPoints != null &&
-                                  travelledPoints.length >= 2)
-                                Polyline(
-                                  points: travelledPoints,
-                                  strokeWidth: 4.0,
-                                  color: Colors.grey.withValues(alpha: 0.5),
-                                ),
-                              if (remainingPoints != null &&
-                                  remainingPoints.length >= 2)
-                                Polyline(
-                                  points: remainingPoints,
-                                  strokeWidth: 4.0,
-                                  color: const Color(0xFF4FC3F7),
-                                ),
-                            ],
-                          ),
-                        if (!isArrived &&
-                            remainingPoints != null &&
-                            remainingPoints.length >= 2)
-                          MarkerLayer(
-                            markers: _buildDirectionChevrons(remainingPoints),
-                          ),
-                        // Destination pin — always rendered when the route has
-                        // an endpoint, bound to the polyline's last LatLng (NOT
-                        // the camera centre) so the user can see where the
-                        // route ends even after panning. Counter-rotated by
-                        // [headingRad] so the pin glyph reads upright in
-                        // screen space despite the outer Transform.rotate.
-                        if (destination != null)
-                          MarkerLayer(
-                            markers: [
-                              Marker(
-                                point: destination,
-                                width: 28,
-                                height: 28,
-                                alignment: Alignment.center,
-                                child: Transform.rotate(
-                                  angle: headingRad,
-                                  child: const _DestinationPinMarker(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        // Arrival anchor — celebratory pin layered over the
-                        // destination pin once the user is within
-                        // [_arrivalRadiusMeters]. `isArrived` already implies
-                        // destination is non-null.
-                        if (isArrived)
-                          MarkerLayer(
-                            markers: [
-                              Marker(
-                                point: destination,
-                                width: 44,
-                                height: 44,
-                                alignment: Alignment.center,
-                                child: Transform.rotate(
-                                  angle: headingRad,
-                                  child: const _ArrivalAnchorMarker(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        if (hasFix)
-                          CircleLayer(
-                            circles: [
-                              CircleMarker(
-                                point: center,
-                                radius: 5,
-                                color: Colors.white,
-                                borderColor: const Color(0xFF1E88E5),
-                                borderStrokeWidth: 1.5,
-                                useRadiusInMeter: false,
-                              ),
-                            ],
-                          ),
-                        // User-location pointer — anchored to the live GPS
-                        // [center] inside the map's coordinate space (NOT the
-                        // widget centre), so panning the camera does not drag
-                        // the arrow with it. Counter-rotated by [headingRad]
-                        // so the apex still points "up" (i.e. in the user's
-                        // heading direction) in screen space. Rendered last so
-                        // it always sits on top of the route/pin layers.
-                        if (hasFix)
-                          MarkerLayer(
-                            markers: [
-                              Marker(
-                                point: center,
-                                width: 28,
-                                height: 28,
-                                alignment: Alignment.center,
-                                child: Transform.rotate(
-                                  angle: headingRad,
-                                  child: const CustomPaint(
-                                    painter: _UserArrowPainter(),
+                          if (travelledPoints != null ||
+                              remainingPoints != null)
+                            PolylineLayer(
+                              polylines: [
+                                if (travelledPoints != null &&
+                                    travelledPoints.length >= 2)
+                                  Polyline(
+                                    points: travelledPoints,
+                                    strokeWidth: 4.0,
+                                    color: Colors.grey.withValues(alpha: 0.5),
+                                  ),
+                                if (remainingPoints != null &&
+                                    remainingPoints.length >= 2)
+                                  Polyline(
+                                    points: remainingPoints,
+                                    strokeWidth: 4.0,
+                                    color: const Color(0xFF4FC3F7),
+                                  ),
+                              ],
+                            ),
+                          if (!isArrived &&
+                              remainingPoints != null &&
+                              remainingPoints.length >= 2)
+                            MarkerLayer(
+                              markers: _buildDirectionChevrons(remainingPoints),
+                            ),
+                          // Destination pin — always rendered when the route has
+                          // an endpoint, bound to the polyline's last LatLng (NOT
+                          // the camera centre) so the user can see where the
+                          // route ends even after panning. Counter-rotated by
+                          // [headingRad] so the pin glyph reads upright in
+                          // screen space despite the outer Transform.rotate.
+                          if (destination != null)
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: destination,
+                                  width: 28,
+                                  height: 28,
+                                  alignment: Alignment.center,
+                                  child: Transform.rotate(
+                                    angle: headingRad,
+                                    child: const _DestinationPinMarker(),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                      ],
-                        ),
+                              ],
+                            ),
+                          // Arrival anchor — celebratory pin layered over the
+                          // destination pin once the user is within
+                          // [_arrivalRadiusMeters]. `isArrived` already implies
+                          // destination is non-null.
+                          if (isArrived)
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: destination,
+                                  width: 44,
+                                  height: 44,
+                                  alignment: Alignment.center,
+                                  child: Transform.rotate(
+                                    angle: headingRad,
+                                    child: const _ArrivalAnchorMarker(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (hasFix)
+                            CircleLayer(
+                              circles: [
+                                CircleMarker(
+                                  point: center,
+                                  radius: 5,
+                                  color: Colors.white,
+                                  borderColor: const Color(0xFF1E88E5),
+                                  borderStrokeWidth: 1.5,
+                                  useRadiusInMeter: false,
+                                ),
+                              ],
+                            ),
+                          // User-location pointer — anchored to the live GPS
+                          // [center] inside the map's coordinate space (NOT the
+                          // widget centre), so panning the camera does not drag
+                          // the arrow with it. Counter-rotated by [headingRad]
+                          // so the apex still points "up" (i.e. in the user's
+                          // heading direction) in screen space. Rendered last so
+                          // it always sits on top of the route/pin layers.
+                          if (hasFix)
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: center,
+                                  width: 28,
+                                  height: 28,
+                                  alignment: Alignment.center,
+                                  child: Transform.rotate(
+                                    angle: headingRad,
+                                    child: const CustomPaint(
+                                      painter: _UserArrowPainter(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
                       ),
                     ),
                   ),
+                ),
 
                 // Recenter button — fades in only after the user pans the map.
                 // Positioned in the un-rotated frame so it sits in a fixed
@@ -796,30 +801,10 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                   Positioned.fill(
                     child: ColoredBox(
                       color: const Color(0xFF0A1626).withValues(alpha: 0.82),
-                      child: Center(
+                      child: const Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox(
-                              width: 32,
-                              height: 32,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: Color(0xFF4FC3F7),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              'Scoring safe route…',
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.spaceGrotesk(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white.withValues(alpha: 0.92),
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                          ],
+                          children: [SizedBox(width: 32, height: 32)],
                         ),
                       ),
                     ),
@@ -1180,11 +1165,7 @@ class _DestinationPinMarker extends StatelessWidget {
           ),
         ],
       ),
-      child: const Icon(
-        Icons.place_rounded,
-        size: 14,
-        color: NeoColors.black,
-      ),
+      child: const Icon(Icons.place_rounded, size: 14, color: NeoColors.black),
     );
   }
 }
@@ -1274,12 +1255,15 @@ class _NeoCloseButtonState extends State<_NeoCloseButton> {
         transform: _pressed
             ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
-        child: const Icon(Icons.close_rounded, size: 13, color: NeoColors.black),
+        child: const Icon(
+          Icons.close_rounded,
+          size: 13,
+          color: NeoColors.black,
+        ),
       ),
     );
   }
 }
-
 
 class _UserArrowPainter extends CustomPainter {
   const _UserArrowPainter();
