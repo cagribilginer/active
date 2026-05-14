@@ -48,9 +48,7 @@ export 'package:active/features/companion/domain/entities/device_status_entity.d
 class DeviceStatusNotifier extends StateNotifier<AsyncValue<DeviceStatusData>> {
   DeviceStatusNotifier(this._ref, {Battery? battery})
       : _battery = battery ?? Battery(),
-        super(const AsyncValue.loading()) {
-    fetch();
-  }
+        super(const AsyncValue.loading());
 
   final Ref _ref;
   final Battery _battery;
@@ -97,7 +95,10 @@ class DeviceStatusNotifier extends StateNotifier<AsyncValue<DeviceStatusData>> {
   /// the plugin throws; we catch and return `1.0` as a safe fallback.
   Future<double> _readBatteryLevel() async {
     try {
-      final level = await _battery.batteryLevel;
+      final level = await _battery.batteryLevel.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => 100,
+      );
       // Clamp defensively — the plugin guarantees 0-100 but hardware can lie.
       return (level.clamp(0, 100) / 100.0);
     } catch (_) {
