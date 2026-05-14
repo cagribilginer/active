@@ -16,23 +16,26 @@ Mode = Literal["informational", "companion", "monitor", "safety"]
 
 DEFAULT_VOICE: str = "Callirrhoe"
 
-# Base tone prompts per mode (promoted from human-readable hints in prompts.py).
+# Base tone prompts per mode. Prefixed to the spoken text and read by Gemini
+# 3.1 Flash TTS as a style directive — keep these brisk and matter-of-fact;
+# avoid "warm / soft / gentle / unhurried / expressive" which the female
+# default voice (Callirrhoe) interprets as breathy or theatrical.
 _BASE_PROMPTS: dict[str, str] = {
     "companion": (
-        "You are a warm, slightly playful solo-travel companion. "
-        "Speak with expressive intonation and a moderate, engaged pace."
+        "Speak at a natural, brisk conversational pace, like a friend chatting "
+        "while walking. Direct and engaged — not theatrical, not breathy."
     ),
     "informational": (
-        "Speak in a confident, measured pace with calm authority. "
-        "Concise and grounded — like a friend giving the quick version."
+        "Speak crisply at a natural conversational pace. Matter-of-fact and "
+        "clear — no dramatic pauses, no slow enunciation."
     ),
     "monitor": (
-        "Speak gently and unhurried. Low energy, considerate — "
-        "like a friend tapping you on the shoulder."
+        "Speak in a natural, neutral tone at a normal conversational pace. "
+        "Just a quick observation — relaxed but not slow, friendly but not theatrical."
     ),
     "safety": (
-        "Speak steadily and reassuringly. Serious but not alarming — "
-        "a trusted friend giving honest advice."
+        "Speak clearly and steadily at a natural pace. Calm, factual, direct — "
+        "like a trusted friend stating the practical bits without drama."
     ),
 }
 
@@ -72,13 +75,18 @@ def derive_tts_profile(
 
 
 def _context_modulation(context_rules: dict) -> str:
-    """Additive clauses appended to the base prompt based on situational signals."""
+    """Additive clauses appended to the base prompt based on situational signals.
+
+    These tune empathy without dragging the pace — explicit "stay brisk" /
+    "keep the pace natural" guards against the female default voice
+    over-rotating into slow, breathy delivery on emotional cues.
+    """
     parts: list[str] = []
     if context_rules.get("fatigue_level") == "high":
-        parts.append(" The traveller is tired — soften your delivery.")
+        parts.append(" The traveller is tired — sound caring but keep the pace brisk; don't drag.")
     if context_rules.get("time_period") == "night":
-        parts.append(" It is late — keep your voice quieter and unhurried.")
+        parts.append(" It is late — slightly quieter, but keep the pace natural.")
     advisory = context_rules.get("weather_advisory")
     if advisory in {"stay_warm", "stay_dry"}:
-        parts.append(" The weather is rough — sound grounded and protective.")
+        parts.append(" The weather is rough — sound grounded and practical, not dramatic.")
     return "".join(parts)
