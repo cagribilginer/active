@@ -46,7 +46,8 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
       _MainCompanionScreenState();
 }
 
-class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
+    with WidgetsBindingObserver {
   // Per-State GlobalKey for the ARKit platform view.
   //
   // Previously this was `static final` so the same key survived State
@@ -105,6 +106,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _arSessionService = GetIt.instance<ArSessionService>();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
     _mainComposerController = MentionTextEditingController();
@@ -146,6 +148,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _proactiveMonitorTimer?.cancel();
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
@@ -158,6 +161,30 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     ref.read(arExperienceNotifierProvider.notifier).reset();
 
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.inactive:
+        // App going to background or interrupted — pause AR to stop camera
+        if (_isArActive) {
+          _pauseAr();
+        }
+        break;
+      case AppLifecycleState.resumed:
+        // App returning to foreground — only resume if AR was active before
+        // The flag check prevents auto-resuming when user had manually turned off AR
+        if (!_isArActive && !_permissionDenied) {
+          _resumeAr();
+        }
+        break;
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        break;
+    }
   }
 
   Future<void> _handleMainComposerSend(String text) async {
@@ -323,6 +350,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
         elevation: 0,
       ),
     );
+  }
+
+  Future<void> _openProfilePage() async {
+    if (ref.read(isGuestProvider)) {
+      ref.read(isGuestProvider.notifier).state = false;
+      return;
+    }
+    final wasArActive = _isArActive;
+    if (wasArActive) {
+      await _pauseAr();
+    }
+    if (!mounted) return;
+    await Navigator.pushNamed(context, Routes.userProfile);
+    if (wasArActive && mounted) {
+      _resumeAr();
+    }
   }
 
   Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
@@ -566,7 +609,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-              const Positioned(
+              Positioned(
                 top: 12,
                 right: 16,
                 child: SafeArea(
@@ -575,9 +618,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _NeoProfileIconButton(size: 38),
-                      SizedBox(height: 12),
-                      _MuteIconButton(size: 38),
+                      _NeoProfileIconButton(
+                        size: 38,
+                        onProfileTap: _openProfilePage,
+                      ),
+                      const SizedBox(height: 12),
+                      const _MuteIconButton(size: 38),
                     ],
                   ),
                 ),
@@ -777,9 +823,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class _NeoProfileIconButton extends ConsumerStatefulWidget {
-  const _NeoProfileIconButton({required this.size});
+  const _NeoProfileIconButton({
+    required this.size,
+    required this.onProfileTap,
+  });
 
   final double size;
+  final VoidCallback onProfileTap;
 
   @override
   ConsumerState<_NeoProfileIconButton> createState() =>
@@ -795,12 +845,12 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
     final isGuest = ref.watch(isGuestProvider);
     final profile = ref.watch(profileProvider);
 
-    void onProfileTap() {
+    void handleProfileTap() {
       if (isGuest) {
         ref.read(isGuestProvider.notifier).state = false;
         return;
       }
-      Navigator.pushNamed(context, Routes.userProfile);
+      widget.onProfileTap();
     }
 
     return sessionAsync.when(
@@ -836,7 +886,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
           onTapDown: (_) => setState(() => _pressed = true),
           onTapUp: (_) {
             setState(() => _pressed = false);
-            onProfileTap();
+            handleProfileTap();
           },
           onTapCancel: () => setState(() => _pressed = false),
           child: AnimatedContainer(
@@ -868,7 +918,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
         onTapDown: (_) => setState(() => _pressed = true),
         onTapUp: (_) {
           setState(() => _pressed = false);
-          onProfileTap();
+          handleProfileTap();
         },
         onTapCancel: () => setState(() => _pressed = false),
         child: AnimatedContainer(

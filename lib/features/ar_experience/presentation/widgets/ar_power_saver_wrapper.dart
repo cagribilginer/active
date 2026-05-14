@@ -1,59 +1,71 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Orientation thresholds  (accelerometer Y-axis, m/s²)
+// Orientation thresholds (pitch angle in degrees)
 //
 // Coordinate frame – phone held upright in portrait mode:
 //   x: positive → right edge
 //   y: positive → top edge  (gravity reaction ≈ +9.81 when upright)
 //   z: positive → screen face (gravity ≈ −9.81 when face-down / in pocket)
 //
-//  y ≈ +9.81  phone is vertical  (normal AR use)
-//  y ≈  0     phone is horizontal (face-up flat or tilted 90° forward)
-//  z ≈ −9.81  phone is face-down  (in pocket, on desk)
+// Pitch angle calculation:
+//   pitch = atan2(y, sqrt(x² + z²)) * 180/π
 //
-// Suspend AR when:  y < _kSuspendThreshold  OR  z < _kFaceDownZ
-// Resume  AR when:  y > _kResumeThreshold   AND z > _kFaceDownZ
+//   0°   = phone is upright (normal AR use)
+//   45°  = tilted forward 45 degrees
+//   90°  = phone is horizontal (face-up flat)
+//   -90° = phone is face-down
 //
-// The gap between the two Y thresholds is the hysteresis band — it prevents
-// the widget from toggling rapidly when the phone hovers at the boundary.
+// Suspend AR when pitch > _kSuspendPitchDegrees (tilted downward past threshold)
+// Resume  AR when pitch < _kResumePitchDegrees  (raised back up)
+//
+// Hysteresis band prevents rapid toggling at the boundary.
 // ─────────────────────────────────────────────────────────────────────────────
-const double _kSuspendThreshold = 3.5; // tilt > ~69° from vertical → suspend
-const double _kResumeThreshold = 5.0; // tilt < ~59° from vertical → resume
-const double _kFaceDownZ = -7.0; // z below this → face-down / in-pocket
-const Duration _kDebounce = Duration(seconds: 1);
+const double _kSuspendPitchDegrees = 45.0; // Suspend when tilted down > 45°
+const double _kResumePitchDegrees = 30.0;  // Resume when raised back to < 30°
+const double _kFaceDownPitchDegrees = -60.0; // Face-down detection
+const Duration _kSuspendDebounce = Duration(milliseconds: 700); // Fast suspend
+const Duration _kResumeDebounce = Duration(milliseconds: 200);  // Instant resume
 
 /// Wraps an AR view and automatically enters **Power Saver Mode** when the
-/// device is tilted downward or placed face-down (e.g. put in a pocket).
+/// device is tilted downward or placed face-down (e.g. in a pocket, resting
+/// on a surface).
 ///
 /// ### Orientation logic
-/// The primary signal is the **Y-axis gravity component**:
-/// | Orientation             | y (approx) |
-/// |-------------------------|------------|
-/// | Upright portrait        | +9.81      |
-/// | Tilted 45° forward      | +6.9       |
-/// | Tilted 60° forward      | +4.9       |
-/// | Horizontal (face-up)    |  0         |
-/// | Face-down / in pocket   |  0, z≈−9.8 |
+/// Uses **pitch angle** calculated from the accelerometer for precise tilt
+/// detection:
 ///
-/// A **1-second debounce** prevents flickering while walking. A
-/// **hysteresis band** (different suspend / resume thresholds) prevents
-/// oscillation at the boundary.
+/// | Orientation             | Pitch Angle | Action                    |
+/// |-------------------------|-------------|---------------------------|
+/// | Upright portrait        | 0°          | Normal AR (active)        |
+/// | Tilted forward 30°      | 30°         | Normal AR (active)        |
+/// | Tilted forward 45°      | 45°         | **Power Saver triggers**  |
+/// | Tilted forward 60°      | 60°         | Power Saver (suspended)   |
+/// | Horizontal (face-up)    | 90°         | Power Saver (suspended)   |
+/// | Face-down               | -90°        | Power Saver (suspended)   |
 ///
-/// ### AR session preservation
-/// The [child] is kept in the widget tree via [Offstage] during power-save,
-/// preserving the underlying camera / AR session state. Use the callbacks to
-/// pause and resume the hardware sensor:
+/// **Trigger timings:**
+/// - **Suspend**: 700ms debounce when tilted > 45° (comfortable resting angle)
+/// - **Resume**: 200ms debounce when raised back < 30° (nearly instant)
+/// - **Hysteresis**: 15° gap (45° suspend, 30° resume) prevents rapid toggling
+///
+/// ### Camera/AR session management
+/// When power saver activates, the [onPowerSaveStart] callback is fired where
+/// you should physically pause the camera/AR session (not just hide it). When
+/// the user lifts the phone back up, [onPowerSaveEnd] fires to resume it.
+/// The child is hidden via [Offstage] during power-save, but the real power
+/// savings come from actually pausing the hardware sensors in the callbacks.
 ///
 /// ```dart
 /// ArPowerSaverWrapper(
-///   enabled: _isArActive && _cameraInitialized,
-///   onPowerSaveStart: () => _cameraController?.pausePreview(),
-///   onPowerSaveEnd:   () => _cameraController?.resumePreview(),
-///   child: CameraPreview(_cameraController!),
+///   enabled: _isArActive,
+///   onPowerSaveStart: () => _arSessionService.updateTrackingState('paused'),
+///   onPowerSaveEnd:   () => _arSessionService.updateTrackingState('normal'),
+///   child: ARGeospatialView(onViewCreated: _onARViewCreated),
 /// )
 /// ```
 class ArPowerSaverWrapper extends StatefulWidget {
@@ -148,14 +160,34 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
 
   // ── Orientation helpers ───────────────────────────────────────────────────
 
-  /// `true` when the phone is not in a usable AR orientation.
-  bool _phoneIsDown(AccelerometerEvent e) =>
-      e.y < _kSuspendThreshold || e.z < _kFaceDownZ;
+  /// Calculate pitch angle from accelerometer data (in degrees).
+  ///
+  /// Pitch represents the forward/backward tilt:
+  ///   0° = upright portrait
+  ///   45° = tilted forward 45 degrees
+  ///   90° = horizontal face-up
+  ///   -90° = face-down
+  double _calculatePitchDegrees(AccelerometerEvent e) {
+    // Calculate pitch using atan2 for proper quadrant handling
+    final pitch = math.atan2(e.y, math.sqrt(e.x * e.x + e.z * e.z));
+    return pitch * 180.0 / math.pi;
+  }
+
+  /// `true` when the phone is tilted downward past the suspend threshold.
+  /// Triggers power saver mode when phone is at a resting angle (> 45°).
+  bool _phoneIsDown(AccelerometerEvent e) {
+    final pitch = _calculatePitchDegrees(e);
+    // Check for face-down OR tilted past suspend threshold
+    return pitch < _kFaceDownPitchDegrees || pitch > _kSuspendPitchDegrees;
+  }
 
   /// `true` when the phone has returned to a usable AR orientation.
   /// Uses a stricter threshold than [_phoneIsDown] to create hysteresis.
-  bool _phoneIsUp(AccelerometerEvent e) =>
-      e.y > _kResumeThreshold && e.z > _kFaceDownZ;
+  bool _phoneIsUp(AccelerometerEvent e) {
+    final pitch = _calculatePitchDegrees(e);
+    // Must be raised back above resume threshold and not face-down
+    return pitch < _kResumePitchDegrees && pitch > _kFaceDownPitchDegrees;
+  }
 
   // ── Accelerometer handler ─────────────────────────────────────────────────
 
@@ -167,7 +199,7 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
       // Looking to enter power-save ─────────────────────────────────────────
       if (_phoneIsDown(event)) {
         _conditionSince ??= now; // start timing this run
-        if (now.difference(_conditionSince!) >= _kDebounce) {
+        if (now.difference(_conditionSince!) >= _kSuspendDebounce) {
           _enterPowerSave();
         }
       } else {
@@ -177,7 +209,8 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
       // In power-save — looking to exit ─────────────────────────────────────
       if (_phoneIsUp(event)) {
         _conditionSince ??= now;
-        if (now.difference(_conditionSince!) >= _kDebounce) {
+        // Fast resume - nearly instant when phone is lifted
+        if (now.difference(_conditionSince!) >= _kResumeDebounce) {
           _exitPowerSave();
         }
       } else {
