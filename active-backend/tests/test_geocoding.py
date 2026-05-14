@@ -220,7 +220,7 @@ async def test_info_node_includes_location_name_in_prompt() -> None:
         "packet": _packet(),
         "llm": llm,
         "tools": {},
-        "memory_service": MagicMock(),
+        "memory_service": MagicMock(retrieve_relevant_memories=AsyncMock(return_value=[])),
         "context_rules_output": {},
         "location_name": "Sarıyer, İstanbul, Turkey",
         "mode": "informational",

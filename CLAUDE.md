@@ -186,6 +186,22 @@ defensive fallback when Supabase is unreachable. Updates flow back through
 `SupabaseClient.upsert_user_profile(user_id, patch)` which deep-merges into
 the JSON column and invalidates the cache.
 
+**Memory architecture.** Two layers, distinct purposes. **Ordered conversation
+history** is the canonical short-term memory: Flutter reads
+`chatMessagesProvider` (Riverpod in-memory state), serialises the last
+10 turns (4 for proactive `modality == "auto"` monitor calls) into
+`packet.history`, and the backend feeds it natively into Claude's
+`messages[]` via `build_conversation_history`. This is what resolves
+pronouns and follow-up references inside a session. **Qdrant
+`session_memories`** is cross-session semantic recall: 512-dim Titan
+embeddings of past session summaries, filtered by `user_id`, queried by
+the companion (`top_k=3`) and informational (`top_k=2`) nodes
+concurrently with prompt construction. The monitor infers the response
+language from the history — no `preferred_language` profile field, no
+character-set heuristic; defaults to English when history is empty.
+See [`active-backend/MEMORY_HANDLING.md`](active-backend/MEMORY_HANDLING.md)
+for the full layer breakdown.
+
 **Hard rule:** the schema doc and the Pydantic model **must stay in sync**. Do
 not modify one without updating the other — the mobile team depends on this
 contract. Add new fields as optional; never break existing ones.
@@ -258,19 +274,22 @@ server-side (companion node) and defensively client-side (controller).
 
 ## The TTS-specific contract
 
-The backend's `runner.clean_for_tts()` strips markdown / URLs / emoji / filler
-phrases, expands abbreviations (`Blvd.` → `Boulevard`, `min.` → `minutes`, …),
-forces terminal punctuation, and preserves whitelisted Gemini emotion tags
-(`[laughs]`, `[sighs]`, …) so the synthesizer renders them as audio cues. The
-companion-side `extract_tts_text()` returns the same text in `reply_text` with
-emotion tags stripped — so chat shows clean prose while speech keeps the cues.
-**No length truncation:** `tts_text` matches `reply_text` 1:1 (any difference
-is from the cleaning passes alone). The Flutter `GeminiTtsRepositoryImpl`
-takes it from there: punctuation-based chunking, parallel REST synthesis,
-playback through a `ConcatenatingAudioSource` while later chunks still fetch,
-mute via volume (not stop), `audio_session` configured for speech with
-`mixWithOthers + duckOthers` so ARKit doesn't seize the audio graph. Full
-write-up: [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md).
+The backend's `StreamingTextSegmenter` buffers LLM deltas and commits
+sentence/phrase-level segments (90–220 chars) as SSE `tts_text` events. It
+refuses to emit while a `[` bracket is still open, so Gemini emotion tags
+(`[laughs]`, `[sighs]`, …) always arrive whole in a single segment.
+`clean_for_tts()` then strips markdown / URLs / emoji / filler phrases,
+expands abbreviations (`Blvd.` → `Boulevard`, `min.` → `minutes`, …), forces
+terminal punctuation, and preserves whitelisted emotion tags so the
+synthesizer renders them as audio cues. `_strip_emotion_tags()` produces the
+sibling `reply_text` (tags removed) — so chat shows clean prose while speech
+keeps the cues. **No length truncation:** `tts_text` matches `reply_text` 1:1
+(any difference is from the cleaning passes alone). The Flutter
+`GeminiTtsRepositoryImpl` takes it from there: one Gemini REST call per
+streamed backend segment, played through a `ConcatenatingAudioSource` while
+later segments still synthesize, mute via volume (not stop), `audio_session`
+configured for speech with `mixWithOthers + duckOthers` so ARKit doesn't seize
+the audio graph. Full write-up: [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md).
 
 ---
 

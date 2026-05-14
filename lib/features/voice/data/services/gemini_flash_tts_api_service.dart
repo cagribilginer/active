@@ -90,6 +90,7 @@ class GeminiFlashTtsApiService {
     if (response.statusCode != 200) {
       throw GeminiTtsException(
         'Gemini TTS API error ${response.statusCode}: ${response.body}',
+        statusCode: response.statusCode,
       );
     }
 
