@@ -57,7 +57,7 @@ check_required_env() {
 
 check_required_env "AR_GEOSPATIAL_API_KEY" "$AR_GEOSPATIAL_API_KEY"
 check_required_env "BASE_URL" "$BASE_URL"
-check_required_env "GOOGLE_CLOUD_STT_API_KEY" "$GOOGLE_CLOUD_STT_API_KEY"
+check_required_env "GCP_SERVICE_ACCOUNT_JSON" "$GCP_SERVICE_ACCOUNT_JSON"
 check_required_env "GOOGLE_CLOUD_PROJECT_ID" "$GOOGLE_CLOUD_PROJECT_ID"
 check_required_env "LATEST_GEMINI_TTS_API_KEY" "$LATEST_GEMINI_TTS_API_KEY"
 check_required_env "STADIA_MAPS_API_KEY" "$STADIA_MAPS_API_KEY"
@@ -82,7 +82,56 @@ echo "[CI] --- Step 2.5: Materializing GCP service account JSON ---"
 # asset bundler will fail during the Run Script build phase (PhaseScriptExecution).
 mkdir -p assets/keys
 if [ -n "$GCP_SERVICE_ACCOUNT_JSON" ]; then
-    echo "$GCP_SERVICE_ACCOUNT_JSON" > assets/keys/gcp_credentials.json
+    CRED_PATH="assets/keys/gcp_credentials.json"
+    # Use printf, not echo: some shells interpret \n escapes and corrupt the
+    # JSON private_key field. Xcode Cloud secrets should contain the raw JSON
+    # with literal \n escape sequences inside private_key.
+    printf '%s' "$GCP_SERVICE_ACCOUNT_JSON" | tr -d '\r' > "$CRED_PATH"
+    chmod 600 "$CRED_PATH"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$CRED_PATH" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+raw = open(path, "r", encoding="utf-8").read().strip()
+if not raw or raw == "{}":
+    print("[CI] ❌ GCP service account JSON is empty or placeholder.")
+    sys.exit(1)
+
+try:
+    data = json.loads(raw)
+except json.JSONDecodeError as exc:
+    print(f"[CI] ❌ GCP service account JSON is invalid at line {exc.lineno}, column {exc.colno}.")
+    print("[CI]    Paste the full raw JSON; keep private_key newline escapes as \\n.")
+    sys.exit(1)
+
+if not isinstance(data, dict):
+    print("[CI] ❌ GCP service account JSON must be a JSON object.")
+    print("[CI]    Do not wrap the entire JSON in extra quotes.")
+    sys.exit(1)
+
+required = ["type", "project_id", "private_key", "client_email", "token_uri"]
+missing = [key for key in required if not data.get(key)]
+if missing:
+    print(f"[CI] ❌ GCP service account JSON missing required fields: {', '.join(missing)}")
+    sys.exit(1)
+
+if data.get("type") != "service_account":
+    print("[CI] ❌ GCP credentials JSON is not a service_account key.")
+    sys.exit(1)
+
+private_key = data.get("private_key", "")
+if "BEGIN PRIVATE KEY" not in private_key or "\n" not in private_key:
+    print("[CI] ❌ GCP private_key is malformed.")
+    print("[CI]    Use the downloaded service-account JSON directly; do not double-escape it.")
+    sys.exit(1)
+
+print("[CI] ✅ gcp_credentials.json is valid service-account JSON.")
+PY
+    else
+        echo "[CI] ⚠️ python3 unavailable; skipping service-account JSON validation."
+    fi
     echo "[CI] ✅ gcp_credentials.json created at assets/keys/."
 else
     echo "{}" > assets/keys/gcp_credentials.json
