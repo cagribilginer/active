@@ -9,24 +9,15 @@ abstract class TtsRepository {
   /// Returns `true` when a TTS API key is configured and the service is ready.
   bool get isConfigured;
 
-  /// Synthesizes [text] with [voice] and plays the resulting audio immediately.
-  ///
-  /// [voice] defaults to [GeminiVoice.defaultVoice] when omitted.
-  /// No-ops when [isConfigured] is `false` or [text] is blank.
-  /// Throws [GeminiTtsException] (or a subtype) on API errors so callers
-  /// may surface the error in the UI via [TtsState.error].
-  Future<void> speak(
-    String text, {
-    GeminiVoice voice = GeminiVoice.defaultVoice,
-    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
-  });
-
   /// Starts a fresh queued-speech session for streamed response segments.
+  ///
+  /// Stops any in-progress playback and resets the internal queue so the next
+  /// [enqueueSpeechSegment] call begins a new utterance.
   Future<void> startQueuedSpeech();
 
-  /// Synthesizes [text] and appends it to the active queued-speech session.
-  ///
-  /// Unlike [speak], this must not stop existing playback.
+  /// Synthesizes [text] as a single Gemini call and appends the resulting
+  /// audio to the active queued-speech session. Must not stop existing
+  /// playback. Throws [GeminiTtsException] on API errors.
   Future<void> enqueueSpeechSegment(
     String text, {
     GeminiVoice voice = GeminiVoice.defaultVoice,

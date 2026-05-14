@@ -6,9 +6,7 @@
 
 import 'dart:async';
 
-import 'package:active/features/voice/data/audio/gemini_tts_text_chunker.dart';
 import 'package:active/features/voice/data/datasources/gemini_tts_datasource.dart';
-import 'package:active/features/voice/data/gemini_tts_exception.dart';
 import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
 import 'package:flutter/foundation.dart';
@@ -17,13 +15,15 @@ import 'package:just_audio/just_audio.dart';
 /// Concrete [TtsRepository] that synthesises speech via [GeminiTtsDatasource]
 /// and plays WAV segments through [just_audio].
 ///
-/// Chunked pipeline (low time-to-first-audio):
-/// 1. [splitGeminiTtsText] splits on `. , ? !`.
-/// 2. Every chunk is sent to Gemini with the same [performancePrompt] and
-///    [voice] (speaker) so tone stays consistent.
-/// 3. All chunk [Future]s are started together (parallel HTTP); results are
-///    consumed **in order**. As soon as chunk 0 returns, playback starts;
-///    later chunks append to a [ConcatenatingAudioSource] while still fetching.
+/// Streaming pipeline (low time-to-first-audio):
+/// 1. The backend's StreamingTextSegmenter (`active-backend/app/agent/runner.py`)
+///    has already split the assistant reply into sentence/phrase segments and
+///    emits each as a `tts_text` SSE event. The Flutter side does NOT re-chunk.
+/// 2. Each call to [enqueueSpeechSegment] sends one segment to Gemini as a
+///    single REST call, preserving emotion tags (`[laughs]`, `[sighs]`, …)
+///    and prosody context.
+/// 3. The first segment that produces audio creates a [ConcatenatingAudioSource]
+///    and begins playback; later segments append to it while still arriving.
 /// 4. [setPlaybackVolume] applies to the single [AudioPlayer], so mute (`0.0`)
 ///    affects the whole queue without stopping synthesis.
 class GeminiTtsRepositoryImpl implements TtsRepository {
@@ -39,103 +39,6 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
 
   @override
   bool get isConfigured => true;
-
-  @override
-  Future<void> speak(
-    String text, {
-    GeminiVoice voice = GeminiVoice.defaultVoice,
-    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
-  }) async {
-    final chunks = splitGeminiTtsText(text);
-    if (chunks.isEmpty) return;
-
-    debugPrint(
-      '[Gemini TTS] Pipeline start: ${chunks.length} chunk(s), '
-      'speaker=${voice.apiName}',
-    );
-
-    await _player.stop();
-
-    final futures = <Future<Uint8List?>>[];
-    for (var i = 0; i < chunks.length; i++) {
-      debugPrint(
-        '[Gemini TTS] Processing chunk ${i + 1}/${chunks.length}: '
-        '"${_logSnippet(chunks[i])}"',
-      );
-      futures.add(
-        _datasource.synthesize(
-          chunks[i],
-          voice: voice,
-          performancePrompt: performancePrompt,
-        ),
-      );
-    }
-
-    ConcatenatingAudioSource? queue;
-    Future<void>? playFuture;
-
-    try {
-      for (var i = 0; i < futures.length; i++) {
-        Uint8List? wavBytes;
-        try {
-          wavBytes = await futures[i];
-        } on GeminiTtsException {
-          rethrow;
-        } catch (e) {
-          debugPrint(
-            '[Gemini TTS] Chunk ${i + 1}/${chunks.length} synthesis failed, '
-            'skipping: $e',
-          );
-          continue;
-        }
-
-        if (wavBytes == null || wavBytes.isEmpty) {
-          debugPrint(
-            '[Gemini TTS] Chunk ${i + 1}/${chunks.length} empty audio, skipping.',
-          );
-          continue;
-        }
-
-        final src = _BytesAudioSource(wavBytes);
-
-        if (queue == null) {
-          queue = ConcatenatingAudioSource(children: [src]);
-          await _player.setAudioSource(queue);
-          debugPrint(
-            '[Gemini TTS] Playing chunk ${i + 1}/${chunks.length}: '
-            '"${_logSnippet(chunks[i])}"',
-          );
-          playFuture = _player.play();
-        } else {
-          await queue.add(src);
-          debugPrint(
-            '[Gemini TTS] Playing chunk ${i + 1}/${chunks.length}: '
-            '"${_logSnippet(chunks[i])}"',
-          );
-          if (_player.processingState == ProcessingState.completed) {
-            unawaited(_player.seek(Duration.zero, index: queue.length - 1));
-            playFuture = _player.play();
-            debugPrint(
-              '[Gemini TTS] Player had completed early; resumed at chunk '
-              '${i + 1}/${chunks.length}.',
-            );
-          }
-        }
-      }
-
-      if (queue == null) {
-        debugPrint('[Gemini TTS] No playable audio after chunking — done.');
-        return;
-      }
-
-      await playFuture;
-      debugPrint('[Gemini TTS] All ${chunks.length} chunk(s) finished playback.');
-    } on GeminiTtsException {
-      rethrow;
-    } catch (e) {
-      debugPrint('[Gemini TTS] Playback pipeline error: $e');
-    }
-  }
 
   @override
   Future<void> startQueuedSpeech() async {
@@ -177,50 +80,40 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
     required GeminiVoice voice,
     required String performancePrompt,
   }) async {
-    final chunks = splitGeminiTtsText(text);
-    if (chunks.isEmpty) return;
-
     debugPrint(
-      '[Gemini TTS] Queue segment: ${chunks.length} chunk(s), '
+      '[Gemini TTS] Queue segment: "${_logSnippet(text)}", '
       'speaker=${voice.apiName}',
     );
 
-    final futures = <Future<Uint8List?>>[];
-    for (var i = 0; i < chunks.length; i++) {
-      futures.add(
-        _datasource.synthesize(
-          chunks[i],
-          voice: voice,
-          performancePrompt: performancePrompt,
-        ),
+    Uint8List? wavBytes;
+    try {
+      wavBytes = await _datasource.synthesize(
+        text,
+        voice: voice,
+        performancePrompt: performancePrompt,
       );
+    } catch (e) {
+      debugPrint('[Gemini TTS] Queued segment synthesis failed, skipping: $e');
+      return;
     }
 
-    for (var i = 0; i < futures.length; i++) {
-      Uint8List? wavBytes;
-      try {
-        wavBytes = await futures[i];
-      } catch (e) {
-        debugPrint(
-          '[Gemini TTS] Queued chunk ${i + 1}/${chunks.length} failed, '
-          'skipping: $e',
+    if (wavBytes == null || wavBytes.isEmpty) {
+      debugPrint('[Gemini TTS] Queued segment produced empty audio, skipping.');
+      return;
+    }
+
+    final src = _BytesAudioSource(wavBytes);
+    if (_queuedSource == null) {
+      _queuedSource = ConcatenatingAudioSource(children: [src]);
+      await _player.setAudioSource(_queuedSource!);
+      _queuedPlayFuture = _player.play();
+    } else {
+      await _queuedSource!.add(src);
+      if (_player.processingState == ProcessingState.completed) {
+        unawaited(
+          _player.seek(Duration.zero, index: _queuedSource!.length - 1),
         );
-        continue;
-      }
-
-      if (wavBytes == null || wavBytes.isEmpty) continue;
-
-      final src = _BytesAudioSource(wavBytes);
-      if (_queuedSource == null) {
-        _queuedSource = ConcatenatingAudioSource(children: [src]);
-        await _player.setAudioSource(_queuedSource!);
         _queuedPlayFuture = _player.play();
-      } else {
-        await _queuedSource!.add(src);
-        if (_player.processingState == ProcessingState.completed) {
-          unawaited(_player.seek(Duration.zero, index: _queuedSource!.length - 1));
-          _queuedPlayFuture = _player.play();
-        }
       }
     }
   }

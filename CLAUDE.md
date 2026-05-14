@@ -274,19 +274,22 @@ server-side (companion node) and defensively client-side (controller).
 
 ## The TTS-specific contract
 
-The backend's `runner.clean_for_tts()` strips markdown / URLs / emoji / filler
-phrases, expands abbreviations (`Blvd.` → `Boulevard`, `min.` → `minutes`, …),
-forces terminal punctuation, and preserves whitelisted Gemini emotion tags
-(`[laughs]`, `[sighs]`, …) so the synthesizer renders them as audio cues. The
-companion-side `extract_tts_text()` returns the same text in `reply_text` with
-emotion tags stripped — so chat shows clean prose while speech keeps the cues.
-**No length truncation:** `tts_text` matches `reply_text` 1:1 (any difference
-is from the cleaning passes alone). The Flutter `GeminiTtsRepositoryImpl`
-takes it from there: punctuation-based chunking, parallel REST synthesis,
-playback through a `ConcatenatingAudioSource` while later chunks still fetch,
-mute via volume (not stop), `audio_session` configured for speech with
-`mixWithOthers + duckOthers` so ARKit doesn't seize the audio graph. Full
-write-up: [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md).
+The backend's `StreamingTextSegmenter` buffers LLM deltas and commits
+sentence/phrase-level segments (90–220 chars) as SSE `tts_text` events. It
+refuses to emit while a `[` bracket is still open, so Gemini emotion tags
+(`[laughs]`, `[sighs]`, …) always arrive whole in a single segment.
+`clean_for_tts()` then strips markdown / URLs / emoji / filler phrases,
+expands abbreviations (`Blvd.` → `Boulevard`, `min.` → `minutes`, …), forces
+terminal punctuation, and preserves whitelisted emotion tags so the
+synthesizer renders them as audio cues. `_strip_emotion_tags()` produces the
+sibling `reply_text` (tags removed) — so chat shows clean prose while speech
+keeps the cues. **No length truncation:** `tts_text` matches `reply_text` 1:1
+(any difference is from the cleaning passes alone). The Flutter
+`GeminiTtsRepositoryImpl` takes it from there: one Gemini REST call per
+streamed backend segment, played through a `ConcatenatingAudioSource` while
+later segments still synthesize, mute via volume (not stop), `audio_session`
+configured for speech with `mixWithOthers + duckOthers` so ARKit doesn't seize
+the audio graph. Full write-up: [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md).
 
 ---
 
