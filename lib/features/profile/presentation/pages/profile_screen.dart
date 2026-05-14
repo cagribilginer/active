@@ -12,6 +12,7 @@ import 'package:active/features/legal/data/legal_doc_content.dart';
 import 'package:active/features/legal/presentation/pages/legal_doc_screen.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 import 'package:active/features/profile/presentation/controllers/profile_controller.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 import 'package:active/features/profile/presentation/widgets/neo_interest_chip.dart';
 import 'package:active/features/profile/presentation/widgets/neo_pace_selector.dart';
@@ -327,6 +328,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   : () async {
                       await ref.read(profileControllerProvider).signOut();
                       ref.read(isGuestProvider.notifier).state = false;
+                      ref.invalidate(chatMessagesProvider);
+                      ref.invalidate(hasUnreadResponseProvider);
+                      ref.invalidate(aiResponseInProgressProvider);
+                      ref.invalidate(mapVisibleProvider);
                       if (!mounted) return;
                       Navigator.of(context).popUntil((route) => route.isFirst);
                     },
