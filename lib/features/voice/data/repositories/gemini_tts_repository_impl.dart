@@ -16,15 +16,18 @@ import 'package:just_audio/just_audio.dart';
 /// and plays WAV segments through [just_audio].
 ///
 /// Streaming pipeline (low time-to-first-audio):
-/// 1. The backend's StreamingTextSegmenter (`active-backend/app/agent/runner.py`)
-///    has already split the assistant reply into sentence/phrase segments and
-///    emits each as a `tts_text` SSE event. The Flutter side does NOT re-chunk.
-/// 2. Each call to [enqueueSpeechSegment] sends one segment to Gemini as a
-///    single REST call, preserving emotion tags (`[laughs]`, `[sighs]`, …)
-///    and prosody context.
-/// 3. The first segment that produces audio creates a [ConcatenatingAudioSource]
-///    and begins playback; later segments append to it while still arriving.
-/// 4. [setPlaybackVolume] applies to the single [AudioPlayer], so mute (`0.0`)
+/// 1. The backend's StreamingTextSegmenter emits each sentence/phrase as a
+///    `tts_text` SSE event. The Flutter side does NOT re-chunk.
+/// 2. Each [enqueueSpeechSegment] fires a Gemini REST synthesis call
+///    **immediately** (concurrent with all other in-flight segments).
+/// 3. The append chain ([_queuedAppendTail]) is strictly serial so audio plays
+///    in the order segments were received — but synthesis latency is absorbed
+///    in parallel, not stacked. Total audio lag ≈ one synthesis call, not N.
+/// 4. A generation counter ([_generation]) is incremented by [startQueuedSpeech]
+///    and [stop]. Any in-flight synthesis result whose generation no longer
+///    matches is silently discarded, preventing stale audio from a previous
+///    turn bleeding into a new one.
+/// 5. [setPlaybackVolume] applies to the single [AudioPlayer], so mute (`0.0`)
 ///    affects the whole queue without stopping synthesis.
 class GeminiTtsRepositoryImpl implements TtsRepository {
   GeminiTtsRepositoryImpl({required GeminiTtsDatasource datasource})
@@ -37,16 +40,21 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
   Future<void>? _queuedPlayFuture;
   Future<void> _queuedAppendTail = Future.value();
 
+  /// Incremented on every [startQueuedSpeech] and [stop] call.
+  /// In-flight synthesis results whose generation doesn't match are discarded.
+  int _generation = 0;
+
   @override
   bool get isConfigured => true;
 
   @override
   Future<void> startQueuedSpeech() async {
+    _generation++;
     await _player.stop();
     _queuedSource = null;
     _queuedPlayFuture = null;
     _queuedAppendTail = Future.value();
-    debugPrint('[Gemini TTS] Streaming queue reset.');
+    debugPrint('[Gemini TTS] Streaming queue reset (gen=$_generation).');
   }
 
   @override
@@ -58,12 +66,22 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return Future.value();
 
+    debugPrint(
+      '[Gemini TTS] Queue segment (gen=$_generation): "${_logSnippet(trimmed)}", '
+      'speaker=${voice.apiName}',
+    );
+
+    // Fire the synthesis REST call immediately — concurrent with other segments.
+    final capturedGen = _generation;
+    final synthFuture = _datasource.synthesize(
+      trimmed,
+      voice: voice,
+      performancePrompt: performancePrompt,
+    );
+
+    // Only the append step is chained serially so playback order is preserved.
     _queuedAppendTail = _queuedAppendTail.then(
-      (_) => _appendQueuedSegment(
-        trimmed,
-        voice: voice,
-        performancePrompt: performancePrompt,
-      ),
+      (_) => _appendAudio(synthFuture, capturedGen),
     );
     return _queuedAppendTail;
   }
@@ -75,25 +93,26 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
     debugPrint('[Gemini TTS] Streaming queue finished playback.');
   }
 
-  Future<void> _appendQueuedSegment(
-    String text, {
-    required GeminiVoice voice,
-    required String performancePrompt,
-  }) async {
-    debugPrint(
-      '[Gemini TTS] Queue segment: "${_logSnippet(text)}", '
-      'speaker=${voice.apiName}',
-    );
+  Future<void> _appendAudio(
+    Future<Uint8List?> synthFuture,
+    int generation,
+  ) async {
+    if (generation != _generation) {
+      debugPrint('[Gemini TTS] Stale segment discarded before synthesis await.');
+      return;
+    }
 
     Uint8List? wavBytes;
     try {
-      wavBytes = await _datasource.synthesize(
-        text,
-        voice: voice,
-        performancePrompt: performancePrompt,
-      );
+      wavBytes = await synthFuture;
     } catch (e) {
       debugPrint('[Gemini TTS] Queued segment synthesis failed, skipping: $e');
+      return;
+    }
+
+    // Re-check after the await — stop() may have been called during synthesis.
+    if (generation != _generation) {
+      debugPrint('[Gemini TTS] Stale segment discarded after synthesis.');
       return;
     }
 
@@ -129,6 +148,7 @@ class GeminiTtsRepositoryImpl implements TtsRepository {
 
   @override
   Future<void> stop() async {
+    _generation++;
     try {
       await _player.stop();
       _queuedSource = null;
