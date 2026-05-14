@@ -54,12 +54,22 @@ async def monitor_node(state: ActiveState) -> dict:
     )
     tts_profile = derive_tts_profile("monitor", context_rules_output, voice_override)
 
-    # Phase D — detect the __no_message__ sentinel and blank out the user-
-    # facing fields. Exact match (post-strip) only — substring matches do
-    # NOT suppress, so a real reply that quotes the sentinel still surfaces.
+
+    # facing fields.
+    #
+    # Two failure modes require checking raw_reply in addition to reply_text:
+    # 1. The LLM embeds the sentinel in prose ("Nothing to say. __no_message__")
+    #    so reply_text.strip() != NO_MESSAGE_SENTINEL even though intent is clear.
+    # 2. clean_for_tts strips the surrounding double-underscores via its italic
+    #    regex (_{1,2}([^_]+)_{1,2}), corrupting tts_text to "nomessage__." so
+    #    the tts_text equality check is unreliable as a fallback.
+    #
+    # Checking raw_reply (pre-TTS-cleaning) is safe for monitor because the
+    # user message is always the __monitor__ system trigger — the LLM never has
+    # a legitimate reason to mention the sentinel in a real response.
     suppress = (
-        reply_text.strip() == NO_MESSAGE_SENTINEL
-        or tts_text.strip() == NO_MESSAGE_SENTINEL
+        NO_MESSAGE_SENTINEL in raw_reply
+        or reply_text.strip() == NO_MESSAGE_SENTINEL
     )
     if suppress:
         log.AGENT.info("[MONITOR] No-message sentinel — suppressing response")
