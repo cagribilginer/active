@@ -149,13 +149,20 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _proactiveMonitorTimer?.cancel();
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
-    _voiceNotifier.reset();
-    ref.read(ttsProvider.notifier).stop().ignore();
+
+    final voiceNotifier = _voiceNotifier;
+    final ttsNotifier = ref.read(ttsProvider.notifier);
+    final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      voiceNotifier.reset();
+      ttsNotifier.stop().ignore();
+      arNotifier.reset();
+    });
+
     _mainComposerController.dispose();
 
     PlaceDetailsService.clearCache();
     _arSessionService.dispose();
-    ref.read(arExperienceNotifierProvider.notifier).reset();
 
     super.dispose();
   }

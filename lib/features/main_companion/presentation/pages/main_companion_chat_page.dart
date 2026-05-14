@@ -67,7 +67,10 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
 
   @override
   void dispose() {
-    _voiceNotifier.reset();
+    final voiceNotifier = _voiceNotifier;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      voiceNotifier.reset();
+    });
     _autoSendTimer?.cancel();
     _inputController.dispose();
     super.dispose();
