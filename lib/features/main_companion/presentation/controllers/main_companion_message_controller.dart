@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:active/features/companion/data/models/context_packet/history_turn_model.dart';
 import 'package:active/features/companion/domain/entities/agent_stream_event.dart';
 import 'package:active/features/companion/domain/entities/companion_response_entity.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
@@ -92,6 +93,25 @@ class MainCompanionMessageController {
     );
 
     ref.read(ttsProvider.notifier).stop().ignore();
+
+    // Snapshot ordered history BEFORE appending this turn's user message so
+    // the current input isn't duplicated in the packet. Auto modality sends
+    // a smaller window — enough for the monitor to infer language without
+    // flooding tokens.
+    final priorMessages = ref
+        .read(chatMessagesProvider)
+        .where((m) => !m.isStreaming && m.text.isNotEmpty)
+        .toList(growable: false);
+    final int historyCap = isAuto ? 4 : 10;
+    final historySlice = priorMessages.length > historyCap
+        ? priorMessages.sublist(priorMessages.length - historyCap)
+        : priorMessages;
+    final history = historySlice
+        .map((m) => HistoryTurnModel(
+              role: m.role == ChatRole.user ? 'user' : 'assistant',
+              text: m.text,
+            ))
+        .toList(growable: false);
 
     const uuid = Uuid();
 
@@ -184,6 +204,7 @@ class MainCompanionMessageController {
         profile: profile,
         weather: weather,
         placeId: placeId,
+        history: history,
       )) {
         if (_stoppedRequests.contains(requestId)) {
           debugPrint('[Controller] ⏹️ Ignoring stopped stream $requestId.');

@@ -1,3 +1,4 @@
+import 'package:active/features/companion/data/models/context_packet/history_turn_model.dart';
 import 'package:active/features/companion/data/models/context_packet/location_model.dart';
 import 'package:active/features/companion/data/models/context_packet/weather_model.dart';
 import 'package:active/features/companion/domain/entities/agent_stream_event.dart';
@@ -42,6 +43,7 @@ abstract class AIAgentRepository {
     required UserProfile profile,
     WeatherModel? weather,
     String? placeId,
+    List<HistoryTurnModel> history = const [],
   });
 
   /// Streaming variant of [processInteraction]. Emits stable text/TTS
@@ -54,5 +56,6 @@ abstract class AIAgentRepository {
     required UserProfile profile,
     WeatherModel? weather,
     String? placeId,
+    List<HistoryTurnModel> history = const [],
   });
 }
