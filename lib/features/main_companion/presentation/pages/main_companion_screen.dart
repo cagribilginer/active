@@ -452,6 +452,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
 
   void _onTiltSuspendStart() {
     if (!mounted) return;
+    // Pause the camera hardware to stop the green iOS indicator
+    _arSessionService.pauseCameraHardware();
     // Mark the AR pipeline as paused so accuracy-poll / placement logic in
     // [ArSessionService] doesn't burn cycles while the lens is at the floor.
     _arSessionService.updateTrackingState('paused');
@@ -471,6 +473,8 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
     // when the user manually toggled AR off mid-suspend, leave the session in
     // its [_arSessionService.pause()]-set state.
     if (_isArActive) {
+      // Resume the camera hardware
+      _arSessionService.resumeCameraHardware();
       _arSessionService.updateTrackingState('normal');
     }
     // Defer for the same reason documented in [_onTiltSuspendStart].

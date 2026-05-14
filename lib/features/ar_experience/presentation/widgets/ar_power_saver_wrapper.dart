@@ -12,22 +12,22 @@ import 'package:sensors_plus/sensors_plus.dart';
 //   y: positive → top edge  (gravity reaction ≈ +9.81 when upright)
 //   z: positive → screen face (gravity ≈ −9.81 when face-down / in pocket)
 //
-// Pitch angle calculation:
-//   pitch = atan2(y, sqrt(x² + z²)) * 180/π
+// Pitch angle calculation from vertical (NOT from horizontal):
+//   pitch = atan2(sqrt(x² + z²), y) * 180/π
 //
-//   0°   = phone is upright (normal AR use)
-//   45°  = tilted forward 45 degrees
-//   90°  = phone is horizontal (face-up flat)
-//   -90° = phone is face-down
+//   0°   = phone is upright/vertical (normal AR use) ← ACTIVE
+//   45°  = tilted forward 45 degrees from vertical
+//   90°  = phone is horizontal (face-up flat) ← SUSPENDED
+//   -90° = phone is upside down
 //
-// Suspend AR when pitch > _kSuspendPitchDegrees (tilted downward past threshold)
-// Resume  AR when pitch < _kResumePitchDegrees  (raised back up)
+// Suspend AR when pitch > _kSuspendPitchDegrees (tilted away from vertical)
+// Resume  AR when pitch < _kResumePitchDegrees  (raised back to near-vertical)
 //
 // Hysteresis band prevents rapid toggling at the boundary.
 // ─────────────────────────────────────────────────────────────────────────────
-const double _kSuspendPitchDegrees = 45.0; // Suspend when tilted down > 45°
-const double _kResumePitchDegrees = 30.0;  // Resume when raised back to < 30°
-const double _kFaceDownPitchDegrees = -60.0; // Face-down detection
+const double _kSuspendPitchDegrees = 45.0; // Suspend when tilted > 45° from vertical
+const double _kResumePitchDegrees = 30.0;  // Resume when tilted < 30° from vertical
+const double _kFaceDownThreshold = 0.0;    // Z-axis threshold for face-down detection
 const Duration _kSuspendDebounce = Duration(milliseconds: 700); // Fast suspend
 const Duration _kResumeDebounce = Duration(milliseconds: 200);  // Instant resume
 
@@ -160,33 +160,34 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
 
   // ── Orientation helpers ───────────────────────────────────────────────────
 
-  /// Calculate pitch angle from accelerometer data (in degrees).
+  /// Calculate pitch angle FROM VERTICAL (in degrees).
   ///
-  /// Pitch represents the forward/backward tilt:
-  ///   0° = upright portrait
-  ///   45° = tilted forward 45 degrees
-  ///   90° = horizontal face-up
-  ///   -90° = face-down
-  double _calculatePitchDegrees(AccelerometerEvent e) {
-    // Calculate pitch using atan2 for proper quadrant handling
-    final pitch = math.atan2(e.y, math.sqrt(e.x * e.x + e.z * e.z));
+  /// Returns angle from upright position:
+  ///   0° = upright/vertical (normal AR viewing)
+  ///   45° = tilted forward 45 degrees from vertical
+  ///   90° = horizontal (screen facing up/forward)
+  double _calculatePitchFromVertical(AccelerometerEvent e) {
+    // Calculate angle FROM vertical using atan2
+    // When upright: y=9.81, x≈0, z≈0 → pitch = atan2(0, 9.81) = 0°
+    // When horizontal: y≈0, z=9.81 → pitch = atan2(9.81, 0) = 90°
+    final pitch = math.atan2(math.sqrt(e.x * e.x + e.z * e.z), e.y);
     return pitch * 180.0 / math.pi;
   }
 
   /// `true` when the phone is tilted downward past the suspend threshold.
-  /// Triggers power saver mode when phone is at a resting angle (> 45°).
+  /// Triggers power saver mode when phone is at a resting angle (> 45° from vertical).
   bool _phoneIsDown(AccelerometerEvent e) {
-    final pitch = _calculatePitchDegrees(e);
-    // Check for face-down OR tilted past suspend threshold
-    return pitch < _kFaceDownPitchDegrees || pitch > _kSuspendPitchDegrees;
+    final pitch = _calculatePitchFromVertical(e);
+    // Suspend if tilted > 45° from vertical OR face-down (z < 0)
+    return pitch > _kSuspendPitchDegrees || e.z < _kFaceDownThreshold;
   }
 
   /// `true` when the phone has returned to a usable AR orientation.
   /// Uses a stricter threshold than [_phoneIsDown] to create hysteresis.
   bool _phoneIsUp(AccelerometerEvent e) {
-    final pitch = _calculatePitchDegrees(e);
-    // Must be raised back above resume threshold and not face-down
-    return pitch < _kResumePitchDegrees && pitch > _kFaceDownPitchDegrees;
+    final pitch = _calculatePitchFromVertical(e);
+    // Must be raised back to < 30° from vertical and not face-down
+    return pitch < _kResumePitchDegrees && e.z > _kFaceDownThreshold;
   }
 
   // ── Accelerometer handler ─────────────────────────────────────────────────
