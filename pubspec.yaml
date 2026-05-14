@@ -18,6 +18,7 @@ dependencies:
   # Networking & HTTP
   http: ^1.1.0
   dio: ^5.3.0
+  googleapis_auth: ^1.6.0
 
   # Location & Maps
   google_maps_flutter: ^2.10.0
