@@ -602,13 +602,17 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
               // debounce window, Offstage-hides this AR view and fades in a
               // "Power Saver" overlay. Other chrome below in the stack
               // (status pill, mini-map, nav bar, POI card) still paints on
-              // top, so the rest of the screen stays interactive.
+              // top, so the rest of the screen stays interactive. When the
+              // small mini-map is visible, the overlay card lifts so it does
+              // not sit under the map.
               //
               // The wrapper's `enabled` is tied to [_isArActive] so the
               // sensor stream is automatically released when the user turns
               // AR off.
               ArPowerSaverWrapper(
                 enabled: _isArActive,
+                liftContentForSmallMiniMap:
+                    showArMiniMap && !showFullScreenMap,
                 onPowerSaveStart: _onTiltSuspendStart,
                 onPowerSaveEnd: _onTiltSuspendEnd,
                 child: ARGeospatialView(
@@ -1070,17 +1074,17 @@ BoxDecoration _neoOverlayChromeDecoration({required bool pressed}) {
     borderRadius: BorderRadius.circular(10),
     border: Border.all(color: Colors.white, width: 2),
     boxShadow: pressed
-        ? [
+        ? const [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.55),
-              offset: const Offset(1.5, 1.5),
+              color: NeoColors.black,
+              offset: Offset(1.5, 1.5),
               blurRadius: 0,
             ),
           ]
-        : [
+        : const [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.65),
-              offset: const Offset(3, 3),
+              color: NeoColors.black,
+              offset: Offset(3, 3),
               blurRadius: 0,
             ),
           ],
@@ -1089,8 +1093,7 @@ BoxDecoration _neoOverlayChromeDecoration({required bool pressed}) {
 
 /// Standalone mute / unmute button positioned below the profile avatar.
 ///
-/// Uses a translucent dark fill with a white border so [Colors.white] glyphs
-/// stay legible over the live camera feed.
+/// Solid white neo tile with black border so it reads clearly over the camera.
 class _MuteIconButton extends ConsumerStatefulWidget {
   const _MuteIconButton({required this.size});
 
@@ -1120,14 +1123,35 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
         duration: const Duration(milliseconds: 80),
         width: widget.size,
         height: widget.size,
-        decoration: _neoOverlayChromeDecoration(pressed: _pressed),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(3, 3),
+                    blurRadius: 0,
+                  ),
+                ],
+        ),
         transform: _pressed
             ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
-        child: Icon(
-          muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-          size: widget.size * 0.5,
-          color: Colors.white,
+        child: Center(
+          child: Icon(
+            muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+            size: widget.size * 0.5,
+            color: NeoColors.black,
+          ),
         ),
       ),
     );

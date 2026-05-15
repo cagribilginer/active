@@ -76,6 +76,11 @@ class ArPowerSaverWrapper extends StatefulWidget {
   /// sampling the accelerometer and immediately exits power-save mode.
   final bool enabled;
 
+  /// When `true`, the centered power-save card animates upward so it stays
+  /// clear of the small [ArMiniMap] strip, which paints above this wrapper on
+  /// the companion screen.
+  final bool liftContentForSmallMiniMap;
+
   /// Fired when power-save mode is entered (after the debounce delay).
   /// Can be async - will be awaited to ensure hardware pause completes.
   final Future<void> Function()? onPowerSaveStart;
@@ -88,6 +93,7 @@ class ArPowerSaverWrapper extends StatefulWidget {
     super.key,
     required this.child,
     this.enabled = true,
+    this.liftContentForSmallMiniMap = false,
     this.onPowerSaveStart,
     this.onPowerSaveEnd,
   });
@@ -273,7 +279,9 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
         // Overlay fades in when entering power-save, fades out when exiting.
         FadeTransition(
           opacity: _fade,
-          child: const _PowerSaveOverlay(),
+          child: _PowerSaveOverlay(
+            liftForBottomMap: widget.liftContentForSmallMiniMap,
+          ),
         ),
       ],
     );
@@ -284,21 +292,33 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
 // Power-save overlay
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _PowerSaveOverlay extends StatefulWidget {
-  const _PowerSaveOverlay();
+class _PowerSaveOverlay extends StatelessWidget {
+  const _PowerSaveOverlay({required this.liftForBottomMap});
 
-  @override
-  State<_PowerSaveOverlay> createState() => _PowerSaveOverlayState();
-}
+  final bool liftForBottomMap;
 
-class _PowerSaveOverlayState extends State<_PowerSaveOverlay> {
   @override
   Widget build(BuildContext context) {
-    return const ColoredBox(
+    return ColoredBox(
       // OLED black for maximum power saving
-      color: Color(0xFF000000),
-      child: Center(
-        child: _PowerSaveContent(),
+      color: const Color(0xFF000000),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final h = constraints.maxHeight;
+          final bottomLift = liftForBottomMap
+              // [Center] moves up by half the bottom inset; scale so the card
+              // clears the small mini-map + ETA strip above the nav bar.
+              ? (h * 0.28).clamp(220.0, 320.0)
+              : 0.0;
+          return AnimatedPadding(
+            duration: const Duration(milliseconds: 320),
+            curve: Curves.easeOutCubic,
+            padding: EdgeInsets.only(bottom: bottomLift),
+            child: const Center(
+              child: _PowerSaveContent(),
+            ),
+          );
+        },
       ),
     );
   }
