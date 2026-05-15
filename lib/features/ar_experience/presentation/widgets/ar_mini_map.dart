@@ -313,17 +313,17 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     return math.atan2(y, x);
   }
 
-  /// Walks the remaining polyline and drops a direction chevron every
-  /// [spacingMeters] along the path. Each chevron rotates by the bearing of
+  /// Walks the remaining polyline and drops a direction arrow every
+  /// [spacingMeters] along the path. Each arrow rotates by the bearing of
   /// its host segment so it points toward the destination.
   List<Marker> _buildDirectionChevrons(
     List<LatLng> points, {
-    double spacingMeters = 12.0,
+    double spacingMeters = 60.0,
   }) {
     if (points.length < 2) return const [];
     const distance = Distance();
     final markers = <Marker>[];
-    // Skip the first spacing so the chevron doesn't sit on top of the user.
+    // Skip the first spacing so the arrow doesn't sit on top of the user.
     var carry = spacingMeters;
     for (var i = 0; i < points.length - 1; i++) {
       final a = points[i];
@@ -338,15 +338,14 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
         markers.add(
           Marker(
             point: LatLng(lat, lng),
-            width: 14,
-            height: 14,
+            width: 20,
+            height: 20,
             alignment: Alignment.center,
             child: Transform.rotate(
               angle: bearing,
-              child: const Icon(
-                Icons.keyboard_arrow_up,
-                size: 14,
-                color: Color(0xFF00E5FF),
+              child: const CustomPaint(
+                size: Size(20, 20),
+                painter: _RouteArrowPainter(),
               ),
             ),
           ),
@@ -1300,6 +1299,42 @@ class _NeoCloseButtonState extends State<_NeoCloseButton> {
       ),
     );
   }
+}
+
+class _RouteArrowPainter extends CustomPainter {
+  const _RouteArrowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Open chevron: two lines from the tip down to the lower corners, no fill.
+    final path = Path()
+      ..moveTo(w * 0.15, h * 0.65)  // bottom-left
+      ..lineTo(w * 0.50, h * 0.15)  // tip
+      ..lineTo(w * 0.85, h * 0.65); // bottom-right
+
+    final shadow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = Colors.black.withValues(alpha: 0.35);
+
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = const Color(0xFF4FC3F7);
+
+    canvas.drawPath(path, shadow);
+    canvas.drawPath(path, stroke);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RouteArrowPainter oldDelegate) => false;
 }
 
 class _UserArrowPainter extends CustomPainter {
