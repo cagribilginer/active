@@ -8,31 +8,44 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'package:active/core/theme/neo_theme.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Orientation thresholds (pitch angle in degrees)
+// Orientation thresholds
 //
 // Coordinate frame – phone held upright in portrait mode:
 //   x: positive → right edge
 //   y: positive → top edge  (gravity reaction ≈ +9.81 when upright)
-//   z: positive → screen face (gravity ≈ −9.81 when face-down / in pocket)
+//   z: positive → screen face / toward user
 //
-// Pitch angle calculation from vertical (NOT from horizontal):
-//   pitch = atan2(sqrt(x² + z²), y) * 180/π
+//   z > 0 : screen faces toward user / sky  → camera tilts UP   (looking at buildings)
+//   z < 0 : screen faces toward ground      → camera tilts DOWN  (phone drooping)
 //
-//   0°   = phone is upright/vertical (normal AR use) ← ACTIVE
-//   45°  = tilted forward 45 degrees from vertical
-//   90°  = phone is horizontal (face-up flat) ← SUSPENDED
-//   -90° = phone is upside down
+// Pitch = atan2(sqrt(x²+z²), y) * 180/π  — deviation from upright, 0°–90°.
+// IMPORTANT: pitch alone is directionless; z distinguishes up-tilt from down-tilt.
 //
-// Suspend AR when pitch > _kSuspendPitchDegrees (tilted away from vertical)
-// Resume  AR when pitch < _kResumePitchDegrees  (raised back to near-vertical)
+// Decision matrix for a traveller pointing at buildings:
 //
-// Hysteresis band prevents rapid toggling at the boundary.
+//   Orientation                     z        pitch   Action
+//   ──────────────────────────────  ───────  ──────  ──────────────────────
+//   Upright portrait                ≈ 0      0°      Active
+//   Tilted back 30° (buildings)     > 0      30°     Active
+//   Tilted back 60° (tall building) > 0      60°     Active
+//   Lying flat, face-up on table    +9.81    90°     SUSPEND  (pitch > 75°)
+//   Drooping down 50°               < 0      50°     SUSPEND  (z<0, pitch > 45°)
+//   Flat face-down / pocket         ≈ -9.81  90°     SUSPEND  (z < -7)
+//
+// Hysteresis: suspend thresholds are always looser than resume thresholds.
 // ─────────────────────────────────────────────────────────────────────────────
-const double _kSuspendPitchDegrees = 45.0; // Suspend when tilted > 45° from vertical
-const double _kResumePitchDegrees = 30.0;  // Resume when tilted < 30° from vertical
-const double _kFaceDownThreshold = 0.0;    // Z-axis threshold for face-down detection
-const Duration _kSuspendDebounce = Duration(milliseconds: 700); // Fast suspend
-const Duration _kResumeDebounce = Duration(milliseconds: 200);  // Instant resume
+
+// Suspend triggers
+const double _kSuspendDownwardPitch = 45.0; // z<0: suspend when drooping > 45° from vertical
+const double _kSuspendFlatPitch     = 75.0; // any direction: suspend when within 15° of horizontal
+const double _kFaceDownZ            = -7.0; // z < this: firmly face-down / in pocket
+
+// Resume triggers (stricter than suspend — hysteresis)
+const double _kResumeBackwardPitch  = 65.0; // z>=0: stay suspended until < 65° (generous for buildings)
+const double _kResumeUprightPitch   = 25.0; // z<0:  only resume if nearly vertical
+
+const Duration _kSuspendDebounce = Duration(milliseconds: 700);
+const Duration _kResumeDebounce  = Duration(milliseconds: 200);
 
 /// Wraps an AR view and automatically enters **Power Saver Mode** when the
 /// device is tilted downward or placed face-down (e.g. in a pocket, resting
@@ -183,20 +196,26 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
     return pitch * 180.0 / math.pi;
   }
 
-  /// `true` when the phone is tilted downward past the suspend threshold.
-  /// Triggers power saver mode when phone is at a resting angle (> 45° from vertical).
   bool _phoneIsDown(AccelerometerEvent e) {
     final pitch = _calculatePitchFromVertical(e);
-    // Suspend if tilted > 45° from vertical OR face-down (z < 0)
-    return pitch > _kSuspendPitchDegrees || e.z < _kFaceDownThreshold;
+    // Pocket/face-down: z strongly negative regardless of pitch.
+    if (e.z < _kFaceDownZ) return true;
+    // Nearly horizontal in ANY direction (flat on table face-up, or drooping flat).
+    if (pitch > _kSuspendFlatPitch) return true;
+    // Drooping downward (z < 0) past the downward threshold.
+    if (e.z < 0 && pitch > _kSuspendDownwardPitch) return true;
+    return false;
   }
 
-  /// `true` when the phone has returned to a usable AR orientation.
-  /// Uses a stricter threshold than [_phoneIsDown] to create hysteresis.
   bool _phoneIsUp(AccelerometerEvent e) {
     final pitch = _calculatePitchFromVertical(e);
-    // Must be raised back to < 30° from vertical and not face-down
-    return pitch < _kResumePitchDegrees && e.z > _kFaceDownThreshold;
+    // Still pocket / firmly face-down — don't resume.
+    if (e.z < _kFaceDownZ) return false;
+    // Still nearly horizontal — don't resume until well clear of flat.
+    if (pitch > _kResumeBackwardPitch) return false;
+    // Was drooping down: require nearly vertical before resuming.
+    if (e.z < 0 && pitch > _kResumeUprightPitch) return false;
+    return true;
   }
 
   // ── Accelerometer handler ─────────────────────────────────────────────────
@@ -280,10 +299,13 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
         ),
 
         // Overlay fades in when entering power-save, fades out when exiting.
-        FadeTransition(
-          opacity: _fade,
-          child: _PowerSaveOverlay(
-            liftForBottomMap: widget.liftContentForSmallMiniMap,
+        IgnorePointer(
+          ignoring: !_isPowerSaving,
+          child: FadeTransition(
+            opacity: _fade,
+            child: _PowerSaveOverlay(
+              liftForBottomMap: widget.liftContentForSmallMiniMap,
+            ),
           ),
         ),
       ],
