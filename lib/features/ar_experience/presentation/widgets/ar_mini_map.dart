@@ -83,7 +83,7 @@ class ArMiniMap extends ConsumerStatefulWidget {
 }
 
 class _ArMiniMapState extends ConsumerState<ArMiniMap>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const double _zoom = 17.5;
   static const LatLng _fallbackCenter = LatLng(41.0082, 28.9784);
 
@@ -158,6 +158,19 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
   double _mx = 0, _my = 0, _mz = 0; // magnetometer (µT)
   double? _sensorHeadingDeg; // tilt-compensated compass result
 
+  // Current heading in radians, kept in sync each build so gesture handlers
+  // can read it without going through the build context.
+  double _currentHeadingRad = 0.0;
+
+  // Pan gesture tracking — used by the custom drag handler that compensates
+  // for the map's visual rotation before forwarding deltas to MapController.
+  Offset? _panLastFocalPoint;
+
+  // Fling animation driven from onPanEnd velocity, rotation-corrected.
+  late final AnimationController _flingAnim;
+  Animation<Offset>? _flingOffsetAnim;
+  LatLng _flingCenter = _fallbackCenter;
+
   @override
   void initState() {
     super.initState();
@@ -181,6 +194,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
       parent: _recenterAnim,
       curve: Curves.easeOutCubic,
     );
+
+    _flingAnim = AnimationController(vsync: this)
+      ..addListener(_onFlingTick);
 
     // Subscribe to raw sensors for heading fallback.
     _accelSub =
@@ -239,8 +255,106 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     _magSub?.cancel();
     _recenterCurve.dispose();
     _recenterAnim.dispose();
+    _flingAnim.dispose();
     _tileCacheStore.close();
     super.dispose();
+  }
+
+  // ── Custom pan/fling handlers ──────────────────────────────────────────────
+  //
+  // flutter_map receives gesture events in its own local coordinate space,
+  // which is rotated by -headingRad relative to screen space (because of the
+  // outer Transform.rotate). That means a "swipe right" on screen arrives at
+  // flutter_map as a diagonal or even reversed delta when heading != 0°.
+  //
+  // Fix: disable flutter_map's built-in drag/fling (InteractiveFlag.none) and
+  // intercept all pan/fling in a GestureDetector that lives *outside* the
+  // Transform.rotate — in unrotated screen space. We rotate each pixel delta
+  // by +headingRad before converting it to a lat/lng displacement, so the map
+  // always pans in the direction the finger actually moved on screen.
+
+  void _onPanStart(DragStartDetails details) {
+    _flingAnim.stop();
+    _panLastFocalPoint = details.localPosition;
+    if (_isAnimatingRecenter) {
+      _recenterAnim.stop();
+      _isAnimatingRecenter = false;
+    }
+    if (!_userHasPanned) {
+      setState(() => _userHasPanned = true);
+    }
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    final last = _panLastFocalPoint;
+    if (last == null) return;
+    _panLastFocalPoint = details.localPosition;
+
+    final rawDelta = (details.localPosition - last) * 0.5;
+    // Rotate the screen-space delta by +headingRad (inverse of the visual
+    // -headingRad Transform.rotate) to get the delta in map pixel space.
+    final angle = _currentHeadingRad;
+    final cos = math.cos(angle);
+    final sin = math.sin(angle);
+    final mapDx = cos * rawDelta.dx - sin * rawDelta.dy;
+    final mapDy = sin * rawDelta.dx + cos * rawDelta.dy;
+
+    // Subtract: dragging right moves the camera left so content follows finger.
+    final camera = _mapController.camera;
+    final currentPt = camera.project(camera.center);
+    final newPt = currentPt - math.Point(mapDx, mapDy);
+    final newCenter = camera.unproject(newPt);
+    _mapController.move(newCenter, _zoom);
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    _panLastFocalPoint = null;
+    final velocity = details.velocity.pixelsPerSecond;
+    if (velocity.distance < 800) return;
+
+    // Rotate the screen-space fling velocity the same way as the pan delta.
+    final angle = _currentHeadingRad;
+    final cos = math.cos(angle);
+    final sin = math.sin(angle);
+    final mapVx = cos * velocity.dx - sin * velocity.dy;
+    final mapVy = sin * velocity.dx + cos * velocity.dy;
+    final mapVelocity = Offset(mapVx, mapVy);
+
+    _flingCenter = _mapController.camera.center;
+    final camera = _mapController.camera;
+    final size = camera.nonRotatedSize;
+    final distance = math.min(size.x, size.y) * 0.5;
+    final direction = mapVelocity / mapVelocity.distance;
+
+    _flingOffsetAnim = Tween<Offset>(
+      begin: Offset.zero,
+      end: direction * distance,
+    ).animate(CurvedAnimation(
+      parent: _flingAnim,
+      curve: Curves.decelerate,
+    ));
+
+    _flingAnim
+      ..value = 0.0
+      ..fling(
+        velocity: velocity.distance / 1000.0,
+        springDescription: SpringDescription.withDampingRatio(
+          mass: 1,
+          stiffness: 1000,
+          ratio: 5,
+        ),
+      );
+  }
+
+  void _onFlingTick() {
+    final anim = _flingOffsetAnim;
+    if (anim == null || !mounted) return;
+    final delta = anim.value;
+    final camera = _mapController.camera;
+    final startPt = camera.project(_flingCenter);
+    final newPt = startPt - math.Point(delta.dx, delta.dy);
+    final newCenter = camera.unproject(newPt);
+    _mapController.move(newCenter, _zoom);
   }
 
   void _onTileError(TileImage tile, Object error, StackTrace? stack) {
@@ -502,6 +616,7 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
         0.0;
     final headingDeg = _applyRotationEma(rawHeadingDeg);
     final headingRad = headingDeg * math.pi / 180.0;
+    _currentHeadingRad = headingRad;
 
     if (hasFix) _maybeRecenter(center);
 
@@ -609,9 +724,13 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
             ? math.max(constraints.maxWidth, constraints.maxHeight)
             : widget.size;
 
-        return Container(
-          width: widget.isFullScreen ? double.infinity : widget.size,
-          height: widget.isFullScreen ? double.infinity : widget.size,
+        return GestureDetector(
+          onPanStart: _onPanStart,
+          onPanUpdate: _onPanUpdate,
+          onPanEnd: _onPanEnd,
+          child: Container(
+            width: widget.isFullScreen ? double.infinity : widget.size,
+            height: widget.isFullScreen ? double.infinity : widget.size,
           decoration: BoxDecoration(
             color: const Color(0xFF0A1626),
             borderRadius:
@@ -638,11 +757,13 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                 // Map rotates beneath the fixed upward arrow.
                 // Oversized by √2 so rotating corners never expose the background.
                 //
-                // No IgnorePointer here: the map must receive pan gestures so
-                // the user can drag it away from auto-follow. Pinch-zoom and
-                // rotation stay disabled (zoom is locked; rotation is driven
-                // by the outer Transform.rotate based on the AR heading).
-                Transform.rotate(
+                // IgnorePointer so flutter_map's internal ScaleGestureRecognizer
+                // does not compete in the gesture arena with the outer
+                // GestureDetector. All pan/fling is handled by _onPanStart/
+                // _onPanUpdate/_onPanEnd above, which rotate the screen-space
+                // delta by headingRad before applying it to the map camera.
+                IgnorePointer(
+                child: Transform.rotate(
                   angle: -headingRad,
                   child: OverflowBox(
                     maxWidth: renderSize * math.sqrt2,
@@ -656,9 +777,7 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                           initialCenter: center,
                           initialZoom: _zoom,
                           interactionOptions: const InteractionOptions(
-                            flags:
-                                InteractiveFlag.drag |
-                                InteractiveFlag.flingAnimation,
+                            flags: InteractiveFlag.none,
                           ),
                           onPositionChanged: _onMapPositionChanged,
                           backgroundColor: const Color(0xFF0A1626),
@@ -793,6 +912,7 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                     ),
                   ),
                 ),
+                ), // IgnorePointer
 
                 // Recenter button — fades in only after the user pans the map.
                 // Positioned in the un-rotated frame so it sits in a fixed
@@ -829,7 +949,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
               ],
             ),
           ),
-        );
+          ), // Container
+        ); // GestureDetector
       },
     );
 
