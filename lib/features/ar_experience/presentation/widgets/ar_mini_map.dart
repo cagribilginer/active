@@ -554,6 +554,9 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
   /// the single [_recenterAnim] ticker, so rapid repeated taps just retarget
   /// the same controller instead of allocating a new one each time.
   void _animateToUser(LatLng target) {
+    // Stop any in-flight fling first — otherwise _onFlingTick keeps moving the
+    // camera concurrently with the recenter interpolation and they fight.
+    _flingAnim.stop();
     // If a previous animation is mid-flight, halt it cleanly. We then capture
     // the current camera centre as the new start so the camera doesn't snap.
     if (_recenterAnim.isAnimating) {
