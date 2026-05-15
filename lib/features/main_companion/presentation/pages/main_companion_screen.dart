@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -38,6 +37,16 @@ import 'package:active/core/constants/routes.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+/// Light status-bar content (white clock, battery, signal) over the AR feed.
+const SystemUiOverlayStyle _mainCompanionSystemUiOverlayStyle =
+    SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarBrightness: Brightness.dark,
+  statusBarIconBrightness: Brightness.light,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.light,
+);
+
 class MainCompanionScreen extends ConsumerStatefulWidget {
   const MainCompanionScreen({super.key});
 
@@ -46,7 +55,8 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
       _MainCompanionScreenState();
 }
 
-class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
+    with WidgetsBindingObserver {
   // Per-State GlobalKey for the ARKit platform view.
   //
   // Previously this was `static final` so the same key survived State
@@ -105,6 +115,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _arSessionService = GetIt.instance<ArSessionService>();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
     _mainComposerController = MentionTextEditingController();
@@ -146,18 +157,50 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _proactiveMonitorTimer?.cancel();
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
-    _voiceNotifier.reset();
-    ref.read(ttsProvider.notifier).stop().ignore();
+
+    final voiceNotifier = _voiceNotifier;
+    final ttsNotifier = ref.read(ttsProvider.notifier);
+    final arNotifier = ref.read(arExperienceNotifierProvider.notifier);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      voiceNotifier.reset();
+      ttsNotifier.stop().ignore();
+      arNotifier.reset();
+    });
+
     _mainComposerController.dispose();
 
     PlaceDetailsService.clearCache();
     _arSessionService.dispose();
-    ref.read(arExperienceNotifierProvider.notifier).reset();
 
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.inactive:
+        // App going to background or interrupted — pause AR to stop camera
+        if (_isArActive) {
+          _pauseAr();
+        }
+        break;
+      case AppLifecycleState.resumed:
+        // App returning to foreground — only resume if AR was active before
+        // The flag check prevents auto-resuming when user had manually turned off AR
+        if (!_isArActive && !_permissionDenied) {
+          _resumeAr();
+        }
+        break;
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        break;
+    }
   }
 
   Future<void> _handleMainComposerSend(String text) async {
@@ -325,6 +368,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     );
   }
 
+  Future<void> _openProfilePage() async {
+    if (ref.read(isGuestProvider)) {
+      ref.read(isGuestProvider.notifier).state = false;
+      return;
+    }
+    final wasArActive = _isArActive;
+    if (wasArActive) {
+      await _pauseAr();
+    }
+    if (!mounted) return;
+    await Navigator.pushNamed(context, Routes.userProfile);
+    if (wasArActive && mounted) {
+      _resumeAr();
+    }
+  }
+
   Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
     if (ref.read(isGuestProvider)) {
       _showGuestWarning();
@@ -407,8 +466,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // [_onTiltSuspendEnd]. The asymmetric thresholds give us the hysteresis
   // band that prevents flicker at the boundary.
 
-  void _onTiltSuspendStart() {
+  Future<void> _onTiltSuspendStart() async {
     if (!mounted) return;
+    // Pause the camera hardware to stop the green iOS indicator
+    // MUST await to ensure hardware actually pauses before continuing
+    await _arSessionService.pauseCameraHardware();
+    debugPrint('[MainCompanion] Camera hardware paused - green dot should be OFF');
     // Mark the AR pipeline as paused so accuracy-poll / placement logic in
     // [ArSessionService] doesn't burn cycles while the lens is at the floor.
     _arSessionService.updateTrackingState('paused');
@@ -422,12 +485,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _setCameraTiltSuspended(true);
   }
 
-  void _onTiltSuspendEnd() {
+  Future<void> _onTiltSuspendEnd() async {
     if (!mounted) return;
     // Only resume "normal" tracking if AR is actually still meant to be on —
     // when the user manually toggled AR off mid-suspend, leave the session in
     // its [_arSessionService.pause()]-set state.
     if (_isArActive) {
+      // Resume the camera hardware
+      // MUST await to ensure hardware actually resumes
+      await _arSessionService.resumeCameraHardware();
+      debugPrint('[MainCompanion] Camera hardware resumed - green dot should be ON');
       _arSessionService.updateTrackingState('normal');
     }
     // Defer for the same reason documented in [_onTiltSuspendStart].
@@ -466,9 +533,18 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     final composerBottomOffset = keyboardInset > 72 ? keyboardInset : 72.0;
     final isCalculatingSafetyRoute =
         ref.watch(isCalculatingSafetyRouteProvider);
+    final routeRequestStatus = ref.watch(routeRequestStatusProvider);
+    final isSafetyRouting = ref.watch(safetyRoutingProvider);
+    final isRouteLoading =
+        isCalculatingSafetyRoute ||
+        routeRequestStatus == RouteRequestStatus.loading;
     final activeRoute = ref.watch(activeRouteProvider);
-    final showArMiniMap = isCalculatingSafetyRoute ||
+    // Only treat a loading state as "show map" when safety routing is on —
+    // non-safety fetches are fast enough that we don't need the map overlay.
+    final showArMiniMap =
+        (isRouteLoading && isSafetyRouting) ||
         (activeRoute?.polylinePoints.isNotEmpty ?? false);
+    final showFullScreenMap = !_isArActive && showArMiniMap;
 
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
     // Guard: when the chat page is open it handles the transcript itself, so
@@ -505,8 +581,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
       }
     });
 
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _mainCompanionSystemUiOverlayStyle,
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
       // Companion UI stacks on the AR feed. Hybrid AR status sits in the same
       // [Stack] as the POI card but **before** it so the POI layer paints on top.
       body: GestureDetector(
@@ -524,13 +602,17 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               // debounce window, Offstage-hides this AR view and fades in a
               // "Power Saver" overlay. Other chrome below in the stack
               // (status pill, mini-map, nav bar, POI card) still paints on
-              // top, so the rest of the screen stays interactive.
+              // top, so the rest of the screen stays interactive. When the
+              // small mini-map is visible, the overlay card lifts so it does
+              // not sit under the map.
               //
               // The wrapper's `enabled` is tied to [_isArActive] so the
               // sensor stream is automatically released when the user turns
               // AR off.
               ArPowerSaverWrapper(
                 enabled: _isArActive,
+                liftContentForSmallMiniMap:
+                    showArMiniMap && !showFullScreenMap,
                 onPowerSaveStart: _onTiltSuspendStart,
                 onPowerSaveEnd: _onTiltSuspendEnd,
                 child: ARGeospatialView(
@@ -542,7 +624,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               // Overlay a placeholder when the camera is not active.
               // The mini-map (later in the Stack) renders on top of this
               // placeholder so it stays fully visible and usable.
-              if (!_isArActive)
+              if (!_isArActive && !showArMiniMap)
                 _permissionDenied
                     ? _PermissionStateView(
                         permissionDenied: _permissionDenied,
@@ -553,20 +635,79 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                       )
                     : const _CameraOffPlaceholder(),
 
-              const Positioned(
+              // ── Small mini-map — anchored above the nav bar when navigation
+              // is active and the camera is on. Restored to a direct Positioned
+              // so it never interferes with swipe gestures on the rest of the
+              // screen.
+              if (showArMiniMap && !showFullScreenMap)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 86,
+                  child: SafeArea(
+                    top: false,
+                    child: Center(
+                      child: ArMiniMap(
+                        isCalculatingSafetyRoute: isRouteLoading,
+                      ),
+                    ),
+                  ),
+                ),
+
+              // ── Full-screen map — fades in when navigation is active and
+              // the camera is off. Separate Positioned.fill so it never sits
+              // in the tree while the camera is on (no hit-test interference).
+              if (showFullScreenMap)
+                Positioned(
+                  // Leave room at the top for the status pill + top strip.
+                  // SafeArea top inset + 8 padding + pill height (≈36) + 8 gap
+                  // + strip height (≈44) = we let the map start at top:0 but
+                  // the strip floats above it via the Positioned below.
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: ArMiniMap(
+                    isFullScreen: true,
+                    showTopStrip: false,
+                    isCalculatingSafetyRoute: isRouteLoading,
+                    recenterBottomOffset:
+                        86 + MediaQuery.of(context).padding.bottom + 8,
+                    recenterRightOffset: 16,
+                  ),
+                ),
+
+              // Status pill + top strip — always on top of the map.
+              Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: StatusBarPill(),
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const StatusBarPill(),
+                        if (showFullScreenMap) ...[
+                          const SizedBox(height: 8),
+                          // Show the calculating bar while loading, or the ETA
+                          // strip once the route is calculated.
+                          Center(
+                            child: _FullScreenMapTopStrip(
+                              isRouteLoading: isRouteLoading &&
+                                  ref.watch(safetyRoutingProvider),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
 
-              const Positioned(
+              Positioned(
                 top: 12,
                 right: 16,
                 child: SafeArea(
@@ -575,30 +716,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _NeoProfileIconButton(size: 38),
-                      SizedBox(height: 12),
-                      _MuteIconButton(size: 38),
+                      _NeoProfileIconButton(
+                        size: 38,
+                        onProfileTap: _openProfilePage,
+                      ),
+                      const SizedBox(height: 12),
+                      const _MuteIconButton(size: 38),
                     ],
                   ),
                 ),
               ),
-
-              // ── 2D mini-map — active route, or safety-route fetch in progress
-              if (showArMiniMap)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  // Raised above the nav bar (≈76 px).
-                  bottom: 86,
-                  child: SafeArea(
-                    top: false,
-                    child: Center(
-                      child: ArMiniMap(
-                        isCalculatingSafetyRoute: isCalculatingSafetyRoute,
-                      ),
-                    ),
-                  ),
-                ),
 
               Positioned(
                 left: 0,
@@ -675,6 +802,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               ),
 
               // ── Debug: mock POI button (kDebugMode only) ──────────────────
+              /*
               if (kDebugMode)
                 Positioned(
                   bottom: 160,
@@ -729,6 +857,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     ),
                   ),
                 ),
+              */
 
               // ── POI Info Card — enters from top, exits downward when hidden
               // Positioned must be a DIRECT Stack child so its ParentData is
@@ -768,6 +897,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -777,9 +907,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class _NeoProfileIconButton extends ConsumerStatefulWidget {
-  const _NeoProfileIconButton({required this.size});
+  const _NeoProfileIconButton({
+    required this.size,
+    required this.onProfileTap,
+  });
 
   final double size;
+  final VoidCallback onProfileTap;
 
   @override
   ConsumerState<_NeoProfileIconButton> createState() =>
@@ -795,12 +929,12 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
     final isGuest = ref.watch(isGuestProvider);
     final profile = ref.watch(profileProvider);
 
-    void onProfileTap() {
+    void handleProfileTap() {
       if (isGuest) {
         ref.read(isGuestProvider.notifier).state = false;
         return;
       }
-      Navigator.pushNamed(context, Routes.userProfile);
+      widget.onProfileTap();
     }
 
     return sessionAsync.when(
@@ -815,7 +949,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
           avatarContent = Icon(
             isGuest ? Icons.person_off_outlined : Icons.person_outline_rounded,
             size: widget.size * 0.5,
-            color: NeoColors.black,
+            color: Colors.white,
           );
         } else if (hasImage) {
           avatarContent = ClipRRect(
@@ -836,14 +970,14 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
           onTapDown: (_) => setState(() => _pressed = true),
           onTapUp: (_) {
             setState(() => _pressed = false);
-            onProfileTap();
+            handleProfileTap();
           },
           onTapCancel: () => setState(() => _pressed = false),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 80),
             width: widget.size,
             height: widget.size,
-            decoration: _neoButtonDecoration(pressed: _pressed),
+            decoration: _neoOverlayChromeDecoration(pressed: _pressed),
             transform: _pressed
                 ? Matrix4.translationValues(1.5, 1.5, 0)
                 : Matrix4.identity(),
@@ -855,12 +989,15 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
         duration: const Duration(milliseconds: 80),
         width: widget.size,
         height: widget.size,
-        decoration: _neoButtonDecoration(pressed: _pressed),
+        decoration: _neoOverlayChromeDecoration(pressed: _pressed),
         child: Center(
           child: SizedBox(
             width: widget.size * 0.5,
             height: widget.size * 0.5,
-            child: const CircularProgressIndicator(strokeWidth: 2),
+            child: const CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.white,
+            ),
           ),
         ),
       ),
@@ -868,14 +1005,14 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
         onTapDown: (_) => setState(() => _pressed = true),
         onTapUp: (_) {
           setState(() => _pressed = false);
-          onProfileTap();
+          handleProfileTap();
         },
         onTapCancel: () => setState(() => _pressed = false),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 80),
           width: widget.size,
           height: widget.size,
-          decoration: _neoButtonDecoration(pressed: _pressed),
+          decoration: _neoOverlayChromeDecoration(pressed: _pressed),
           transform: _pressed
               ? Matrix4.translationValues(1.5, 1.5, 0)
               : Matrix4.identity(),
@@ -883,7 +1020,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
             child: Icon(
               Icons.person_outline_rounded,
               size: widget.size * 0.5,
-              color: NeoColors.black,
+              color: Colors.white,
             ),
           ),
         ),
@@ -931,11 +1068,11 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
   }
 }
 
-BoxDecoration _neoButtonDecoration({required bool pressed}) {
+BoxDecoration _neoOverlayChromeDecoration({required bool pressed}) {
   return BoxDecoration(
-    color: Colors.white,
+    color: Colors.black.withValues(alpha: 0.42),
     borderRadius: BorderRadius.circular(10),
-    border: Border.all(color: NeoColors.black, width: 2),
+    border: Border.all(color: Colors.white, width: 2),
     boxShadow: pressed
         ? const [
             BoxShadow(
@@ -956,8 +1093,7 @@ BoxDecoration _neoButtonDecoration({required bool pressed}) {
 
 /// Standalone mute / unmute button positioned below the profile avatar.
 ///
-/// Uses a warm-sand ([NeoColors.chatBackground]) background, 2 px black
-/// border and 4 px hard drop-shadow to match the neo-brutalist DNA.
+/// Solid white neo tile with black border so it reads clearly over the camera.
 class _MuteIconButton extends ConsumerStatefulWidget {
   const _MuteIconButton({required this.size});
 
@@ -987,14 +1123,35 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
         duration: const Duration(milliseconds: 80),
         width: widget.size,
         height: widget.size,
-        decoration: _neoButtonDecoration(pressed: _pressed),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: _pressed
+              ? const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(1.5, 1.5),
+                    blurRadius: 0,
+                  ),
+                ]
+              : const [
+                  BoxShadow(
+                    color: NeoColors.black,
+                    offset: Offset(3, 3),
+                    blurRadius: 0,
+                  ),
+                ],
+        ),
         transform: _pressed
             ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
-        child: Icon(
-          muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-          size: widget.size * 0.5,
-          color: NeoColors.black,
+        child: Center(
+          child: Icon(
+            muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+            size: widget.size * 0.5,
+            color: NeoColors.black,
+          ),
         ),
       ),
     );
@@ -1292,6 +1449,161 @@ class _ArInitializingPill extends StatelessWidget {
   }
 }
 
+/// Top strip shown above the full-screen map when the camera is off.
+///
+/// Mirrors the logic inside [ArMiniMap]'s own top-strip but rendered
+/// outside the map so it paints over the status bar area correctly.
+/// Shows [SafetyRouteCalculatingBar] while a route is loading, and a
+/// compact ETA pill once the route is calculated.
+class _FullScreenMapTopStrip extends ConsumerWidget {
+  const _FullScreenMapTopStrip({required this.isRouteLoading});
+
+  final bool isRouteLoading;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final route = ref.watch(activeRouteProvider);
+    final hasRoute =
+        route != null && route.polylinePoints.length >= 2;
+
+    if (isRouteLoading) {
+      return SafetyRouteCalculatingBar(
+        onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+      );
+    }
+
+    if (!hasRoute) return const SizedBox.shrink();
+
+    final distanceMeters = route.distanceMeters;
+    final durationMinutes = (route.durationSeconds / 60).round();
+    final distanceLabel = distanceMeters < 1000
+        ? '$distanceMeters m'
+        : '${(distanceMeters / 1000).toStringAsFixed(1)} km';
+    final durationLabel =
+        durationMinutes < 1 ? '<1 min' : '$durationMinutes min';
+    final name = route.destinationName?.trim() ?? '';
+    final hasName = name.isNotEmpty;
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 280),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: NeoColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: NeoColors.limeYellow,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: const Icon(
+              Icons.directions_walk_rounded,
+              size: 13,
+              color: NeoColors.black,
+            ),
+          ),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (hasName)
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: NeoColors.black,
+                      height: 1.2,
+                    ),
+                  ),
+                Text(
+                  '$distanceLabel · $durationLabel',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: hasName ? 11 : 12,
+                    fontWeight: FontWeight.w600,
+                    color: hasName
+                        ? NeoColors.textSecondary
+                        : NeoColors.black,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _FullScreenMapCloseButton(
+            onTap: () => ref.read(activeRouteProvider.notifier).clear(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FullScreenMapCloseButton extends StatefulWidget {
+  const _FullScreenMapCloseButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  State<_FullScreenMapCloseButton> createState() =>
+      _FullScreenMapCloseButtonState();
+}
+
+class _FullScreenMapCloseButtonState
+    extends State<_FullScreenMapCloseButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: NeoColors.black, width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: _pressed ? const Offset(1, 1) : const Offset(2.5, 2.5),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: const Icon(Icons.close_rounded, size: 13, color: NeoColors.black),
+      ),
+    );
+  }
+}
+
 /// Camera-off state for the Main Companion Screen.
 ///
 /// Displays a neo-brutalist card centred on a dark background. Use the
@@ -1310,58 +1622,70 @@ class _CameraOffPlaceholder extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-        decoration: BoxDecoration(
-          color: NeoColors.chatBackground,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: NeoColors.black, width: 2),
-          boxShadow: const [
-            BoxShadow(
-              color: NeoColors.black,
-              offset: Offset(4, 4),
-              blurRadius: 0,
+      padding: const EdgeInsets.symmetric(
+        horizontal: NeoDimensions.arStateCardOuterHorizontalPadding,
+      ),
+      child: SizedBox(
+        width: NeoDimensions.arStateCardWidth(context),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: NeoDimensions.arStateCardInnerHorizontalPadding,
+            vertical: NeoDimensions.arStateCardInnerVerticalPadding,
+          ),
+          decoration: BoxDecoration(
+            color: NeoColors.chatBackground,
+            borderRadius: BorderRadius.circular(
+              NeoDimensions.arStateCardBorderRadius,
             ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Camera-off icon in a dark rounded container
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Icon(
-                Icons.videocam_off_rounded,
-                color: Colors.white54,
-                size: 36,
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text(
-              'Camera is off',
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
+            border: Border.all(color: NeoColors.black, width: 2),
+            boxShadow: const [
+              BoxShadow(
                 color: NeoColors.black,
+                offset: NeoDimensions.arStateCardBoxShadowOffset,
+                blurRadius: 0,
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Enable AR mode to activate your\nsurroundings scanner.',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                color: NeoColors.textSecondary,
-                height: 1.45,
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Camera-off icon in a dark rounded container
+              Container(
+                width: NeoDimensions.arStateCardIconCellSize,
+                height: NeoDimensions.arStateCardIconCellSize,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A1E),
+                  borderRadius: BorderRadius.circular(
+                    NeoDimensions.arStateCardIconCellRadius,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.videocam_off_rounded,
+                  color: Colors.white54,
+                  size: NeoDimensions.arStateCardIconGlyphSize,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: NeoDimensions.arStateCardGapAfterIcon),
+              Text(
+                'Camera is off',
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: NeoDimensions.arStateCardTitleFontSize,
+                  fontWeight: FontWeight.w700,
+                  color: NeoColors.black,
+                ),
+              ),
+              const SizedBox(height: NeoDimensions.arStateCardGapTitleBody),
+              Text(
+                'Enable AR mode to activate your\nsurroundings scanner.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  fontSize: NeoDimensions.arStateCardBodyFontSize,
+                  color: NeoColors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

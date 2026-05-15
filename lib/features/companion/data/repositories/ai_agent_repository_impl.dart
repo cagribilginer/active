@@ -86,6 +86,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     required UserProfile profile,
     WeatherModel? weather,
     String? placeId,
+    List<HistoryTurnModel> history = const [],
   }) async {
     final startedAt = DateTime.now();
 
@@ -126,8 +127,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
         weather: weather ?? _fallbackWeather,
       ),
 
-      // MOCK: empty history — real history will come from a conversation store.
-      history: const [],
+      history: history,
 
       // Placeholder — overridden below with the full dynamic preferences map.
       preferences: const PreferencesModel(
@@ -191,6 +191,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
     required UserProfile profile,
     WeatherModel? weather,
     String? placeId,
+    List<HistoryTurnModel> history = const [],
   }) async* {
     final startedAt = DateTime.now();
     var emittedSegment = false;
@@ -220,7 +221,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
         batteryLevel: status.batteryLevel,
         weather: weather ?? _fallbackWeather,
       ),
-      history: const [],
+      history: history,
       preferences: const PreferencesModel(
         interests: [],
         avoidances: [],
@@ -266,6 +267,7 @@ class AIAgentRepositoryImpl implements AIAgentRepository {
           profile: profile,
           weather: weather,
           placeId: placeId,
+          history: history,
         );
         yield AgentStreamStart(
           requestId: fallback.id,

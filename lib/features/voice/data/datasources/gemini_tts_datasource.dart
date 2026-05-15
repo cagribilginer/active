@@ -1,5 +1,6 @@
 import 'package:active/core/config/app_env.dart';
 import 'package:active/features/voice/data/gemini_tts_exception.dart';
+import 'package:active/features/voice/data/services/chirp_hd_tts_api_service.dart';
 import 'package:active/features/voice/data/services/gemini_flash_tts_api_service.dart';
 import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:flutter/foundation.dart';
@@ -10,11 +11,18 @@ import 'package:http/http.dart' as http;
 /// API key: [resolveLatestGeminiTtsApiKey] (`.env` → `LATEST_GEMINI_TTS_API_KEY`,
 /// with CI / legacy fallbacks). When the key is absent, [synthesize] returns
 /// `null` — TTS is optional and must never crash the app.
+///
+/// **Fallback:** When Gemini returns HTTP 429 (rate limited), synthesis
+/// transparently retries via Google Cloud TTS Chirp 3 HD, which shares the
+/// same voice names. Emotion tags (`[laughs]`, `[sighs]`) are stripped before
+/// Chirp HD since it does not render them as audio cues.
 class GeminiTtsDatasource {
   GeminiTtsDatasource({http.Client? client})
-      : _api = GeminiFlashTtsApiService(client: client);
+      : _api = GeminiFlashTtsApiService(client: client),
+        _chirpApi = ChirpHdTtsApiService(client: client);
 
   final GeminiFlashTtsApiService _api;
+  final ChirpHdTtsApiService _chirpApi;
 
   static const _sampleRate = 24000;
   static const _channels = 1;
@@ -27,7 +35,9 @@ class GeminiTtsDatasource {
   /// selects the prebuilt speaker (default [GeminiVoice.defaultVoice]).
   ///
   /// Returns `null` when the API key is not configured or [text] is blank.
-  /// Throws [GeminiTtsException] on API errors.
+  /// Throws [GeminiTtsException] on non-recoverable API errors.
+  ///
+  /// On Gemini 429 (rate limit), falls back to Chirp 3 HD with the same voice.
   Future<Uint8List?> synthesize(
     String text, {
     GeminiVoice voice = GeminiVoice.defaultVoice,
@@ -43,15 +53,39 @@ class GeminiTtsDatasource {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return null;
 
-    final pcm = await _api.synthesizePcm(
-      model: GeminiFlashTtsApiService.defaultModel,
-      prompt: performancePrompt,
-      text: trimmed,
+    try {
+      final pcm = await _api.synthesizePcm(
+        model: GeminiFlashTtsApiService.defaultModel,
+        prompt: performancePrompt,
+        text: trimmed,
+        speaker: voice.apiName,
+      );
+      debugPrint('[Gemini TTS] PCM received: ${pcm.length} bytes');
+      return _pcmToWav(pcm);
+    } on GeminiTtsException catch (e) {
+      if (!e.isRateLimited) rethrow;
+      debugPrint(
+        '[Gemini TTS] 429 rate limited — falling back to Chirp 3 HD '
+        '(voice=${voice.apiName})',
+      );
+    }
+
+    // Chirp HD fallback: strip emotion tags it cannot render as audio cues.
+    final chirpText = _stripEmotionTags(trimmed);
+    if (chirpText.isEmpty) return null;
+
+    final pcm = await _chirpApi.synthesizePcm(
+      text: chirpText,
       speaker: voice.apiName,
     );
-
-    debugPrint('[Gemini TTS] PCM received: ${pcm.length} bytes');
+    debugPrint('[Chirp HD TTS] PCM received: ${pcm.length} bytes (fallback)');
     return _pcmToWav(pcm);
+  }
+
+  static final _emotionTagPattern = RegExp(r'\[[\w\s]+\]\s*');
+
+  static String _stripEmotionTags(String text) {
+    return text.replaceAll(_emotionTagPattern, '').trim();
   }
 
   Uint8List _pcmToWav(Uint8List pcm) {

@@ -5,16 +5,23 @@ import 'package:active/features/navigation/data/models/route_result.dart';
 /// Shared holder for the route currently being navigated. Any screen can
 /// read this to render the active polyline (Navigation page, AR mini-map).
 class ActiveRouteNotifier extends StateNotifier<RouteResult?> {
-  ActiveRouteNotifier() : super(null);
+  ActiveRouteNotifier(this._ref) : super(null);
+
+  final Ref _ref;
 
   void set(RouteResult route) => state = route;
 
-  void clear() => state = null;
+  void clear() {
+    state = null;
+    _ref.read(isCalculatingSafetyRouteProvider.notifier).state = false;
+    _ref.read(routeRequestStatusProvider.notifier).state =
+        RouteRequestStatus.idle;
+  }
 }
 
 final activeRouteProvider =
     StateNotifierProvider<ActiveRouteNotifier, RouteResult?>(
-      (ref) => ActiveRouteNotifier(),
+      (ref) => ActiveRouteNotifier(ref),
     );
 
 /// Tracks the in-flight state of a route request initiated by UI actions

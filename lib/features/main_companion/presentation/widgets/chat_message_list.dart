@@ -5,9 +5,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:get_it/get_it.dart';
 
 import 'package:active/core/theme/neo_theme.dart';
-import 'package:active/features/ar_experience/data/models/cached_poi.dart';
 import 'package:active/features/ar_experience/data/services/ar_session_service.dart';
-import 'package:active/features/ar_experience/data/services/poi_cache.dart';
+import 'package:active/features/ar_experience/data/services/place_details_service.dart';
+import 'package:active/features/ar_experience/data/services/poi_service.dart';
 import 'package:active/features/companion/domain/entities/map_pin_entity.dart';
 import 'package:active/features/main_companion/domain/models/chat_message.dart';
 import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
@@ -448,20 +448,15 @@ class _InlinePlaceCard extends ConsumerWidget {
   }
 
   void _showDetails(BuildContext context, WidgetRef ref) {
-    // Look up directly from the Hive POI cache — always populated by
-    // NearbyPoiService regardless of whether nearbyPlacesProvider has loaded.
-    CachedPoi? cached;
-    try {
-      cached = GetIt.instance<PoiCache>().get(pin.placeId);
-    } catch (_) {
-      cached = null;
-    }
-
+    final future = PlaceDetailsService.fetch(
+      placeId: pin.placeId,
+      fallbackName: pin.label,
+    );
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => _PlaceDetailsSheet(pin: pin, cached: cached),
+      builder: (_) => _PlaceDetailsSheet(pin: pin, detailsFuture: future),
     );
   }
 
@@ -540,45 +535,38 @@ class _InlineNavigateButtonState extends State<_InlineNavigateButton> {
 // ── Place details bottom sheet ────────────────────────────────────────────────
 
 class _PlaceDetailsSheet extends ConsumerWidget {
-  const _PlaceDetailsSheet({required this.pin, this.cached});
+  const _PlaceDetailsSheet({required this.pin, required this.detailsFuture});
 
   final MapPinEntity pin;
-  final CachedPoi? cached;
+  final Future<PlaceDetails?> detailsFuture;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final category = PlaceCategory.fromTypes(cached?.types ?? []);
-
-    final ratingLabel = cached?.rating == null
-        ? '—'
-        : '${cached!.rating!.toStringAsFixed(1)}'
-              '${cached!.userRatingsTotal == null ? '' : ' (${cached!.userRatingsTotal})'}';
-
-    final statusLabel = cached?.openNow == null
-        ? '—'
-        : (cached!.openNow! ? 'Open now' : 'Closed');
-
-    final statusColor = cached?.openNow == null
-        ? NeoColors.textHint
-        : (cached!.openNow! ? NeoColors.success : NeoColors.error);
-
-    final priceLabel = cached?.priceLevel == null
-        ? null
-        : (cached!.priceLevel! <= 0
-              ? 'Free'
-              : '\$' * cached!.priceLevel!.clamp(1, 4));
-
-    // Use the same source as nearby_places_sheet: distanceKm stored on ArPoi
-    // by NearbyPoiService at fetch time — no recalculation needed.
+    // Prefer the AR session's pre-computed distance (already known for nearby
+    // POIs). For AI-suggested places not in the session, compute directly from
+    // the pin's coordinates and the device's latest known location.
     String distanceLabel = '—';
     try {
-      final distKm = GetIt.instance<ArSessionService>()
-          .activePoiById(pin.placeId)
-          ?.distanceKm;
-      if (distKm != null) {
-        distanceLabel = distKm < 1
-            ? '${(distKm * 1000).round()} m'
-            : '${distKm.toStringAsFixed(1)} km';
+      final session = GetIt.instance<ArSessionService>();
+      final arDistKm = session.activePoiById(pin.placeId)?.distanceKm;
+      if (arDistKm != null) {
+        distanceLabel = arDistKm < 1
+            ? '${(arDistKm * 1000).round()} m'
+            : '${arDistKm.toStringAsFixed(1)} km';
+      } else if (pin.hasCoordinates) {
+        final loc = session.latestLocation;
+        if (loc?.latitude != null && loc?.longitude != null) {
+          final distM = haversineDistance(
+            loc!.latitude!,
+            loc.longitude!,
+            pin.latitude!,
+            pin.longitude!,
+          );
+          final distKm = distM / 1000.0;
+          distanceLabel = distKm < 1
+              ? '${distM.round()} m'
+              : '${distKm.toStringAsFixed(1)} km';
+        }
       }
     } catch (_) {}
 
@@ -587,18 +575,9 @@ class _PlaceDetailsSheet extends ConsumerWidget {
         color: NeoColors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         border: Border(
-          top: BorderSide(
-            color: NeoColors.black,
-            width: NeoDimensions.borderWidth,
-          ),
-          left: BorderSide(
-            color: NeoColors.black,
-            width: NeoDimensions.borderWidth,
-          ),
-          right: BorderSide(
-            color: NeoColors.black,
-            width: NeoDimensions.borderWidth,
-          ),
+          top: BorderSide(color: NeoColors.black, width: NeoDimensions.borderWidth),
+          left: BorderSide(color: NeoColors.black, width: NeoDimensions.borderWidth),
+          right: BorderSide(color: NeoColors.black, width: NeoDimensions.borderWidth),
         ),
       ),
       padding: EdgeInsets.fromLTRB(
@@ -623,17 +602,25 @@ class _PlaceDetailsSheet extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
-          // Name + category icon
+          // Name row — always visible while details load
           Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: category.color.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(category.icon, color: category.color, size: 20),
+              FutureBuilder<PlaceDetails?>(
+                future: detailsFuture,
+                builder: (_, snap) {
+                  final category = PlaceCategory.fromTypes(
+                    snap.data?.types ?? [],
+                  );
+                  return Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: category.color.withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(category.icon, color: category.color, size: 20),
+                  );
+                },
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -651,16 +638,56 @@ class _PlaceDetailsSheet extends ConsumerWidget {
           const SizedBox(height: 14),
           const Divider(color: Color(0xFFE5E5E5), height: 1),
           const SizedBox(height: 12),
-          _PlaceDetailRow(label: 'Rating', value: ratingLabel),
-          _PlaceDetailRow(
-            label: 'Status',
-            value: statusLabel,
-            valueColor: statusColor,
+          // Detail rows — spinner while loading, populated once resolved
+          FutureBuilder<PlaceDetails?>(
+            future: detailsFuture,
+            builder: (_, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final details = snap.data;
+              final category = PlaceCategory.fromTypes(details?.types ?? []);
+
+              final ratingLabel = details?.rating == null
+                  ? '—'
+                  : '${details!.rating!.toStringAsFixed(1)}'
+                        '${details.userRatingsTotal == null ? '' : ' (${details.userRatingsTotal})'}';
+
+              final statusLabel = details?.isOpen == null
+                  ? '—'
+                  : (details!.isOpen! ? 'Open now' : 'Closed');
+
+              final statusColor = details?.isOpen == null
+                  ? NeoColors.textHint
+                  : (details!.isOpen! ? NeoColors.success : NeoColors.error);
+
+              final priceLabel = details?.priceLevel == null
+                  ? null
+                  : (details!.priceLevel! <= 0
+                        ? 'Free'
+                        : '\$' * details.priceLevel!.clamp(1, 4));
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _PlaceDetailRow(label: 'Rating', value: ratingLabel),
+                  _PlaceDetailRow(
+                    label: 'Status',
+                    value: statusLabel,
+                    valueColor: statusColor,
+                  ),
+                  _PlaceDetailRow(label: 'Distance', value: distanceLabel),
+                  _PlaceDetailRow(label: 'Category', value: category.shortLabel),
+                  if (priceLabel != null)
+                    _PlaceDetailRow(label: 'Price', value: priceLabel),
+                ],
+              );
+            },
           ),
-          _PlaceDetailRow(label: 'Distance', value: distanceLabel),
-          _PlaceDetailRow(label: 'Category', value: category.shortLabel),
-          if (priceLabel != null)
-            _PlaceDetailRow(label: 'Price', value: priceLabel),
           const SizedBox(height: 16),
           _SheetNavigateButton(
             enabled: pin.hasCoordinates,

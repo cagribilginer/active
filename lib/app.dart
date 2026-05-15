@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:active/core/theme/app_theme.dart';
@@ -149,23 +150,36 @@ class _AppGateState extends ConsumerState<_AppGate> {
   }
 }
 
+/// Dark status-bar glyphs (clock, battery, …) on the intro’s light background.
+const SystemUiOverlayStyle _startupSplashSystemUiOverlayStyle =
+    SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarBrightness: Brightness.light,
+  statusBarIconBrightness: Brightness.dark,
+  systemNavigationBarColor: Color(0xFFFFFBEA),
+  systemNavigationBarIconBrightness: Brightness.dark,
+);
+
 /// Branded startup screen shown during boot and auth loading.
 class _StartupSplash extends StatelessWidget {
   const _StartupSplash();
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: Color(0xFFFFFBEA),
-      body: SafeArea(
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _StartupMapPin(),
-              SizedBox(height: 18),
-              _TypingActiveText(),
-            ],
+    return const AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _startupSplashSystemUiOverlayStyle,
+      child: Scaffold(
+        backgroundColor: Color(0xFFFFFBEA),
+        body: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _StartupMapPin(),
+                SizedBox(height: 18),
+                _TypingActiveText(),
+              ],
+            ),
           ),
         ),
       ),

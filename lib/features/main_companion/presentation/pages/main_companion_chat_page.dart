@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -67,7 +68,10 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
 
   @override
   void dispose() {
-    _voiceNotifier.reset();
+    final voiceNotifier = _voiceNotifier;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      voiceNotifier.reset();
+    });
     _autoSendTimer?.cancel();
     _inputController.dispose();
     super.dispose();
@@ -135,46 +139,49 @@ class _MainCompanionChatPageState extends ConsumerState<MainCompanionChatPage> {
 
     final muted = ref.watch(ttsMutedProvider);
 
-    return Scaffold(
-      backgroundColor: NeoColors.chatBackground,
-      // Custom app-bar built inline so it matches the neo-brutalist design
-      // (white card with border, no elevation, Space Grotesk title).
-      appBar: _buildAppBar(context, muted),
-      body: Column(
-        children: [
-          const Expanded(
-            child: _ChatBackground(child: ChatMessageList(chatMode: true)),
-          ),
-          _SafeRoutePanel(),
-          if (_suggestionsVisible && _suggestions.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: Column(
-                children: [
-                  for (var i = 0; i < _suggestions.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: _SuggestionPill(
-                        label: _suggestions[i],
-                        onTap: () => _onSuggestionTapped(_suggestions[i]),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        backgroundColor: NeoColors.chatBackground,
+        // Custom app-bar built inline so it matches the neo-brutalist design
+        // (white card with border, no elevation, Space Grotesk title).
+        appBar: _buildAppBar(context, muted),
+        body: Column(
+          children: [
+            const Expanded(
+              child: _ChatBackground(child: ChatMessageList(chatMode: true)),
+            ),
+            _SafeRoutePanel(),
+            if (_suggestionsVisible && _suggestions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < _suggestions.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: _SuggestionPill(
+                          label: _suggestions[i],
+                          onTap: () => _onSuggestionTapped(_suggestions[i]),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
+              ),
+            SafeArea(
+              top: false,
+              child: CompanionInputBar(
+                controller: _inputController,
+                onSend: _handleSend,
+                onStop: () => MainCompanionMessageController.stopCurrentResponse(ref),
+                chatMode: true,
+                singleTapMic: true,
               ),
             ),
-          SafeArea(
-            top: false,
-            child: CompanionInputBar(
-              controller: _inputController,
-              onSend: _handleSend,
-              onStop: () => MainCompanionMessageController.stopCurrentResponse(ref),
-              chatMode: true,
-              singleTapMic: true,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

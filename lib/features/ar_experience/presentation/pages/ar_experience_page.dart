@@ -45,7 +45,8 @@ class ArExperiencePage extends ConsumerStatefulWidget {
   ConsumerState<ArExperiencePage> createState() => _ArExperiencePageState();
 }
 
-class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
+class _ArExperiencePageState extends ConsumerState<ArExperiencePage>
+    with WidgetsBindingObserver {
   bool _isArActive = false;
 
   late final ArSessionService _arSessionService;
@@ -84,6 +85,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _arSessionService = getIt<ArSessionService>();
     _monitorService = getIt<MonitorAgentService>();
     _nodeTapSub = _arSessionService.nodeTaps.listen(_onBeaconTapped);
@@ -99,6 +101,7 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _nodeTapSub?.cancel();
     _confidenceSub?.cancel();
     _planeTapSub?.cancel();
@@ -112,6 +115,42 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
     _locationCheckTimer?.cancel();
     _arSessionService.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.inactive:
+        // App going to background — stop AR to release camera
+        if (_isArActive) {
+          _confidenceSub?.cancel();
+          _confidenceSub = null;
+          _stopScanHintTimer();
+          _anchorBannerTimer?.cancel();
+          _locationVerifiedTimer?.cancel();
+          _locationCheckTimer?.cancel();
+          setState(() {
+            _isArActive = false;
+            _anchorPlacedBannerName = null;
+            _showLocationVerified = false;
+            _showDebugOverlay = false;
+            _featurePointsEnabled = false;
+            _activeAlert = null;
+          });
+          ref.read(geospatialProvider.notifier).reset();
+          ref.read(arExperienceNotifierProvider.notifier).reset();
+        }
+        break;
+      case AppLifecycleState.resumed:
+        // App returning to foreground — do not auto-restart AR
+        // User must manually tap "Start AR" button
+        break;
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        break;
+    }
   }
 
   // ── Safety monitoring ─────────────────────────────────────────────────────
@@ -422,10 +461,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage> {
           // ── AR view ──────────────────────────────────────────────────────
           ArPowerSaverWrapper(
             enabled: _isArActive,
-            onPowerSaveStart: () =>
-                _arSessionService.updateTrackingState('paused'),
-            onPowerSaveEnd: () =>
-                _arSessionService.updateTrackingState('normal'),
+            onPowerSaveStart: () async {
+              _arSessionService.updateTrackingState('paused');
+            },
+            onPowerSaveEnd: () async {
+              _arSessionService.updateTrackingState('normal');
+            },
             child: Stack(
               fit: StackFit.expand,
               children: [

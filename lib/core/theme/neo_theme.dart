@@ -32,6 +32,34 @@ class NeoDimensions {
   static const double borderWidth   = 2.0;
   static const double shadowOffset  = 4.0;
   static const double pressedOffset = 1.5;
+
+  // ── Companion AR state cards (camera off, power saver) ───────────────────
+
+  /// Horizontal inset **outside** the cream cards.
+  static const double arStateCardOuterHorizontalPadding = 22.0;
+
+  /// Inner padding of the cream card.
+  static const double arStateCardInnerHorizontalPadding = 18.0;
+  static const double arStateCardInnerVerticalPadding = 20.0;
+
+  static const double arStateCardBorderRadius = 14.0;
+  static const Offset arStateCardBoxShadowOffset = Offset(3, 3);
+
+  static const double arStateCardIconCellSize = 56.0;
+  static const double arStateCardIconCellRadius = 12.0;
+  static const double arStateCardIconGlyphSize = 28.0;
+
+  static const double arStateCardGapAfterIcon = 14.0;
+  static const double arStateCardGapTitleBody = 6.0;
+
+  static const double arStateCardTitleFontSize = 17.0;
+  static const double arStateCardBodyFontSize = 12.0;
+
+  /// Width of the cream neo card so **camera off** and **power saver** match.
+  static double arStateCardWidth(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    return (w - arStateCardOuterHorizontalPadding * 2).clamp(228.0, 296.0);
+  }
 }
 
 class NeoShadows {

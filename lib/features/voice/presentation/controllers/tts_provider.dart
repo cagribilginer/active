@@ -3,21 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:active/core/di/service_locator.dart';
 import 'package:active/features/voice/data/audio/tts_audio_session.dart';
-import 'package:active/features/voice/data/gemini_tts_exception.dart';
 import 'package:active/features/voice/domain/models/gemini_voice.dart';
 import 'package:active/features/voice/domain/repositories/tts_repository.dart';
-import 'package:active/features/voice/domain/usecases/speak_text_usecase.dart';
 
-// ─── Repository & use-case providers ────────────────────────────────────────
+// ─── Repository provider ────────────────────────────────────────────────────
 
 /// Exposes the [TtsRepository] singleton registered in GetIt.
 final ttsRepositoryProvider = Provider<TtsRepository>(
   (ref) => getIt<TtsRepository>(),
-);
-
-/// Exposes [SpeakTextUseCase] backed by the [ttsRepositoryProvider].
-final speakTextUseCaseProvider = Provider<SpeakTextUseCase>(
-  (ref) => SpeakTextUseCase(ref.watch(ttsRepositoryProvider)),
 );
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -67,65 +60,21 @@ class TtsControllerState {
 
 // ─── Notifier ────────────────────────────────────────────────────────────────
 
-/// Manages the TTS lifecycle and exposes [speak] / [stop] / [toggleMute].
+/// Manages the TTS lifecycle for streamed companion responses.
+///
+/// The companion controller drives playback via
+/// [startQueuedSpeech] → [enqueueSpeechSegment] (per backend `tts_text` SSE
+/// event) → [finishQueuedSpeech]. There is no non-streaming path.
 class TtsNotifier extends StateNotifier<TtsControllerState> {
   TtsNotifier({
-    required SpeakTextUseCase speakUseCase,
     required TtsRepository repository,
-  })  : _speakUseCase = speakUseCase,
-        _repository = repository,
+  })  : _repository = repository,
         super(const TtsControllerState(phase: TtsStateIdle()));
 
-  final SpeakTextUseCase _speakUseCase;
   final TtsRepository _repository;
 
   /// Output level restored after unmute (mute forces `0.0` without stopping playback).
   double _volumeWhenAudible = 1.0;
-
-  Future<void> speak(
-    String text, {
-    GeminiVoice voice = GeminiVoice.defaultVoice,
-    String performancePrompt = kDefaultGeminiTtsPerformancePrompt,
-  }) async {
-    if (state.phase is TtsStateSpeaking) {
-      await _repository.stop();
-    }
-
-    state = state.copyWith(phase: const TtsStateSpeaking());
-    try {
-      // ignore: avoid_print
-      print('🎧 BEFORE ensureTtsPlaybackThroughSilentSwitch');
-      await ensureTtsPlaybackThroughSilentSwitch();
-      // ignore: avoid_print
-      print('🎧 AFTER ensureTtsPlaybackThroughSilentSwitch');
-
-      final effectiveVolume = state.isMuted ? 0.0 : _volumeWhenAudible;
-      await _repository.setPlaybackVolume(effectiveVolume);
-      debugPrint(
-        '[Gemini TTS] TtsNotifier.speak: muted=${state.isMuted} '
-        'playerVolume=$effectiveVolume',
-      );
-
-      await _speakUseCase(
-        SpeakTextParams(
-          text: text,
-          voice: voice,
-          performancePrompt: performancePrompt,
-        ),
-      );
-
-      await _repository.setPlaybackVolume(effectiveVolume);
-      state = state.copyWith(phase: const TtsStateIdle());
-    } on GeminiTtsException catch (e) {
-      // ignore: avoid_print
-      print('❌ TTS ERROR: $e');
-      state = state.copyWith(phase: TtsStateError(e.message));
-    } catch (e) {
-      // ignore: avoid_print
-      print('❌ TTS ERROR: $e');
-      state = state.copyWith(phase: TtsStateError(e.toString()));
-    }
-  }
 
   Future<void> startQueuedSpeech() async {
     state = state.copyWith(phase: const TtsStateSpeaking());
@@ -196,7 +145,6 @@ class TtsNotifier extends StateNotifier<TtsControllerState> {
 final ttsProvider =
     StateNotifierProvider<TtsNotifier, TtsControllerState>(
   (ref) => TtsNotifier(
-    speakUseCase: ref.watch(speakTextUseCaseProvider),
     repository: ref.watch(ttsRepositoryProvider),
   ),
 );

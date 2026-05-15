@@ -401,6 +401,39 @@ def test_streaming_segmenter_does_not_emit_partial_emotion_tag() -> None:
     assert segmenter.flush() == []
 
 
+def test_streaming_segmenter_keeps_emotion_tag_whole_under_any_delta_split() -> None:
+    """Gemini 3.1 Flash renders `[laughs]` etc. as non-verbal audio cues only
+    when the tag arrives in one synthesis call. The segmenter must never emit
+    a segment that contains only part of a whitelisted tag, regardless of
+    where the upstream stream splits the deltas."""
+    full = "That was wild [laughs]. Keep walking past the fountain. "
+    tag = "[laughs]"
+
+    for split in range(1, len(full)):
+        segmenter = StreamingTextSegmenter()
+        emitted: list[str] = []
+        emitted.extend(segmenter.push(full[:split]))
+        emitted.extend(segmenter.push(full[split:]))
+        emitted.extend(segmenter.flush())
+
+        for segment in emitted:
+            open_count = segment.count("[")
+            close_count = segment.count("]")
+            assert open_count == close_count, (
+                f"unbalanced brackets in segment {segment!r} when delta split at {split}"
+            )
+            if "[" in segment or "]" in segment:
+                assert tag in segment, (
+                    f"segment {segment!r} contains a bracket fragment instead of "
+                    f"the whole {tag} (delta split at {split})"
+                )
+
+        rejoined = "".join(emitted).replace(" ", "")
+        assert rejoined == full.strip().replace(" ", ""), (
+            f"lost content when delta split at {split}: {emitted!r}"
+        )
+
+
 def test_clean_stream_segment_strips_emotion_tag_from_reply_only() -> None:
     reply_text, tts_text = clean_stream_segment("That was wild [laughs].")
 

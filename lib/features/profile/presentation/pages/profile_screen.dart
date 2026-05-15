@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:just_audio/just_audio.dart';
@@ -12,6 +13,7 @@ import 'package:active/features/legal/data/legal_doc_content.dart';
 import 'package:active/features/legal/presentation/pages/legal_doc_screen.dart';
 import 'package:active/features/profile/domain/models/user_profile.dart';
 import 'package:active/features/profile/presentation/controllers/profile_controller.dart';
+import 'package:active/features/main_companion/presentation/controllers/main_companion_providers.dart';
 import 'package:active/features/profile/presentation/providers/profile_providers.dart';
 import 'package:active/features/profile/presentation/widgets/neo_interest_chip.dart';
 import 'package:active/features/profile/presentation/widgets/neo_pace_selector.dart';
@@ -197,9 +199,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
     });
 
-    return Scaffold(
-      backgroundColor: NeoColors.cream,
-      body: SafeArea(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        backgroundColor: NeoColors.cream,
+        body: SafeArea(
         child: sessionAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (_, __) => const SizedBox.shrink(),
@@ -262,6 +266,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             );
           },
         ),
+      ),
       ),
     );
   }
@@ -327,6 +332,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   : () async {
                       await ref.read(profileControllerProvider).signOut();
                       ref.read(isGuestProvider.notifier).state = false;
+                      ref.invalidate(chatMessagesProvider);
+                      ref.invalidate(hasUnreadResponseProvider);
+                      ref.invalidate(aiResponseInProgressProvider);
+                      ref.invalidate(mapVisibleProvider);
                       if (!mounted) return;
                       Navigator.of(context).popUntil((route) => route.isFirst);
                     },
@@ -1066,6 +1075,88 @@ class _NeoTextArea extends StatelessWidget {
   }
 }
 
+/// Voice picker card — shows current selection, taps to open bottom sheet.
+class _VoicePickerCard extends StatelessWidget {
+  const _VoicePickerCard({
+    required this.currentVoice,
+    required this.onTap,
+  });
+
+  final String? currentVoice;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = _kVoiceOptions.where(
+      (o) => o.api == (currentVoice ?? 'Callirrhoe'),
+    ).firstOrNull;
+    final displayLabel = selected?.label ?? 'Callirrhoe';
+    final displayDesc  = selected?.desc  ?? 'Warm · conversational';
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: [NeoShadows.hard],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: const Color(0xFFD4B3FF),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: NeoColors.black, width: 1.5),
+              ),
+              child: const Icon(
+                Icons.record_voice_over_outlined,
+                size: 18,
+                color: NeoColors.black,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Companion Voice',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: NeoColors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$displayLabel · $displayDesc',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      color: NeoColors.textSecondary,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: NeoColors.black,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Safety routing toggle card — matches NeoPreferenceCard visual style.
 class _SafeRoutingToggleCard extends StatelessWidget {
   const _SafeRoutingToggleCard({required this.value, required this.onChanged});
@@ -1227,113 +1318,3 @@ class _LegalActionTile extends StatelessWidget {
   }
 }
 
-/// Voice picker card — visually mirrors [NeoPreferenceCard] but the selector
-/// row routes through a richer bottom sheet (label + short description per
-/// voice) rather than the generic single-line picker.
-///
-/// The currently selected voice is resolved against [_kVoiceOptions]; if the
-/// stored value is null, empty, or no longer in the option list, we fall
-/// back to the first option (Callirrhoe). Backend hint via
-/// `preferences.voice` (see UserProfileRow / Gemini TTS pipeline).
-class _VoicePickerCard extends StatelessWidget {
-  const _VoicePickerCard({required this.currentVoice, required this.onTap});
-
-  final String? currentVoice;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final selected = _kVoiceOptions.firstWhere(
-      (o) => o.api == (currentVoice ?? ''),
-      orElse: () => _kVoiceOptions.first,
-    );
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: NeoColors.black, width: 2),
-        boxShadow: [NeoShadows.hard],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFB197FC),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: NeoColors.black, width: 1.5),
-                ),
-                child: const Icon(
-                  Icons.record_voice_over_outlined,
-                  size: 18,
-                  color: NeoColors.black,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'ACTIVE Voice',
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: NeoColors.black,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          GestureDetector(
-            onTap: onTap,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: NeoColors.cream,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFDDDDDD)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          selected.label,
-                          style: GoogleFonts.spaceGrotesk(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: NeoColors.black,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          selected.desc,
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            color: NeoColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    color: NeoColors.black,
-                    size: 20,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
