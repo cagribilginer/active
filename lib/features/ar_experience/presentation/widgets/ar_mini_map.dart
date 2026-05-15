@@ -55,12 +55,28 @@ class ArMiniMap extends ConsumerStatefulWidget {
     super.key,
     this.size = 240,
     this.isCalculatingSafetyRoute = false,
+    this.isFullScreen = false,
+    this.showTopStrip = true,
+    this.recenterBottomOffset = 8,
+    this.recenterRightOffset = 8,
   });
 
   final double size;
 
   /// When true, suppresses route polylines and shows a loading layer on the map.
   final bool isCalculatingSafetyRoute;
+
+  /// When true the map fills its parent instead of using [size].
+  final bool isFullScreen;
+
+  /// When false the top ETA / calculating strip is hidden (used in full-screen
+  /// mode where the strip is surfaced separately above the map).
+  final bool showTopStrip;
+
+  /// Extra bottom offset applied to the recenter button so it clears the nav
+  /// bar in full-screen mode. Has no effect in the normal mini-map layout.
+  final double recenterBottomOffset;
+  final double recenterRightOffset;
 
   @override
   ConsumerState<ArMiniMap> createState() => _ArMiniMapState();
@@ -372,6 +388,10 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
     _lastRecentredAt = next;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Re-check: a fast swipe can set _userHasPanned between the time this
+      // callback was queued and when it actually fires. Without this guard the
+      // map snaps back to the user position mid-gesture.
+      if (_userHasPanned || _isAnimatingRecenter) return;
       _mapController.move(next, _zoom);
     });
   }
@@ -576,45 +596,43 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
         onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
       );
     } else if (showCalculatingBar) {
-      topStrip = _SafetyRouteCalculatingBar(
+      topStrip = SafetyRouteCalculatingBar(
         key: const ValueKey('mini-map.calculating'),
         onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
       );
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // AnimatedSwitcher gives a 180 ms cross-fade between the two states
-        // so transitions feel intentional rather than snappy. SizedBox.shrink
-        // is the empty-state child so the slot collapses cleanly when
-        // neither route geometry nor an in-flight fetch is present.
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          switchInCurve: Curves.easeOut,
-          switchOutCurve: Curves.easeIn,
-          child:
-              topStrip ??
-              const SizedBox.shrink(key: ValueKey('mini-map.empty')),
-        ),
-        if (topStrip != null) const SizedBox(height: 8),
-        Container(
-          width: widget.size,
-          height: widget.size,
+    final mapWidget = LayoutBuilder(
+      builder: (context, constraints) {
+        // In full-screen mode constraints give us the real render dimensions;
+        // fall back to widget.size for the fixed-size mini-map.
+        final renderSize = widget.isFullScreen
+            ? math.max(constraints.maxWidth, constraints.maxHeight)
+            : widget.size;
+
+        return Container(
+          width: widget.isFullScreen ? double.infinity : widget.size,
+          height: widget.isFullScreen ? double.infinity : widget.size,
           decoration: BoxDecoration(
             color: const Color(0xFF0A1626),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: NeoColors.black, width: 2),
-            boxShadow: const [
-              BoxShadow(
-                color: NeoColors.black,
-                offset: Offset(4, 4),
-                blurRadius: 0,
-              ),
-            ],
+            borderRadius:
+                BorderRadius.circular(widget.isFullScreen ? 0 : 20),
+            border: widget.isFullScreen
+                ? null
+                : Border.all(color: NeoColors.black, width: 2),
+            boxShadow: widget.isFullScreen
+                ? null
+                : const [
+                    BoxShadow(
+                      color: NeoColors.black,
+                      offset: Offset(4, 4),
+                      blurRadius: 0,
+                    ),
+                  ],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius:
+                BorderRadius.circular(widget.isFullScreen ? 0 : 18),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -628,11 +646,11 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                 Transform.rotate(
                   angle: -headingRad,
                   child: OverflowBox(
-                    maxWidth: widget.size * math.sqrt2,
-                    maxHeight: widget.size * math.sqrt2,
+                    maxWidth: renderSize * math.sqrt2,
+                    maxHeight: renderSize * math.sqrt2,
                     child: SizedBox(
-                      width: widget.size * math.sqrt2,
-                      height: widget.size * math.sqrt2,
+                      width: renderSize * math.sqrt2,
+                      height: renderSize * math.sqrt2,
                       child: FlutterMap(
                         mapController: _mapController,
                         options: MapOptions(
@@ -781,8 +799,8 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
                 // Positioned in the un-rotated frame so it sits in a fixed
                 // corner regardless of the AR heading.
                 Positioned(
-                  right: 8,
-                  bottom: 8,
+                  right: widget.recenterRightOffset,
+                  bottom: widget.recenterBottomOffset,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 180),
                     transitionBuilder: (child, anim) => FadeTransition(
@@ -812,7 +830,26 @@ class _ArMiniMapState extends ConsumerState<ArMiniMap>
               ],
             ),
           ),
-        ),
+        );
+      },
+    );
+
+    if (widget.isFullScreen) return mapWidget;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.showTopStrip) ...[
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            child: topStrip ??
+                const SizedBox.shrink(key: ValueKey('mini-map.empty')),
+          ),
+          if (topStrip != null) const SizedBox(height: 8),
+        ],
+        mapWidget,
       ],
     );
   }
@@ -844,8 +881,8 @@ class _RouteSplit {
 
 /// Top bar while a new safety-scored path is being fetched; matches the
 /// footprint of [_RouteEtaOverlay] so the mini-map stack does not jump.
-class _SafetyRouteCalculatingBar extends StatelessWidget {
-  const _SafetyRouteCalculatingBar({super.key, required this.onCancel});
+class SafetyRouteCalculatingBar extends StatelessWidget {
+  const SafetyRouteCalculatingBar({super.key, required this.onCancel});
 
   final VoidCallback onCancel;
 

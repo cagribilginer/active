@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
@@ -473,9 +471,18 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     final composerBottomOffset = keyboardInset > 72 ? keyboardInset : 72.0;
     final isCalculatingSafetyRoute =
         ref.watch(isCalculatingSafetyRouteProvider);
+    final routeRequestStatus = ref.watch(routeRequestStatusProvider);
+    final isSafetyRouting = ref.watch(safetyRoutingProvider);
+    final isRouteLoading =
+        isCalculatingSafetyRoute ||
+        routeRequestStatus == RouteRequestStatus.loading;
     final activeRoute = ref.watch(activeRouteProvider);
-    final showArMiniMap = isCalculatingSafetyRoute ||
+    // Only treat a loading state as "show map" when safety routing is on —
+    // non-safety fetches are fast enough that we don't need the map overlay.
+    final showArMiniMap =
+        (isRouteLoading && isSafetyRouting) ||
         (activeRoute?.polylinePoints.isNotEmpty ?? false);
+    final showFullScreenMap = !_isArActive && showArMiniMap;
 
     // Voice transcript → send via the same Riverpod path as the Chat Screen.
     // Guard: when the chat page is open it handles the transcript itself, so
@@ -549,7 +556,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               // Overlay a placeholder when the camera is not active.
               // The mini-map (later in the Stack) renders on top of this
               // placeholder so it stays fully visible and usable.
-              if (!_isArActive)
+              if (!_isArActive && !showArMiniMap)
                 _permissionDenied
                     ? _PermissionStateView(
                         permissionDenied: _permissionDenied,
@@ -560,15 +567,74 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                       )
                     : const _CameraOffPlaceholder(),
 
-              const Positioned(
+              // ── Small mini-map — anchored above the nav bar when navigation
+              // is active and the camera is on. Restored to a direct Positioned
+              // so it never interferes with swipe gestures on the rest of the
+              // screen.
+              if (showArMiniMap && !showFullScreenMap)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 86,
+                  child: SafeArea(
+                    top: false,
+                    child: Center(
+                      child: ArMiniMap(
+                        isCalculatingSafetyRoute: isRouteLoading,
+                      ),
+                    ),
+                  ),
+                ),
+
+              // ── Full-screen map — fades in when navigation is active and
+              // the camera is off. Separate Positioned.fill so it never sits
+              // in the tree while the camera is on (no hit-test interference).
+              if (showFullScreenMap)
+                Positioned(
+                  // Leave room at the top for the status pill + top strip.
+                  // SafeArea top inset + 8 padding + pill height (≈36) + 8 gap
+                  // + strip height (≈44) = we let the map start at top:0 but
+                  // the strip floats above it via the Positioned below.
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: ArMiniMap(
+                    isFullScreen: true,
+                    showTopStrip: false,
+                    isCalculatingSafetyRoute: isRouteLoading,
+                    recenterBottomOffset:
+                        86 + MediaQuery.of(context).padding.bottom + 8,
+                    recenterRightOffset: 16,
+                  ),
+                ),
+
+              // Status pill + top strip — always on top of the map.
+              Positioned(
                 top: 0,
                 left: 0,
                 right: 0,
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: StatusBarPill(),
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const StatusBarPill(),
+                        if (showFullScreenMap) ...[
+                          const SizedBox(height: 8),
+                          // Show the calculating bar while loading, or the ETA
+                          // strip once the route is calculated.
+                          Center(
+                            child: _FullScreenMapTopStrip(
+                              isRouteLoading: isRouteLoading &&
+                                  ref.watch(safetyRoutingProvider),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -589,23 +655,6 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                   ),
                 ),
               ),
-
-              // ── 2D mini-map — active route, or safety-route fetch in progress
-              if (showArMiniMap)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  // Raised above the nav bar (≈76 px).
-                  bottom: 86,
-                  child: SafeArea(
-                    top: false,
-                    child: Center(
-                      child: ArMiniMap(
-                        isCalculatingSafetyRoute: isCalculatingSafetyRoute,
-                      ),
-                    ),
-                  ),
-                ),
 
               Positioned(
                 left: 0,
@@ -682,6 +731,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
               ),
 
               // ── Debug: mock POI button (kDebugMode only) ──────────────────
+              /*
               if (kDebugMode)
                 Positioned(
                   bottom: 160,
@@ -736,6 +786,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     ),
                   ),
                 ),
+              */
 
               // ── POI Info Card — enters from top, exits downward when hidden
               // Positioned must be a DIRECT Stack child so its ParentData is
@@ -1294,6 +1345,161 @@ class _ArInitializingPill extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Top strip shown above the full-screen map when the camera is off.
+///
+/// Mirrors the logic inside [ArMiniMap]'s own top-strip but rendered
+/// outside the map so it paints over the status bar area correctly.
+/// Shows [SafetyRouteCalculatingBar] while a route is loading, and a
+/// compact ETA pill once the route is calculated.
+class _FullScreenMapTopStrip extends ConsumerWidget {
+  const _FullScreenMapTopStrip({required this.isRouteLoading});
+
+  final bool isRouteLoading;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final route = ref.watch(activeRouteProvider);
+    final hasRoute =
+        route != null && route.polylinePoints.length >= 2;
+
+    if (isRouteLoading) {
+      return SafetyRouteCalculatingBar(
+        onCancel: () => ref.read(activeRouteProvider.notifier).clear(),
+      );
+    }
+
+    if (!hasRoute) return const SizedBox.shrink();
+
+    final distanceMeters = route.distanceMeters;
+    final durationMinutes = (route.durationSeconds / 60).round();
+    final distanceLabel = distanceMeters < 1000
+        ? '$distanceMeters m'
+        : '${(distanceMeters / 1000).toStringAsFixed(1)} km';
+    final durationLabel =
+        durationMinutes < 1 ? '<1 min' : '$durationMinutes min';
+    final name = route.destinationName?.trim() ?? '';
+    final hasName = name.isNotEmpty;
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 280),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: NeoColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: NeoColors.black, width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: NeoColors.black,
+            offset: Offset(4, 4),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: NeoColors.limeYellow,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: NeoColors.black, width: 1.5),
+            ),
+            child: const Icon(
+              Icons.directions_walk_rounded,
+              size: 13,
+              color: NeoColors.black,
+            ),
+          ),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (hasName)
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: NeoColors.black,
+                      height: 1.2,
+                    ),
+                  ),
+                Text(
+                  '$distanceLabel · $durationLabel',
+                  style: GoogleFonts.spaceGrotesk(
+                    fontSize: hasName ? 11 : 12,
+                    fontWeight: FontWeight.w600,
+                    color: hasName
+                        ? NeoColors.textSecondary
+                        : NeoColors.black,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _FullScreenMapCloseButton(
+            onTap: () => ref.read(activeRouteProvider.notifier).clear(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FullScreenMapCloseButton extends StatefulWidget {
+  const _FullScreenMapCloseButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  State<_FullScreenMapCloseButton> createState() =>
+      _FullScreenMapCloseButtonState();
+}
+
+class _FullScreenMapCloseButtonState
+    extends State<_FullScreenMapCloseButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          color: NeoColors.white,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: NeoColors.black, width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: _pressed ? const Offset(1, 1) : const Offset(2.5, 2.5),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        transform: _pressed
+            ? Matrix4.translationValues(1.5, 1.5, 0)
+            : Matrix4.identity(),
+        child: const Icon(Icons.close_rounded, size: 13, color: NeoColors.black),
       ),
     );
   }
