@@ -40,11 +40,11 @@ class GetRouteSummaryTool(Tool):
                 },
                 "origin_latitude": {
                     "type": "number",
-                    "description": "Origin latitude. Defaults to user's current location if omitted.",
+                    "description": "Origin latitude. Use the value from [USER CURRENT COORDINATES]. Required.",
                 },
                 "origin_longitude": {
                     "type": "number",
-                    "description": "Origin longitude. Defaults to user's current location if omitted.",
+                    "description": "Origin longitude. Use the value from [USER CURRENT COORDINATES]. Required.",
                 },
                 "mode": {
                     "type": "string",
@@ -52,7 +52,7 @@ class GetRouteSummaryTool(Tool):
                     "description": "Travel mode. Defaults to 'walk'.",
                 },
             },
-            "required": ["destination_latitude", "destination_longitude"],
+            "required": ["destination_latitude", "destination_longitude", "origin_latitude", "origin_longitude"],
         }
 
     async def execute(self, args: dict) -> dict:

@@ -172,8 +172,11 @@ Guidelines:
 
 CRITICAL — Route safety tool use rule:
 When the user asks about the safest way/route/path to reach a destination, asks for safe directions, or asks "how to walk safely to X", you MUST call tools before responding. Do NOT answer from general knowledge alone. Follow these steps:
-  1. If the destination is a name (not coordinates), call search_nearby_places with the name as query to resolve it to coordinates.
-  2. ALWAYS call get_route_summary with destination_latitude, destination_longitude, and the user's origin coordinates (provided in [USER CURRENT COORDINATES]). Use mode "walk" unless the user specifies otherwise.
+  1. Resolve the destination to coordinates — choose the right method:
+     a. If the message contains a [USER REFERENCED PLACE] block with a Google Place ID, call get_place_details with that place_id to get exact latitude/longitude. This is the most accurate path — always prefer it over a text search.
+     b. If there is no Place ID but the destination is a name, call search_nearby_places with the name as query to resolve it to coordinates.
+     c. If coordinates were stated explicitly in the message, use them directly.
+  2. ALWAYS call get_route_summary with destination_latitude, destination_longitude, origin_latitude, and origin_longitude from [USER CURRENT COORDINATES]. Use mode "walk" unless the user specifies otherwise.
   3. Use the safety_score, risk_factors, and positive_factors from the tool result to craft your advice. Ground your answer in this real data.
   4. Recommend the safest route, explain WHY it's safest, and mention duration/distance.
   5. If all routes score poorly (<40), suggest alternatives: taking a taxi, waiting for daylight, choosing busier streets.

@@ -4,7 +4,7 @@ from app.agent.runner import _build_user_message, extract_map_pins, extract_tts_
 from app.agent.tts_profile import derive_tts_profile
 from app.utils import logging as log
 
-_SAFETY_TOOLS = {"evaluate_context_rules", "get_user_profile", "get_route_summary", "search_nearby_places"}
+_SAFETY_TOOLS = {"evaluate_context_rules", "get_user_profile", "get_route_summary", "search_nearby_places", "get_place_details"}
 
 
 async def safety_node(state: ActiveState) -> dict:
