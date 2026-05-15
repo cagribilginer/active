@@ -77,12 +77,12 @@ class ArPowerSaverWrapper extends StatefulWidget {
   final bool enabled;
 
   /// Fired when power-save mode is entered (after the debounce delay).
-  /// Ideal place to call [CameraController.pausePreview()].
-  final VoidCallback? onPowerSaveStart;
+  /// Can be async - will be awaited to ensure hardware pause completes.
+  final Future<void> Function()? onPowerSaveStart;
 
   /// Fired when power-save mode is exited (after the debounce delay).
-  /// Ideal place to call [CameraController.resumePreview()].
-  final VoidCallback? onPowerSaveEnd;
+  /// Can be async - will be awaited to ensure hardware resume completes.
+  final Future<void> Function()? onPowerSaveEnd;
 
   const ArPowerSaverWrapper({
     super.key,
@@ -222,30 +222,36 @@ class _ArPowerSaverWrapperState extends State<ArPowerSaverWrapper>
 
   // ── State transitions ─────────────────────────────────────────────────────
 
-  void _enterPowerSave() {
+  Future<void> _enterPowerSave() async {
     if (!mounted || _isPowerSaving) return;
     _conditionSince = null;
     setState(() => _isPowerSaving = true);
     _fade.forward();
-    widget.onPowerSaveStart?.call();
+    // CRITICAL: Await the callback to ensure hardware pause completes
+    await widget.onPowerSaveStart?.call();
+    debugPrint('[PowerSaver] Enter complete - camera hardware paused');
   }
 
-  void _exitPowerSave() {
+  Future<void> _exitPowerSave() async {
     if (!mounted || !_isPowerSaving) return;
     _conditionSince = null;
     setState(() => _isPowerSaving = false);
     _fade.reverse();
-    widget.onPowerSaveEnd?.call();
+    // CRITICAL: Await the callback to ensure hardware resume completes
+    await widget.onPowerSaveEnd?.call();
+    debugPrint('[PowerSaver] Exit complete - camera hardware resumed');
   }
 
   /// Immediately exits power-save without animation (used when [enabled]
   /// flips to `false`, e.g. user manually stops AR).
-  void _forceExitPowerSave() {
+  Future<void> _forceExitPowerSave() async {
     if (!mounted || !_isPowerSaving) return;
     _conditionSince = null;
     _fade.value = 0.0;
     setState(() => _isPowerSaving = false);
-    widget.onPowerSaveEnd?.call();
+    // CRITICAL: Await the callback to ensure hardware resume completes
+    await widget.onPowerSaveEnd?.call();
+    debugPrint('[PowerSaver] Force exit complete - camera hardware resumed');
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────

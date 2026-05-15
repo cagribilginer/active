@@ -1287,14 +1287,16 @@ class ArSessionService {
   /// Lightweight camera pause - used for power saver mode.
   /// Stops camera hardware but keeps session state for fast resume.
   Future<void> pauseCameraHardware() async {
+    debugPrint('[AR] pauseCameraHardware() called - pausing native camera...');
     await _controller?.pauseCamera();
-    debugPrint('[AR] Camera hardware paused');
+    debugPrint('[AR] ✅ Camera hardware paused - green indicator should be OFF');
   }
 
   /// Resume camera hardware after pauseCameraHardware().
   Future<void> resumeCameraHardware() async {
+    debugPrint('[AR] resumeCameraHardware() called - resuming native camera...');
     await _controller?.resumeCamera();
-    debugPrint('[AR] Camera hardware resumed');
+    debugPrint('[AR] ✅ Camera hardware resumed - green indicator should be ON');
   }
 
   // ── Active route / rerouting ──────────────────────────────────────────────────

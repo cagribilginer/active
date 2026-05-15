@@ -461,10 +461,12 @@ class _ArExperiencePageState extends ConsumerState<ArExperiencePage>
           // ── AR view ──────────────────────────────────────────────────────
           ArPowerSaverWrapper(
             enabled: _isArActive,
-            onPowerSaveStart: () =>
-                _arSessionService.updateTrackingState('paused'),
-            onPowerSaveEnd: () =>
-                _arSessionService.updateTrackingState('normal'),
+            onPowerSaveStart: () async {
+              _arSessionService.updateTrackingState('paused');
+            },
+            onPowerSaveEnd: () async {
+              _arSessionService.updateTrackingState('normal');
+            },
             child: Stack(
               fit: StackFit.expand,
               children: [
