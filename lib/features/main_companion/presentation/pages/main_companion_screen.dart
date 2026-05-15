@@ -44,7 +44,8 @@ class MainCompanionScreen extends ConsumerStatefulWidget {
       _MainCompanionScreenState();
 }
 
-class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
+class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
+    with WidgetsBindingObserver {
   // Per-State GlobalKey for the ARKit platform view.
   //
   // Previously this was `static final` so the same key survived State
@@ -103,6 +104,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _arSessionService = GetIt.instance<ArSessionService>();
     _voiceNotifier = ref.read(voiceControllerNotifierProvider.notifier);
     _mainComposerController = MentionTextEditingController();
@@ -144,6 +146,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _proactiveMonitorTimer?.cancel();
     _nodeTapSub?.cancel();
     _vpsBlockSub?.cancel();
@@ -163,6 +166,30 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _arSessionService.dispose();
 
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.inactive:
+        // App going to background or interrupted — pause AR to stop camera
+        if (_isArActive) {
+          _pauseAr();
+        }
+        break;
+      case AppLifecycleState.resumed:
+        // App returning to foreground — only resume if AR was active before
+        // The flag check prevents auto-resuming when user had manually turned off AR
+        if (!_isArActive && !_permissionDenied) {
+          _resumeAr();
+        }
+        break;
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        break;
+    }
   }
 
   Future<void> _handleMainComposerSend(String text) async {
@@ -330,6 +357,22 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     );
   }
 
+  Future<void> _openProfilePage() async {
+    if (ref.read(isGuestProvider)) {
+      ref.read(isGuestProvider.notifier).state = false;
+      return;
+    }
+    final wasArActive = _isArActive;
+    if (wasArActive) {
+      await _pauseAr();
+    }
+    if (!mounted) return;
+    await Navigator.pushNamed(context, Routes.userProfile);
+    if (wasArActive && mounted) {
+      _resumeAr();
+    }
+  }
+
   Future<void> _openChatPage({PlaceDetails? initialPlace}) async {
     if (ref.read(isGuestProvider)) {
       _showGuestWarning();
@@ -412,8 +455,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
   // [_onTiltSuspendEnd]. The asymmetric thresholds give us the hysteresis
   // band that prevents flicker at the boundary.
 
-  void _onTiltSuspendStart() {
+  Future<void> _onTiltSuspendStart() async {
     if (!mounted) return;
+    // Pause the camera hardware to stop the green iOS indicator
+    // MUST await to ensure hardware actually pauses before continuing
+    await _arSessionService.pauseCameraHardware();
+    debugPrint('[MainCompanion] Camera hardware paused - green dot should be OFF');
     // Mark the AR pipeline as paused so accuracy-poll / placement logic in
     // [ArSessionService] doesn't burn cycles while the lens is at the floor.
     _arSessionService.updateTrackingState('paused');
@@ -427,12 +474,16 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
     _setCameraTiltSuspended(true);
   }
 
-  void _onTiltSuspendEnd() {
+  Future<void> _onTiltSuspendEnd() async {
     if (!mounted) return;
     // Only resume "normal" tracking if AR is actually still meant to be on —
     // when the user manually toggled AR off mid-suspend, leave the session in
     // its [_arSessionService.pause()]-set state.
     if (_isArActive) {
+      // Resume the camera hardware
+      // MUST await to ensure hardware actually resumes
+      await _arSessionService.resumeCameraHardware();
+      debugPrint('[MainCompanion] Camera hardware resumed - green dot should be ON');
       _arSessionService.updateTrackingState('normal');
     }
     // Defer for the same reason documented in [_onTiltSuspendStart].
@@ -639,7 +690,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                 ),
               ),
 
-              const Positioned(
+              Positioned(
                 top: 12,
                 right: 16,
                 child: SafeArea(
@@ -648,9 +699,12 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      _NeoProfileIconButton(size: 38),
-                      SizedBox(height: 12),
-                      _MuteIconButton(size: 38),
+                      _NeoProfileIconButton(
+                        size: 38,
+                        onProfileTap: _openProfilePage,
+                      ),
+                      const SizedBox(height: 12),
+                      const _MuteIconButton(size: 38),
                     ],
                   ),
                 ),
@@ -835,9 +889,13 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen> {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class _NeoProfileIconButton extends ConsumerStatefulWidget {
-  const _NeoProfileIconButton({required this.size});
+  const _NeoProfileIconButton({
+    required this.size,
+    required this.onProfileTap,
+  });
 
   final double size;
+  final VoidCallback onProfileTap;
 
   @override
   ConsumerState<_NeoProfileIconButton> createState() =>
@@ -853,12 +911,12 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
     final isGuest = ref.watch(isGuestProvider);
     final profile = ref.watch(profileProvider);
 
-    void onProfileTap() {
+    void handleProfileTap() {
       if (isGuest) {
         ref.read(isGuestProvider.notifier).state = false;
         return;
       }
-      Navigator.pushNamed(context, Routes.userProfile);
+      widget.onProfileTap();
     }
 
     return sessionAsync.when(
@@ -894,7 +952,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
           onTapDown: (_) => setState(() => _pressed = true),
           onTapUp: (_) {
             setState(() => _pressed = false);
-            onProfileTap();
+            handleProfileTap();
           },
           onTapCancel: () => setState(() => _pressed = false),
           child: AnimatedContainer(
@@ -926,7 +984,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
         onTapDown: (_) => setState(() => _pressed = true),
         onTapUp: (_) {
           setState(() => _pressed = false);
-          onProfileTap();
+          handleProfileTap();
         },
         onTapCancel: () => setState(() => _pressed = false),
         child: AnimatedContainer(

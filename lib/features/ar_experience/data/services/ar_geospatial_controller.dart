@@ -89,6 +89,7 @@ class ARGeospatialController {
   }
 
   /// Pauses the native ARKit session and stops camera capture.
+  /// This is a FULL teardown - use pauseCamera() for lightweight pause.
   Future<void> pauseSession() async {
     try {
       await _channel.invokeMethod<void>('pauseSession');
@@ -99,6 +100,31 @@ class ARGeospatialController {
       debugPrint('[ARGeospatialController] pauseSession not implemented (rebuild iOS app)');
     } on PlatformException catch (e) {
       debugPrint('[ARGeospatialController] pauseSession failed: ${e.message}');
+    }
+  }
+
+  /// Lightweight pause - stops camera capture but keeps session state.
+  /// Used for power saver mode. Much faster to resume than full pauseSession().
+  Future<void> pauseCamera() async {
+    try {
+      await _channel.invokeMethod<void>('pauseCamera');
+      debugPrint('[ARGeospatialController] pauseCamera OK');
+    } on MissingPluginException {
+      debugPrint('[ARGeospatialController] pauseCamera not implemented (rebuild iOS app)');
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] pauseCamera failed: ${e.message}');
+    }
+  }
+
+  /// Resumes a paused camera - restarts capture without re-initialization.
+  Future<void> resumeCamera() async {
+    try {
+      await _channel.invokeMethod<void>('resumeCamera');
+      debugPrint('[ARGeospatialController] resumeCamera OK');
+    } on MissingPluginException {
+      debugPrint('[ARGeospatialController] resumeCamera not implemented (rebuild iOS app)');
+    } on PlatformException catch (e) {
+      debugPrint('[ARGeospatialController] resumeCamera failed: ${e.message}');
     }
   }
 

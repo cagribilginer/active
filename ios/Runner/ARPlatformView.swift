@@ -703,6 +703,8 @@ class ARPlatformView: NSObject,
     switch call.method {
     case "initSession":             initSession(call: call, result: result)
     case "pauseSession":            pauseSession(result: result)
+    case "pauseCamera":             pauseCamera(result: result)
+    case "resumeCamera":            resumeCamera(result: result)
     case "placeAnchor":             placeAnchor(call: call, result: result)
     case "placeTerrainAnchor":      placeTerrainAnchor(call: call, result: result)
     case "removeAnchor":            removeAnchor(call: call, result: result)
@@ -724,6 +726,28 @@ class ARPlatformView: NSObject,
   private func pauseSession(result: FlutterResult) {
     clearPersistedPlacements()
     teardownSession()
+    result(nil)
+  }
+
+  // MARK: - pauseCamera (lightweight)
+
+  /// Temporarily pauses the ARKit session without tearing it down.
+  /// Used for power-saver mode when phone is tilted down.
+  /// Stops camera capture and tracking, but keeps session state.
+  private func pauseCamera(result: FlutterResult) {
+    arSCNView.session.pause()
+    result(nil)
+  }
+
+  // MARK: - resumeCamera (lightweight)
+
+  /// Resumes a paused ARKit session.
+  /// Restarts camera capture and tracking without full re-initialization.
+  private func resumeCamera(result: FlutterResult) {
+    // Re-run the existing ARKit configuration to resume
+    if let config = arSCNView.session.configuration {
+      arSCNView.session.run(config)
+    }
     result(nil)
   }
 
