@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get_it/get_it.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -35,6 +36,16 @@ import 'package:active/features/profile/presentation/providers/profile_providers
 import 'package:active/core/constants/routes.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+/// Light status-bar content (white clock, battery, signal) over the AR feed.
+const SystemUiOverlayStyle _mainCompanionSystemUiOverlayStyle =
+    SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarBrightness: Brightness.dark,
+  statusBarIconBrightness: Brightness.light,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.light,
+);
 
 class MainCompanionScreen extends ConsumerStatefulWidget {
   const MainCompanionScreen({super.key});
@@ -570,8 +581,10 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
       }
     });
 
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _mainCompanionSystemUiOverlayStyle,
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
       // Companion UI stacks on the AR feed. Hybrid AR status sits in the same
       // [Stack] as the POI card but **before** it so the POI layer paints on top.
       body: GestureDetector(
@@ -880,6 +893,7 @@ class _MainCompanionScreenState extends ConsumerState<MainCompanionScreen>
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -931,7 +945,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
           avatarContent = Icon(
             isGuest ? Icons.person_off_outlined : Icons.person_outline_rounded,
             size: widget.size * 0.5,
-            color: NeoColors.black,
+            color: Colors.white,
           );
         } else if (hasImage) {
           avatarContent = ClipRRect(
@@ -959,7 +973,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
             duration: const Duration(milliseconds: 80),
             width: widget.size,
             height: widget.size,
-            decoration: _neoButtonDecoration(pressed: _pressed),
+            decoration: _neoOverlayChromeDecoration(pressed: _pressed),
             transform: _pressed
                 ? Matrix4.translationValues(1.5, 1.5, 0)
                 : Matrix4.identity(),
@@ -971,12 +985,15 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
         duration: const Duration(milliseconds: 80),
         width: widget.size,
         height: widget.size,
-        decoration: _neoButtonDecoration(pressed: _pressed),
+        decoration: _neoOverlayChromeDecoration(pressed: _pressed),
         child: Center(
           child: SizedBox(
             width: widget.size * 0.5,
             height: widget.size * 0.5,
-            child: const CircularProgressIndicator(strokeWidth: 2),
+            child: const CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.white,
+            ),
           ),
         ),
       ),
@@ -991,7 +1008,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
           duration: const Duration(milliseconds: 80),
           width: widget.size,
           height: widget.size,
-          decoration: _neoButtonDecoration(pressed: _pressed),
+          decoration: _neoOverlayChromeDecoration(pressed: _pressed),
           transform: _pressed
               ? Matrix4.translationValues(1.5, 1.5, 0)
               : Matrix4.identity(),
@@ -999,7 +1016,7 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
             child: Icon(
               Icons.person_outline_rounded,
               size: widget.size * 0.5,
-              color: NeoColors.black,
+              color: Colors.white,
             ),
           ),
         ),
@@ -1047,23 +1064,23 @@ class _NeoProfileIconButtonState extends ConsumerState<_NeoProfileIconButton> {
   }
 }
 
-BoxDecoration _neoButtonDecoration({required bool pressed}) {
+BoxDecoration _neoOverlayChromeDecoration({required bool pressed}) {
   return BoxDecoration(
-    color: Colors.white,
+    color: Colors.black.withValues(alpha: 0.42),
     borderRadius: BorderRadius.circular(10),
-    border: Border.all(color: NeoColors.black, width: 2),
+    border: Border.all(color: Colors.white, width: 2),
     boxShadow: pressed
-        ? const [
+        ? [
             BoxShadow(
-              color: NeoColors.black,
-              offset: Offset(1.5, 1.5),
+              color: Colors.black.withValues(alpha: 0.55),
+              offset: const Offset(1.5, 1.5),
               blurRadius: 0,
             ),
           ]
-        : const [
+        : [
             BoxShadow(
-              color: NeoColors.black,
-              offset: Offset(3, 3),
+              color: Colors.black.withValues(alpha: 0.65),
+              offset: const Offset(3, 3),
               blurRadius: 0,
             ),
           ],
@@ -1072,8 +1089,8 @@ BoxDecoration _neoButtonDecoration({required bool pressed}) {
 
 /// Standalone mute / unmute button positioned below the profile avatar.
 ///
-/// Uses a warm-sand ([NeoColors.chatBackground]) background, 2 px black
-/// border and 4 px hard drop-shadow to match the neo-brutalist DNA.
+/// Uses a translucent dark fill with a white border so [Colors.white] glyphs
+/// stay legible over the live camera feed.
 class _MuteIconButton extends ConsumerStatefulWidget {
   const _MuteIconButton({required this.size});
 
@@ -1103,14 +1120,14 @@ class _MuteIconButtonState extends ConsumerState<_MuteIconButton> {
         duration: const Duration(milliseconds: 80),
         width: widget.size,
         height: widget.size,
-        decoration: _neoButtonDecoration(pressed: _pressed),
+        decoration: _neoOverlayChromeDecoration(pressed: _pressed),
         transform: _pressed
             ? Matrix4.translationValues(1.5, 1.5, 0)
             : Matrix4.identity(),
         child: Icon(
           muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
           size: widget.size * 0.5,
-          color: NeoColors.black,
+          color: Colors.white,
         ),
       ),
     );
