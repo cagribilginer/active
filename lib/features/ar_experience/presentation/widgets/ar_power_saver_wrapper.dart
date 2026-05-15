@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+
+import 'package:active/core/theme/neo_theme.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Orientation thresholds (pitch angle in degrees)
@@ -299,9 +302,15 @@ class _PowerSaveOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      // OLED black for maximum power saving
-      color: const Color(0xFF000000),
+    // Same backdrop as [_CameraOffPlaceholder] on the main companion screen.
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF1A1A1E), Color(0xFF070709)],
+        ),
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final h = constraints.maxHeight;
@@ -315,7 +324,12 @@ class _PowerSaveOverlay extends StatelessWidget {
             curve: Curves.easeOutCubic,
             padding: EdgeInsets.only(bottom: bottomLift),
             child: const Center(
-              child: _PowerSaveContent(),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: NeoDimensions.arStateCardOuterHorizontalPadding,
+                ),
+                child: _PowerSaveContent(),
+              ),
             ),
           );
         },
@@ -324,106 +338,71 @@ class _PowerSaveOverlay extends StatelessWidget {
   }
 }
 
-class _PowerSaveContent extends StatefulWidget {
+class _PowerSaveContent extends StatelessWidget {
   const _PowerSaveContent();
 
   @override
-  State<_PowerSaveContent> createState() => _PowerSaveContentState();
-}
-
-class _PowerSaveContentState extends State<_PowerSaveContent>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _breathingController;
-  late final Animation<double> _breathingAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _breathingController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2500),
-    )..repeat(reverse: true);
-
-    _breathingAnimation = Tween<double>(
-      begin: 0.85,
-      end: 1.0,
-    ).animate(CurvedAnimation(
-      parent: _breathingController,
-      curve: Curves.easeInOut,
-    ));
-  }
-
-  @override
-  void dispose() {
-    _breathingController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 32),
-      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 32),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          // Subtle neon yellow-green glow
-          color: const Color(0x2626D07C),
-          width: 1.5,
+    return SizedBox(
+      width: NeoDimensions.arStateCardWidth(context),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: NeoDimensions.arStateCardInnerHorizontalPadding,
+          vertical: NeoDimensions.arStateCardInnerVerticalPadding,
         ),
-        // Very subtle dark container
-        color: const Color(0xFF0A0A0A),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x1426D07C),
-            blurRadius: 24,
-            spreadRadius: 0,
+        decoration: BoxDecoration(
+          color: NeoColors.chatBackground,
+          borderRadius: BorderRadius.circular(
+            NeoDimensions.arStateCardBorderRadius,
           ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Modern stylized battery icon with breathing animation
-          ScaleTransition(
-            scale: _breathingAnimation,
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0x1F26D07C),
+          border: Border.all(color: NeoColors.black, width: 2),
+          boxShadow: const [
+            BoxShadow(
+              color: NeoColors.black,
+              offset: NeoDimensions.arStateCardBoxShadowOffset,
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: NeoDimensions.arStateCardIconCellSize,
+              height: NeoDimensions.arStateCardIconCellSize,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1A1E),
+                borderRadius: BorderRadius.circular(
+                  NeoDimensions.arStateCardIconCellRadius,
+                ),
               ),
               child: const Icon(
-                Icons.battery_charging_full_rounded,
-                color: Color(0xFF26D07C),
-                size: 56,
+                Icons.battery_saver_rounded,
+                color: Colors.white54,
+                size: NeoDimensions.arStateCardIconGlyphSize,
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          // Prominent headline with rounded style
-          Text(
-            'Power Saver Active',
-            style: theme.textTheme.headlineMedium?.copyWith(
-              color: const Color(0xFFFFFFFF),
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.3,
+            const SizedBox(height: NeoDimensions.arStateCardGapAfterIcon),
+            Text(
+              'Power saver active',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: NeoDimensions.arStateCardTitleFontSize,
+                fontWeight: FontWeight.w700,
+                color: NeoColors.black,
+              ),
             ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          // Softer subtitle with subtle opacity
-          Text(
-            'Raise your phone to resume AR',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: const Color(0x99FFFFFF),
-              letterSpacing: 0.2,
+            const SizedBox(height: NeoDimensions.arStateCardGapTitleBody),
+            Text(
+              'Raise your phone to resume\nthe AR camera.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: NeoDimensions.arStateCardBodyFontSize,
+                color: NeoColors.textSecondary,
+                height: 1.45,
+              ),
             ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

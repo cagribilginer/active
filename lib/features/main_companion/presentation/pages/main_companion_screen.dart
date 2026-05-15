@@ -1622,58 +1622,70 @@ class _CameraOffPlaceholder extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-        decoration: BoxDecoration(
-          color: NeoColors.chatBackground,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: NeoColors.black, width: 2),
-          boxShadow: const [
-            BoxShadow(
-              color: NeoColors.black,
-              offset: Offset(4, 4),
-              blurRadius: 0,
+      padding: const EdgeInsets.symmetric(
+        horizontal: NeoDimensions.arStateCardOuterHorizontalPadding,
+      ),
+      child: SizedBox(
+        width: NeoDimensions.arStateCardWidth(context),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: NeoDimensions.arStateCardInnerHorizontalPadding,
+            vertical: NeoDimensions.arStateCardInnerVerticalPadding,
+          ),
+          decoration: BoxDecoration(
+            color: NeoColors.chatBackground,
+            borderRadius: BorderRadius.circular(
+              NeoDimensions.arStateCardBorderRadius,
             ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Camera-off icon in a dark rounded container
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                color: const Color(0xFF1A1A1E),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Icon(
-                Icons.videocam_off_rounded,
-                color: Colors.white54,
-                size: 36,
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text(
-              'Camera is off',
-              style: GoogleFonts.spaceGrotesk(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
+            border: Border.all(color: NeoColors.black, width: 2),
+            boxShadow: const [
+              BoxShadow(
                 color: NeoColors.black,
+                offset: NeoDimensions.arStateCardBoxShadowOffset,
+                blurRadius: 0,
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Enable AR mode to activate your\nsurroundings scanner.',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                color: NeoColors.textSecondary,
-                height: 1.45,
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Camera-off icon in a dark rounded container
+              Container(
+                width: NeoDimensions.arStateCardIconCellSize,
+                height: NeoDimensions.arStateCardIconCellSize,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1A1E),
+                  borderRadius: BorderRadius.circular(
+                    NeoDimensions.arStateCardIconCellRadius,
+                  ),
+                ),
+                child: const Icon(
+                  Icons.videocam_off_rounded,
+                  color: Colors.white54,
+                  size: NeoDimensions.arStateCardIconGlyphSize,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: NeoDimensions.arStateCardGapAfterIcon),
+              Text(
+                'Camera is off',
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: NeoDimensions.arStateCardTitleFontSize,
+                  fontWeight: FontWeight.w700,
+                  color: NeoColors.black,
+                ),
+              ),
+              const SizedBox(height: NeoDimensions.arStateCardGapTitleBody),
+              Text(
+                'Enable AR mode to activate your\nsurroundings scanner.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  fontSize: NeoDimensions.arStateCardBodyFontSize,
+                  color: NeoColors.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
