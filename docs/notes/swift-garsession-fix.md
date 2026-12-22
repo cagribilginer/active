@@ -74,4 +74,4 @@ Expected: Build succeeds ✅
 
 ## Related Documentation
 - [ARSession Configuration Documentation](https://developer.apple.com/documentation/arkit/arsession/2865735-configuration)
-- `BUG_FIXES_SUMMARY.md` - Updated with correct Swift code
+- `power-saver-camera-bug-fixes.md` - Updated with correct Swift code

@@ -361,7 +361,7 @@ Before marking complete:
 - [ ] Battery impact measured and acceptable
 - [ ] No new crashes introduced
 - [ ] Code reviewed and approved
-- [ ] Documentation updated (this file + POWER_SAVER_REWRITE.md)
+- [ ] Documentation updated (this file + power-saver-rewrite.md)
 
 **Tested by**: _________________  
 **Date**: _________________  

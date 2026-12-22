@@ -199,7 +199,7 @@ the companion (`top_k=3`) and informational (`top_k=2`) nodes
 concurrently with prompt construction. The monitor infers the response
 language from the history — no `preferred_language` profile field, no
 character-set heuristic; defaults to English when history is empty.
-See [`active-backend/MEMORY_HANDLING.md`](active-backend/MEMORY_HANDLING.md)
+See `active-backend/MEMORY_HANDLING.md`
 for the full layer breakdown.
 
 **Hard rule:** the schema doc and the Pydantic model **must stay in sync**. Do
@@ -501,9 +501,9 @@ After completing **any** task in this repository, run:
 bash scripts/verify.sh
 ```
 
-Fix all failures before reporting done. See [`TESTING.md`](TESTING.md) for the
+Fix all failures before reporting done. See `TESTING.md` for the
 full protocol, test-writing rules, and mock strategy. No prompt from
-[`IMPLEMENTATION.md`](IMPLEMENTATION.md) is complete until `verify.sh` passes
+`IMPLEMENTATION.md` is complete until `verify.sh` passes
 clean.
 
 For mobile changes, run `dart analyze` (and `flutter test` where applicable)
@@ -515,10 +515,10 @@ on the relevant files before declaring done.
 
 | You want to… | Read first |
 |---|---|
-| Understand the product vision (the "why") | [`../../ACTIVE_PROJECT_CONTEXT.md`](../../ACTIVE_PROJECT_CONTEXT.md) |
-| Add a new backend tool / agent capability | this file + [`PLAN.md`](PLAN.md) + [`SYSTEM_PROMPTS.md`](SYSTEM_PROMPTS.md) |
+| Understand the product vision (the "why") | `../../ACTIVE_PROJECT_CONTEXT.md` |
+| Add a new backend tool / agent capability | this file + `PLAN.md` + `SYSTEM_PROMPTS.md` |
 | Change the inbound JSON | [`CONTEXT_PACKET.md`](CONTEXT_PACKET.md) + `app/models/context_packet.py` |
 | Touch chat dispatch on mobile | `active/lib/features/main_companion/presentation/controllers/main_companion_message_controller.dart` |
 | Touch the TTS pipeline | [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md) |
 | Touch CI / key injection | `active/ios/ci_scripts/ci_post_clone.sh` + `active/lib/core/config/app_env.dart` |
-| Run tests | [`TESTING.md`](TESTING.md), then `bash scripts/verify.sh` |
+| Run tests | `TESTING.md`, then `bash scripts/verify.sh` |
