@@ -142,8 +142,9 @@ active-backend/
 ### Docker (recommended)
 
 ```bash
-cp .env.example .env        # fill in AWS, Supabase, Google, Qdrant…
-docker compose up --build   # FastAPI :8000, Redis :6379, Qdrant :6333
+# from the repository root, where docker-compose.yml lives
+cp active-backend/.env.example active-backend/.env   # fill in AWS, Supabase, Google, Qdrant…
+docker compose up --build                            # FastAPI :8000, Redis :6379, Qdrant :6333
 curl http://localhost:8000/healthz
 ```
 
@@ -173,7 +174,7 @@ After **any** change, run:
 bash scripts/verify.sh
 ```
 
-Fix all failures before declaring done. See [`TESTING.md`](TESTING.md) for the mock strategy and rules (`MEMORY_ENABLED=false` in unit tests, never hit live Qdrant, use the fakes in `conftest.py`).
+Fix all failures before declaring done. See `TESTING.md` for the mock strategy and rules (`MEMORY_ENABLED=false` in unit tests, never hit live Qdrant, use the fakes in `conftest.py`).
 
 ---
 
@@ -225,8 +226,4 @@ This repository is **only the backend**. The Flutter mobile client lives one lev
 |---|---|---|
 | [`CLAUDE.md`](CLAUDE.md) | **Every new coding agent — read first** | Whole-project context: mobile + backend + TTS, rules, anti-patterns, hard constraints |
 | [`CONTEXT_PACKET.md`](CONTEXT_PACKET.md) | Mobile + backend teams | Inbound JSON schema (the contract). Stays in sync with `app/models/context_packet.py`. |
-| [`SYSTEM_PROMPTS.md`](SYSTEM_PROMPTS.md) | Backend | Per-mode Claude system prompts and mode-switching logic |
-| [`PLAN.md`](PLAN.md) | Backend | Roadmap, open sprints, database schema notes |
-| [`IMPLEMENTATION.md`](IMPLEMENTATION.md) | Backend | Sprint-by-sprint prompts for guided rollouts |
-| [`TESTING.md`](TESTING.md) | Backend | Mock strategy and the `verify.sh` protocol |
 | [`../docs/TTS_PIPELINE.md`](../docs/TTS_PIPELINE.md) | Mobile + anyone touching speech | The Flutter Gemini 3.1 Flash TTS pipeline end-to-end |

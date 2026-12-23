@@ -134,7 +134,7 @@
 
 ### Check for Compilation Errors
 ```bash
-cd /Users/byildiz/Documents/GitHub/active
+cd path/to/active
 dart analyze lib/features/main_companion/presentation/pages/main_companion_screen.dart
 dart analyze lib/features/ar_experience/presentation/pages/ar_experience_page.dart
 ```

@@ -63,7 +63,7 @@
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `history` | array | ❌ | Recent conversation turns from this session — **populated by the Flutter client from `chatMessagesProvider` (in-memory Riverpod state)**. Each entry: `{ "role": "user" \| "assistant", "text": "..." }`. The client sends the last 10 turns for normal modalities and the last 4 for proactive `modality == "auto"` monitor checks (smaller window — enough for language inference, not enough to flood tokens). The current turn's user message is *not* included (it would duplicate `input.text`). Backend reads this as the canonical short-term working memory and feeds it natively to Claude via `build_conversation_history`; cross-session semantic recall is the separate Qdrant layer (see [`MEMORY_HANDLING.md`](MEMORY_HANDLING.md)). |
+| `history` | array | ❌ | Recent conversation turns from this session — **populated by the Flutter client from `chatMessagesProvider` (in-memory Riverpod state)**. Each entry: `{ "role": "user" \| "assistant", "text": "..." }`. The client sends the last 10 turns for normal modalities and the last 4 for proactive `modality == "auto"` monitor checks (smaller window — enough for language inference, not enough to flood tokens). The current turn's user message is *not* included (it would duplicate `input.text`). Backend reads this as the canonical short-term working memory and feeds it natively to Claude via `build_conversation_history`; cross-session semantic recall is the separate Qdrant layer (see `MEMORY_HANDLING.md`). |
 
 ### User Preferences
 

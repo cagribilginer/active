@@ -185,5 +185,5 @@ Run these tests on a physical iOS device:
 
 - [Apple ARKit Documentation - Session Management](https://developer.apple.com/documentation/arkit/arsession)
 - [Flutter Lifecycle Documentation](https://api.flutter.dev/flutter/widgets/WidgetsBindingObserver-class.html)
-- [CLAUDE.md](./CLAUDE.md) - Project architecture and rules
-- [TTS_PIPELINE.md](./docs/TTS_PIPELINE.md) - Audio session management reference
+- [CLAUDE.md](../../active-backend/CLAUDE.md) - Project architecture and rules
+- [TTS_PIPELINE.md](../TTS_PIPELINE.md) - Audio session management reference
